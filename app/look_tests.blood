@@ -70,44 +70,92 @@ priv fn Bench.press(mut b: Bench, spoken: str) needs { std.test.Asserts } {
     b.click(at.x + at.w / 2.0, at.y + at.h / 2.0)
 }
 
-priv const SCENES: [app.look_gallery.Scene; 6] = [.Settings, .Live, .Parts, .Menu, .Asking, .Empty]
+/// In points, as WCAG 2.2 asks for.
+priv const SMALLEST_HIT: f32 = 24.0
 
-priv fn shown(scene: app.look_gallery.Scene, w: f32, h: f32) -> ui.Scene<app.look_gallery.Msg> {
-    let s = ui.Scene.open<app.look_gallery.Msg>(256, w, h)
+/// A short phrase, one that wraps, and one that was not spoken.
+priv fn said() -> [app.Line; 3] {
+    [
+        app.Line { at_ms: 4000, russian: "Мир вам, дорогие братья и сёстры.", english: "Peace to you, dear brothers and sisters.", spoken: true }
+        app.Line { at_ms: 9000, russian: "Откроем Евангелие от Иоанна, третью главу, с шестнадцатого стиха, и прочитаем вместе, что говорит нам Господь.", english: "Let us open the Gospel of John, chapter three, from verse sixteen, and read together what the Lord is saying to us.", spoken: true }
+        app.Line { at_ms: 17000, russian: "Аминь.", english: "Amen.", spoken: false }
+    ]
+}
+
+priv fn shown(scene: app.pictures.Scene, w: f32, h: f32) -> ui.Scene<app.Msg> {
+    let state = app.pictures.state(scene, said())
+    if app.pictures.last_click(scene) is .Some(msg) { let _ = app.on(mut state, msg.clone()) }
+    let s = ui.Scene.open<app.Msg>(256, w, h)
     s.prefer(.Instant)
     let shell = ui.FakeShell {}
-    let _ = s.step_with(scene, mut shell, ui.OutlineText {}, app.look_gallery.draw)
+    let _ = s.step_with(state, mut shell, ui.OutlineText {}, app.draw)
     move s
 }
 
-test "everything that can be clicked has a name, the keyboard reaches it and shows a ring there" {
-    for scene in SCENES {
-        let s = shown(scene, 982.0, 1000.0)
-        let decl = s.slab.v.decl
-        let named: u64 = 0
-        for i in 0..decl.len() {
-            if decl.msg[i] is .None { continue }
-            let .Some(sem) = s.a11y.node(decl.id[i]) else { continue }
-            assert sem.label_len > 0
-            assert rings(s, decl.id[i])
-            named += 1
-        }
-        assert named >= (if scene is .Asking { 2u64 } else { 5u64 })
+/// Everything that can be clicked now. What a menu or a question covers is not in it.
+priv fn controls(s: ui.Scene<app.Msg>) -> Vec<ui.Id> {
+    let decl = s.slab.v.decl
+    [decl.id[i] for i in 0..decl.len() if decl.msg[i] is .Some(_) && s.a11y.node(decl.id[i]) is .Some(_)]
+}
+
+/// How many `controls` a scene has at least, so that the test cannot pass on an empty window.
+priv fn least(scene: app.pictures.Scene) -> u64 {
+    match scene {
+        // The two buttons and the dimmed window.
+        .Leaving | .Deleting => 3
+        // Only the sidebar: there is nothing to do, or nothing may be changed.
+        .AudioLive | .NoHistory => 5
+        .AudioMenu | .VoiceMenu | .OutputMenu => 9
+        .ChannelMenu => 38
+        .History => 20
+        .Vocabulary | .Editing => 100
+        _ => 6
     }
 }
 
-priv fn rings(s: ui.Scene<app.look_gallery.Msg>, id: ui.Id) -> bool {
+test "everything that can be clicked has a name, the keyboard reaches it and shows a ring there" {
+    let wrong: Vec<str> = []
+    for scene in std.Variants.values<app.pictures.Scene>() {
+        let s = shown(scene, 1000.0, 740.0)
+        let all = controls(s)
+        if all.len() < least(scene) { wrong.push("$scene has only ${all.len()} controls") }
+        for id in all {
+            let named = s.a11y.node(id) is .Some(sem) && sem.label_len > 0
+            if !named || !reached(s, id) || !rings(s, id) { wrong.push("$scene: '${s.a11y.speak(id)}' has no name, Tab stop or ring") }
+        }
+    }
+    assert std.text.join(wrong, "\n") == ""
+}
+
+/// Whether Tab stops at `id`, or will once it is scrolled into view.
+priv fn reached(s: ui.Scene<app.Msg>, id: ui.Id) -> bool {
+    for stop in s.routing.displayed.tabs { if stop.owner.key == id.bits { return true } }
+    let .Some(i) = s.slab.shown.find(id) else { return false }
+    let clip = s.slab.shown.clip[i]
+    !ui.engine.is_no_clip(clip) && ui.engine.clip_to(clip, s.slab.shown.presented[i]).h <= 0.0
+}
+
+priv fn rings(s: ui.Scene<app.Msg>, id: ui.Id) -> bool {
     for st in s.slab.shown.style { if st.focus_for == id { return true } }
     false
 }
 
 test "nothing overlaps, spills or is too small to hit, from the smallest window to a full screen" {
-    for scene in SCENES {
+    let wrong: Vec<str> = []
+    for scene in std.Variants.values<app.pictures.Scene>() {
         for (w, h) in [(app.MIN_WIDTH, app.MIN_HEIGHT), (1920.0, 1080.0)] {
-            let found = ui.lint_layout(shown(scene, w, h), ui.LayoutLintConfig {})
-            for f in found { std.test.fail_msg("${f.rule.slug()} at ${f.rect.x},${f.rect.y} ${f.rect.w}x${f.rect.h}: ${f.detail}") }
+            let s = shown(scene, w, h)
+            for f in ui.lint_layout(s, ui.LayoutLintConfig {}) {
+                wrong.push("$scene, $w wide: ${f.rule.slug()} at ${f.rect.x},${f.rect.y} ${f.rect.w}x${f.rect.h}: ${f.detail}")
+            }
+            // The lint measures only `ui`'s own buttons, and these are rows.
+            for id in controls(s) {
+                if s.rect_of(id) is .Some(at) && at.w >= SMALLEST_HIT && at.h >= SMALLEST_HIT { continue }
+                wrong.push("$scene, $w wide: '${s.a11y.speak(id)}' is too small to hit")
+            }
         }
     }
+    assert std.text.join(wrong, "\n") == ""
 }
 
 test "words are readable on everything they are drawn on" {
@@ -129,7 +177,7 @@ priv fn contrast(a: ui.Color, b: ui.Color) -> f64 {
 }
 
 test "every icon draws inside its square" {
-    for one in app.ICONS {
+    for one in std.Variants.values<app.Icon>() {
         let path = svg.path_buf_new(32)
         let data = std.bytes.of_str(one.path())
         svg.parse_path_d(data.view_of(), svg.Span { start: 0, end: data.len() }, mut path)

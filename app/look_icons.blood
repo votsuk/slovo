@@ -1,19 +1,13 @@
 /// The line icons of Hex and Rune (both MIT), on a 24 point grid with round ends.
 namespace app
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Variants)
 pub enum Icon {
     Live, Audio, Languages, Vocabulary, History
     Check, Info, Warning, Folder, Trash, Edit, Close
-    ChevronDown, ChevronLeft, ChevronRight
+    ChevronDown
     Play, Stop, Speaker, SpeakerOff
 }
-
-/// Every icon, for the gallery and the tests.
-pub const ICONS: [Icon; 19] = [
-    .Live, .Audio, .Languages, .Vocabulary, .History, .Check, .Info, .Warning, .Folder, .Trash, .Edit, .Close,
-    .ChevronDown, .ChevronLeft, .ChevronRight, .Play, .Stop, .Speaker, .SpeakerOff,
-]
 
 priv const ICON_GRID: f32 = 24.0
 priv const ICON_STROKE: f32 = 1.75
@@ -35,8 +29,6 @@ fn Icon.path(icon: Icon) -> str {
         .Close => "M6.5 6.5L17.5 17.5M17.5 6.5L6.5 17.5"
         .Edit => "M21.2 6.8a2.8 2.8 0 0 0-4-4L3.8 16.2a2 2 0 0 0-.5.8L2.2 21.2a.5.5 0 0 0 .6.6L7 20.7a2 2 0 0 0 .8-.5zM15 5l4 4"
         .ChevronDown => "M6.75 9.75L12 14.25L17.25 9.75"
-        .ChevronLeft => "M14.25 6.75L9.75 12L14.25 17.25"
-        .ChevronRight => "M9.75 6.75L14.25 12L9.75 17.25"
         .Play => "M6 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L7.5 3.64A1 1 0 0 0 6 4.5z"
         .Stop => "M6 4.5H18A1.5 1.5 0 0 1 19.5 6V18A1.5 1.5 0 0 1 18 19.5H6A1.5 1.5 0 0 1 4.5 18V6A1.5 1.5 0 0 1 6 4.5z"
         .Speaker => "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298zM16 9a5 5 0 0 1 0 6M19.364 18.364a9 9 0 0 0 0-12.728"

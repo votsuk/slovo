@@ -3,7 +3,7 @@
 namespace app.pictures
 
 /// What the screens can look like, with the words of a real sermon.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Variants)
 pub enum Scene {
     First
     Ready
@@ -35,11 +35,6 @@ pub enum Scene {
     Reading
     Deleting
 }
-
-pub const SCENES: [Scene; 29] = [
-    .First, .Ready, .Missing, .Asking, .Loading, .Live, .Trouble, .Troubles, .Muted, .NoOutput, .Quiet, .Leaving, .Ended, .Audio, .AudioMenu, .ChannelMenu, .OutputMenu, .LongNames, .AudioLive, .Preparing, .Rehearsal,
-    .Languages, .VoiceMenu, .Vocabulary, .Editing, .NoHistory, .History, .Reading, .Deleting,
-]
 
 priv const MINUTE_MS: u64 = 60_000
 
@@ -137,7 +132,7 @@ pub fn state(scene: Scene, said: [app.Line]) -> app.State {
 }
 
 /// The last click before the picture, which may move the keyboard.
-priv fn last_click(scene: Scene) -> Option<app.Msg> {
+fn last_click(scene: Scene) -> Option<app.Msg> {
     match scene {
         .AudioMenu => .Some(.ToggleMenu(.Input))
         .ChannelMenu => .Some(.ToggleMenu(.Channel))
@@ -199,7 +194,7 @@ pub fn main() -> u8 {
         if args.len() != 3 { return 2 }
         let said = app.read_service(args[1]) catch { std.sys.IoError { .. } => return 1 }
         said[said.len() - 3].spoken = false
-        for scene in SCENES {
+        for scene in std.Variants.values<Scene>() {
             for (size, w, h, scale) in [
                 ("", 1000.0f32, 740.0f32, ui.BackingScale.Retina2x), ("-small", app.MIN_WIDTH, app.MIN_HEIGHT, .Retina2x),
                 // Half of an ultrawide screen that is not Retina, where thin lines are the first to go.

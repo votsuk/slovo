@@ -79,19 +79,15 @@ pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, icon: Icon, name: str, mo
     }
 }
 
-/// What a row is set to, with an arrow because clicking goes somewhere to change or read it.
-pub fn value<Msg>(mut v: ui.View<Msg>, key: str, name: str, shown: str, move msg: Msg) {
-    choice(mut v, key, name, shown, .ChevronRight, 0u8, move msg)
-}
-
-priv fn choice<Msg>(mut v: ui.View<Msg>, key: str, name: str, shown: str, arrow: Icon, flags: u8, move msg: Msg) {
+/// What a row is set to, with an arrow because clicking opens a menu to change it.
+priv fn choice<Msg>(mut v: ui.View<Msg>, key: str, name: str, shown: str, flags: u8, move msg: Msg) {
     let st = v.style(ui.Style { radius: RADIUS_SMALL, bg: .Some(ui.Color.clear()), hover_opacity: .Some(0.8), pressed_opacity: .Some(0.8), focus_for: v.scope_id().child(key) })
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: SPACE_LARGE }, gap: SPACE_SMALL, align: .Center, style: st }) { mut v =>
         press(mut v, name, move msg)
         v.describe(flags, shown)
         short(mut v, "shown", shown, .Body)
         v.decorative()
-        v.row("arrow", ui.Box { w: .Fixed { pt: ARROW_WIDTH } }) { mut v => app.icon(mut v, "icon", arrow, ICON_SIZE, DIM) }
+        v.row("arrow", ui.Box { w: .Fixed { pt: ARROW_WIDTH } }) { mut v => app.icon(mut v, "icon", .ChevronDown, ICON_SIZE, DIM) }
     }
 }
 
@@ -112,7 +108,7 @@ pub fn select<Msg: std.Clone>(
     // As wide as the closed control: the open menu hangs over the page and must not push the row.
     let w = v.measure_text(shown, Voice.Body.style().font) + SPACE_SMALL + ARROW_WIDTH
     v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: SPACE_LARGE } }) { mut v =>
-        choice(mut v, "shown", name, shown, .ChevronDown, if open.is_some() { ui.EXPANDED } else { 0u8 }, toggle.clone())
+        choice(mut v, "shown", name, shown, if open.is_some() { ui.EXPANDED } else { 0u8 }, toggle.clone())
         if open is .Some(way) { menu(mut v, options, chosen, way, move toggle, pick) }
     }
 }
