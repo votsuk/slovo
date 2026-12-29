@@ -18,6 +18,7 @@ priv fn said(asks: [Ask]) -> str {
         .Stop => "stop"
         .Mute { muted } => if muted { "mute" } else { "unmute" }
         .Save => "save"
+        .Sample { voice, output_id } => "$voice speaks to '$output_id'"
         .PickRecording => "pick"
         .ConvertRecording { picked } => "convert $picked"
         .ListServices => "list"
@@ -67,7 +68,7 @@ test "start carries every choice, and a whole service runs through its phases" {
     let s = ready()?
     let _ = on(mut s, .UseInput(Chosen { id: "mixer", name: "The mixer" }))
     assert said(on(mut s, .UseChannel(3))) == "save"
-    assert said(on(mut s, .UseVoice("Hadley"))) == "save"
+    assert said(on(mut s, .UseVoice("Hadley"))) == "Hadley speaks to '', save"
     assert said(on(mut s, .Mute(true))) == ""
     s.settings.terms = [Entry { russian: "хор", english: "choir" }]
     assert s.button_text() == "Start" && s.status() == ("Ready to start", .Good)
@@ -182,6 +183,18 @@ test "sound and voice are locked while a service runs" {
     assert said(on(mut s, .UseInput(Chosen { id: "mixer" }))) == "" && said(on(mut s, .UseOutput(.None))) == ""
     assert said(on(mut s, .UseVoice("Hadley"))) == "" && said(on(mut s, .PickRecording)) == "" && said(on(mut s, .RecordingPicked("x"))) == ""
     assert s.settings == before && s.recording == "" && s.locked_text() == "Stop the translation to change this."
+}
+
+test "a voice introduces itself each time it is chosen, where the English will play" {
+    let s = ready()?
+    let _ = on(mut s, .UseOutput(.Some(Chosen { id: "phones", name: "The phones" })))
+    assert said(on(mut s, .UseVoice("Hadley"))) == "Hadley speaks to 'phones', save" && s.settings.voice == "Hadley"
+    assert said(on(mut s, .UseVoice("Hadley"))) == "Hadley speaks to 'phones'"
+    // Without an output for the service, the one of the computer.
+    let _ = on(mut s, .UseOutput(.None))
+    assert said(on(mut s, .UseVoice("default"))) == "default speaks to '', save"
+    assert said(on(mut s, .UseVoice("Nobody"))) == "" && s.settings.voice == "default"
+    assert introduction("Hadley") == "Hi, I'm Hadley." && introduction("default") == "Hi, I'm Reuben."
 }
 
 test "a pause does not alarm, a dead cable does after 20 seconds" {
@@ -507,6 +520,7 @@ test "no order of clicks and events reaches an impossible state" (seed: u64, mut
                     quit = true
                 }
                 .PickRecording | .LookAround => { assert !running }
+                .Sample { voice, .. } => { assert !running && voice != "Nobody" }
                 .TrashService { folder } | .ReadService { folder } => { assert folder != s.running && folder == "old" }
                 .Save => {
                     let russian: Set<str> = Set.new()

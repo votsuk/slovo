@@ -61,7 +61,7 @@ needs { std.sys.Fs, std.sys.Process, sound.Native, Bell } {
                 std.sys.IoError { .. } | std.sys.Nonzero { .. } => .Failed(.TrashService)
             })
             // The window does the others itself, or sends them to the other threads.
-            .Start { .. } | .Stop | .Mute { .. } | .PickRecording | .ConvertRecording { .. } | .ShowFolder { .. } | .Focus { .. } | .Quit => {}
+            .Start { .. } | .Stop | .Mute { .. } | .Sample { .. } | .PickRecording | .ConvertRecording { .. } | .ShowFolder { .. } | .Focus { .. } | .Quit => {}
         }
     }
 }
@@ -146,6 +146,30 @@ priv fn keep_awake() -> Option<std.sys.IoChild> needs { std.sys.Process } {
         std.sys.IoError { .. } => .None
     }
 }
+
+/// Lets each voice of a `.Sample` introduce itself, until `samples` is closed. Whatever comes next
+/// cuts it off, so a `.Start` keeps it out of the service.
+pub fn run_samples(places: Places, samples: std.sync.Channel<Ask>, mail: Mail) needs { voice.Native, service.Devices, std.sys.Clock, Bell } {
+    while (try samples.recv()).ok() is .Some(ask) {
+        let .Sample { voice: chosen, output_id } = ask else { continue }
+        try { play_sample("${places.folder}/models", chosen, output_id, samples)? } catch {
+            voice.Error { .. } | sound.Error { .. } => mail.send(.Failed(.PlaySample))
+        }
+    }
+}
+
+priv fn play_sample(models_folder: str, chosen: str, output_id: str, samples: std.sync.Channel<Ask>)
+needs { voice.Native, service.Devices, std.sys.Clock } fails { voice.Error, sound.Error } {
+    if is_over(samples) { return }
+    let said = service.sample(models_folder, chosen, introduction(chosen))?
+    if is_over(samples) { return }
+    service.Devices.start_speaking(output_id)?
+    defer service.Devices.stop_speaking()
+    service.Devices.play(said)?
+    while service.Devices.is_speaking() && service.Devices.waiting_ms() > 0 && !is_over(samples) { std.sys.Clock.sleep(std.time.millis(20)) }
+}
+
+priv fn is_over(samples: std.sync.Channel<Ask>) -> bool { samples.len() > 0 || samples.is_closed() }
 
 /// Where converted recordings are kept until the app closes.
 priv fn converted_folder(folder: str) -> str { "$folder/rehearsal" }

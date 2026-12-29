@@ -38,6 +38,8 @@ needs {
     defer std.sync.Channel.release(move starts)
     let picks: std.sync.Channel<str> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move picks)
+    let samples: std.sync.Channel<Ask> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move samples)
     let window: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     let mail = Mail { inbox, window }
     let controls = service.Controls.new()
@@ -46,6 +48,8 @@ needs {
         let clerk = fork { run_errands(places, errands, mail) }
         let host = fork { run_services(places, starts, controls, mail) }
         let converter = fork { run_conversions(places, picks, mail) }
+        // With a loudspeaker of its own, so that it can never close the one of a service.
+        let sampler = fork { provide { service.Devices.Real } { run_samples(places, samples, mail) } }
         let asks: Vec<Ask> = []
         let drawn_ms: u64 = 0
         let sight = Sight {}
@@ -74,8 +78,10 @@ needs {
                     .Start { muted, .. } => {
                         controls.renew()
                         controls.set_muted(muted)
+                        let _ = samples.send(ask.clone())
                         let _ = starts.send(ask.clone())
                     }
+                    .Sample { .. } => { let _ = samples.send(ask.clone()) }
                     .Stop => controls.stop()
                     .Mute { muted } => controls.set_muted(muted)
                     // The system wants these two from the thread of the window.
@@ -100,9 +106,11 @@ needs {
         std.sync.Channel.close(starts)
         std.sync.Channel.close(errands)
         std.sync.Channel.close(picks)
+        std.sync.Channel.close(samples)
         host.join_ok()
         clerk.join_ok()
         converter.join_ok()
+        sampler.join_ok()
     }
     status
 }

@@ -257,7 +257,7 @@ pub fn State.translation_text(s: State) -> str {
     if name.is_empty() { "Not found" } else { name.replace(".gguf", "") }
 }
 
-priv fn State.voices(s: State) -> Vec<str> { if s.models is .Some(m) { m.voices.clone() } else { [DEFAULT_VOICE] } }
+fn State.voices(s: State) -> Vec<str> { if s.models is .Some(m) { m.voices.clone() } else { [DEFAULT_VOICE] } }
 
 /// The chosen voice, or the default when its file is gone.
 pub fn State.voice(s: State) -> str {

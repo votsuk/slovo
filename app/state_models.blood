@@ -32,6 +32,9 @@ priv const DEFAULT_VOICE_NAME: str = "Reuben"
 
 pub fn voice_label(voice: str) -> str { if voice == DEFAULT_VOICE { DEFAULT_VOICE_NAME } else { voice.clone() } }
 
+/// What a voice says when it is chosen.
+pub fn introduction(voice: str) -> str { "Hi, I'm ${voice_label(voice)}." }
+
 priv fn is_character(voice: str) -> bool {
     for c in CHARACTERS {
         if c == voice { return true }

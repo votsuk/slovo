@@ -48,6 +48,7 @@ pub enum Failure {
     /// The recording needs ffmpeg, which is not there.
     FindConverter
     ConvertRecording
+    PlaySample
 }
 
 pub enum Msg {
@@ -106,6 +107,8 @@ pub enum Ask {
     Mute { muted: bool }
     /// Write `State.settings`.
     Save
+    /// Let this voice say who it is, in place of the one that is still speaking.
+    Sample { voice: str, output_id: str }
     /// Show the file dialog, then send `Msg.RecordingPicked` unless it was canceled.
     PickRecording
     /// Answered with `Msg.RecordingConverted`.
@@ -349,9 +352,15 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
         }
         .UseVoice { voice } => {
             s.menu = .None
-            if s.can_change_sound() && voice != s.settings.voice {
-                s.settings.voice = voice
-                return [.Save]
+            if s.can_change_sound() && s.voices().contains(voice) {
+                // Nobody hears a service without an output, but whoever chooses a voice wants to.
+                let output_id = if s.settings.output is .Some(o) { o.id.clone() } else { "" }
+                let asks: Vec<Ask> = [.Sample { voice: voice.clone(), output_id }]
+                if voice != s.settings.voice {
+                    s.settings.voice = voice
+                    asks.push(.Save)
+                }
+                return asks
             }
         }
         .OpenService { folder } => {
@@ -603,6 +612,7 @@ priv fn failure(what: Failure) -> Problem {
         .PickRecording => ("The window for choosing a file could not be opened.", "Try again.")
         .FindConverter => ("This kind of recording needs the program ffmpeg, which is not installed.", "Choose a WAV, MP3 or FLAC file instead.")
         .ConvertRecording => ("No sound could be read from this recording.", "Choose another file.")
+        .PlaySample => ("This voice could not be played.", "Check in Audio what the English plays through, then choose the voice again.")
     }
     Problem { origin: .App, what: happened, advice }
 }
