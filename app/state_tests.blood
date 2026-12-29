@@ -197,6 +197,13 @@ test "a voice introduces itself each time it is chosen, where the English will p
     assert introduction("Hadley") == "Hi, I'm Hadley." && introduction("default") == "Hi, I'm Reuben."
 }
 
+test "the first voice is Miles, or the built-in one where he is not installed" {
+    let s = ready()?
+    assert s.settings.voice == "Miles" && s.voice() == "default"
+    let _ = on(mut s, .ModelsFound(Models { voices: ["Miles", "default"], ..found() }))
+    assert s.voice() == "Miles" && voice_label(s.voice()) == "Miles (American)"
+}
+
 test "a pause does not alarm, a dead cable does after 20 seconds" {
     let s = live()?
     assert s.sound() is .Waiting

@@ -75,7 +75,7 @@ priv fn plain_setup(places: Places) -> service.Setup needs { std.sys.Fs } {
         models_folder: "${places.folder}/models",
         server_program: service.find_program("llama-server", places.path) ?? "llama-server",
         glossary: [],
-        voice: DEFAULT_VOICE,
+        voice: BUILT_IN_VOICE,
     }
 }
 

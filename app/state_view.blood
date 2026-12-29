@@ -257,11 +257,11 @@ pub fn State.translation_text(s: State) -> str {
     if name.is_empty() { "Not found" } else { name.replace(".gguf", "") }
 }
 
-fn State.voices(s: State) -> Vec<str> { if s.models is .Some(m) { m.voices.clone() } else { [DEFAULT_VOICE] } }
+fn State.voices(s: State) -> Vec<str> { if s.models is .Some(m) { m.voices.clone() } else { [BUILT_IN_VOICE] } }
 
-/// The chosen voice, or the default when its file is gone.
+/// The chosen voice, or the built-in one when its file is not there.
 pub fn State.voice(s: State) -> str {
-    if s.voices().contains(s.settings.voice) { s.settings.voice.clone() } else { DEFAULT_VOICE }
+    if s.voices().contains(s.settings.voice) { s.settings.voice.clone() } else { BUILT_IN_VOICE }
 }
 
 /// How many channels the chosen input has; 1 when it is not connected.

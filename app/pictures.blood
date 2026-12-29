@@ -27,6 +27,7 @@ pub enum Scene {
     Preparing
     Rehearsal
     Languages
+    VoiceMenu
     Vocabulary
     Editing
     NoHistory
@@ -35,9 +36,9 @@ pub enum Scene {
     Deleting
 }
 
-pub const SCENES: [Scene; 28] = [
+pub const SCENES: [Scene; 29] = [
     .First, .Ready, .Missing, .Asking, .Loading, .Live, .Trouble, .Troubles, .Muted, .NoOutput, .Quiet, .Leaving, .Ended, .Audio, .AudioMenu, .ChannelMenu, .OutputMenu, .LongNames, .AudioLive, .Preparing, .Rehearsal,
-    .Languages, .Vocabulary, .Editing, .NoHistory, .History, .Reading, .Deleting,
+    .Languages, .VoiceMenu, .Vocabulary, .Editing, .NoHistory, .History, .Reading, .Deleting,
 ]
 
 priv const MINUTE_MS: u64 = 60_000
@@ -51,7 +52,7 @@ pub fn state(scene: Scene, said: [app.Line]) -> app.State {
     send(mut s, .Devices { inputs: [device("MacBook Pro Microphone", 1, true), device("SQ-5 Mixer", 32, false)], outputs: [device("MacBook Pro Speakers", 2, true), device("External Headphones", 2, false)], access })
     send(mut s, .ModelsFound(app.Models {
         missing: if scene is .Missing { ["Hy-MT3-7B-Q4_K_M.gguf"] } else { [] },
-        translation: "Hy-MT3-7B-Q4_K_M.gguf", voices: ["default", "Hadley", "Marcus", "Olivia"],
+        translation: "Hy-MT3-7B-Q4_K_M.gguf", voices: ["Alfie", "Brooklyn", "Elodie-Rose", "Hadley", "Miles", "Preston", "default", "Trevor", "Zoey"],
     }))
     send(mut s, .UseInput(app.Chosen { id: "SQ-5 Mixer", name: "SQ-5 Mixer" }))
     send(mut s, .UseChannel(17))
@@ -109,7 +110,7 @@ pub fn state(scene: Scene, said: [app.Line]) -> app.State {
             send(mut s, .Show(.Audio))
             send(mut s, .RecordingPicked("/Users/anna/Sermons/2026-12-20 Колоссянам 3.mp3"))
         }
-        .Languages => send(mut s, .Show(.Languages))
+        .Languages | .VoiceMenu => send(mut s, .Show(.Languages))
         .Vocabulary => send(mut s, .Show(.Vocabulary))
         .Editing => {
             send(mut s, .Show(.Vocabulary))
@@ -141,6 +142,7 @@ priv fn last_click(scene: Scene) -> Option<app.Msg> {
         .AudioMenu => .Some(.ToggleMenu(.Input))
         .ChannelMenu => .Some(.ToggleMenu(.Channel))
         .OutputMenu => .Some(.ToggleMenu(.Output))
+        .VoiceMenu => .Some(.ToggleMenu(.Voice))
         .Editing => .Some(.SaveTerm)
         _ => .None
     }

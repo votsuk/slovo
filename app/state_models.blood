@@ -1,15 +1,18 @@
 /// Which of the translator's files are on this computer.
 namespace app
 
-pub const DEFAULT_VOICE: str = "default"
+/// The voice of a first start, an American man.
+pub const DEFAULT_VOICE: str = "Miles"
+/// The voice that is there on every system, for when the chosen one is not.
+pub const BUILT_IN_VOICE: str = "default"
 
 pub struct Models {
     /// Names of files that a service cannot do without.
     pub missing: Vec<str> = []
     /// The translation model's file name; "" when there is none.
     pub translation: str = ""
-    /// Voices by their file name, always with the default first.
-    pub voices: Vec<str> = [DEFAULT_VOICE]
+    /// Voices by their file name, in the order of the names people see. Always has the built-in one.
+    pub voices: Vec<str> = [BUILT_IN_VOICE]
 }
 
 /// Voices from Phonon's catalog that no sermon should be heard in.
@@ -27,34 +30,47 @@ priv const CHARACTERS: [str; 12] = [
     "The Thing Under the Stairs",
     "Vyrmathrax the Ancient",
 ]
-/// The catalog's name for the default voice, which is there under both names.
-priv const DEFAULT_VOICE_NAME: str = "Reuben"
+/// The accents that Phonon's catalog gives its other voices. The files do not say.
+priv const AMERICANS: [str; 15] = [
+    "Brooklyn", "Delia", "Easton", "Everly", "Hadley", "Harper", "Juniper", "Marlowe", "Micah", "Miles", "Preston", "Russell", "Sterling", "Trevor", "Zoey",
+]
+priv const BRITONS: [str; 15] = [
+    "Alfie", "Bryony", "Edwin", "Elodie-Rose", "Freya", "Hugh", "Imogen", "Lottie", "Maeve", "Pippa", "Reuben", "Spencer", "Teddy", "Tilly", "Toby",
+]
+/// The catalog's name for the built-in voice, which is there under both names.
+priv const BUILT_IN_NAME: str = "Reuben"
 
-pub fn voice_label(voice: str) -> str { if voice == DEFAULT_VOICE { DEFAULT_VOICE_NAME } else { voice.clone() } }
+pub fn voice_name(voice: str) -> str { if voice == BUILT_IN_VOICE { BUILT_IN_NAME } else { voice.clone() } }
+
+/// The name with its accent, or alone for a voice that is not from the catalog.
+pub fn voice_label(voice: str) -> str {
+    let name = voice_name(voice)
+    if is_in(AMERICANS, name) { "$name (American)" } else if is_in(BRITONS, name) { "$name (British)" } else { name }
+}
 
 /// What a voice says when it is chosen.
-pub fn introduction(voice: str) -> str { "Hi, I'm ${voice_label(voice)}." }
+pub fn introduction(voice: str) -> str { "Hi, I'm ${voice_name(voice)}." }
 
-priv fn is_character(voice: str) -> bool {
-    for c in CHARACTERS {
-        if c == voice { return true }
+priv fn is_in(names: [str], name: str) -> bool {
+    for n in names {
+        if n == name { return true }
     }
     false
 }
 
 /// `missing` are the paths that `service.missing_files` returns, and `translation` is the file it
-/// would load. A voices folder that cannot be read leaves the default voice.
+/// would load. A voices folder that cannot be read leaves the built-in voice.
 pub fn find_models(folder: str, missing: [str], translation: str) -> Models needs { std.sys.Fs } {
     let found = Models { missing: [file_name(path) for path in missing] }
     if !found.missing.contains(translation) { found.translation = translation.clone() }
-    // Windows has the default voice only, in another place.
+    // Windows has the built-in voice only, in another place.
     let files = std.sys.Fs.list("$folder/phonon-coreml/phonon-31m-en/voices") ?? []
-    files.sort_by { a, b => a.name.cmp(b.name) }
     for file in files {
         if !file.name.ends_with(".safetensors") { continue }
         let voice = file.name.replace(".safetensors", "")
-        if voice != DEFAULT_VOICE && voice != DEFAULT_VOICE_NAME && !is_character(voice) { found.voices.push(voice) }
+        if voice != BUILT_IN_VOICE && voice != BUILT_IN_NAME && !is_in(CHARACTERS, voice) { found.voices.push(voice) }
     }
+    found.voices.sort_by { a, b => voice_name(a).cmp(voice_name(b)) }
     found
 }
 
