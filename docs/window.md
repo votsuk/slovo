@@ -49,11 +49,11 @@ Names and meaning are fixed. `needs`, `fails`, `mut` and `move` may be added as 
         Solved { about: About }           // a trouble that lasts is over
         Stopped { reason: str }           // "" when asked to stop. Always the last event
     }
-    pub enum About { Microphone, Loudspeaker, Listening, Saving, Restart, Behind }  // the first four last until Solved
+    pub enum About { Microphone, Loudspeaker, Listening, Saving, Broken, Restart, Behind }  // all but the last two last until Solved
     pub struct Controls                    // shareable: stop(), set_muted(bool)
     run(setup, controls, events: std.sync.Channel<Event>)   // blocks until stopped; the caller gives it a thread
 
-`run` never leaves a `llama-server` behind and never throws past `Stopped`. Results are saved for a live service exactly as they are for the sermon test. A lost device is `Trouble` and is opened again when it returns. A full disk is `Trouble` too, and the service goes on. If it was full from the start, every phrase is written once there is room; if it fills up later, the phrases said until there is room are missing from the files.
+`run` never leaves a `llama-server` behind and never throws past `Stopped`. Results are saved for a live service exactly as they are for the sermon test. A lost device is `Trouble` and is opened again when it returns. An engine that keeps failing is `Trouble` (`Broken`) until a phrase is spoken again. A full disk is `Trouble` too, and the service goes on. If it was full from the start, every phrase is written once there is room; if it fills up later, the phrases said until there is room are missing from the files.
 
 ### app
 

@@ -43,6 +43,7 @@ import http.server, json, os, sys
 model, port = sys.argv[sys.argv.index("-m") + 1], int(sys.argv[sys.argv.index("--port") + 1])
 with open(model, "a") as f: f.write("x")
 starts = os.path.getsize(model)
+if starts > 1 and "for good" in model: sys.exit("no memory")
 class Handler(http.server.BaseHTTPRequestHandler):
     def reply(self, status, body):
         data = json.dumps(body).encode()
@@ -88,13 +89,14 @@ test "a server that dies or answers with an error is started again once per phra
         let _ = std.sys.Process.run(std.sys.argv_command(["/bin/chmod", "+x", program.clone()]))?
         // Another program has the first port, which is no reason to give up.
         let other = try std.sys.Net.listen(std.sys.SocketAddr.localhost(FIRST_PORT), std.sys.ListenOptions {})
-        // The last is still broken after the restart: this phrase fails, and the next one tries anew.
-        let answers = [ask_twice(program, dir.path(), model) ?? "not started" for model in ["dies", "error", "always-dies"]]
+        // The third is still broken after the restart: this phrase fails, and the next one tries anew.
+        // The last cannot start again, which is no restart.
+        let answers = [ask_twice(program, dir.path(), model) ?? "not started" for model in ["dies", "error", "always-dies", "dies for good"]]
         match move other {
             .Ok(fd) => std.sys.Net.close_quiet(move fd)
             .Err(_) => {}
         }
-        assert answers == ["start 2, 1; start 2, 1; ", "start 2, 1; start 2, 1; ", "failed, 1; failed, 3; "]
+        assert answers == ["start 2, 1; start 2, 1; ", "start 2, 1; start 2, 1; ", "failed, 1; failed, 3; ", "failed, 0; failed, 0; "]
     }
 }
 

@@ -254,7 +254,7 @@ priv fn check_events(w: Watched) {
     }
     let seconds = (w.seen[w.seen.len() - 1].ms - listening_ms) / 1000
     assert levels > 9 * seconds && levels < 11 * seconds
-    assert last_problem == STOPPED
+    assert last_problem == "stopped"
     // In the recording this begins at 40.57 seconds: the lost microphone did not move it.
     assert choir_ms > 40_270 && choir_ms < 40_870
 }

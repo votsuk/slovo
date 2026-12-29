@@ -20,7 +20,7 @@ priv fn said(asks: [Ask]) -> str {
         .Save => "save"
         .Sample { voice, output_id } => "$voice speaks to '$output_id'"
         .PickRecording => "pick"
-        .ConvertRecording { picked } => "convert $picked"
+        .ConvertRecording { picked } => "convert ${picked ?? "nothing"}"
         .ListServices => "list"
         .ReadService { folder } => "read $folder"
         .ShowFolder { folder } => "show $folder"
@@ -296,6 +296,13 @@ test "a service that nobody can hear never looks as if all were well" {
     let _ = on(mut s, .Start)
     let _ = event(mut s, .Listening)
     assert s.status() == ("Sound is off", .Warning)
+    // An engine that keeps failing, with every device in order.
+    s = live()?
+    listen(mut s, 10_000, 11_000, 0.1)?
+    break_down(mut s, .Broken)
+    assert s.status() == ("Not translating", .Danger) && s.strips()[0].dismiss.is_none()
+    let _ = event(mut s, .Solved(.Broken))
+    assert s.status() == ("Translating", .Good) && s.strips().is_empty()
 }
 
 test "a dismissed trouble does not nag, but returns when it happens anew" {
@@ -429,6 +436,9 @@ test "history opens, deletes after asking, and leaves the running service alone"
     assert said(on(mut s, .OpenService(old.clone()))) == "read $old" && s.opened is .Some(o) && o.empty_text() == "Opening…"
     let _ = on(mut s, .ServiceRead { folder: "another", lines: [Line { at_ms: 0, russian: "", english: "", spoken: true }] })
     assert s.opened is .Some(o) && o.lines.is_empty()
+    // One that was opened and left before does not close this one.
+    let _ = on(mut s, .Failed(.ReadService("another")))
+    assert s.opened.is_some() && s.strips().is_empty()
     let _ = on(mut s, .ServiceRead { folder: old.clone(), lines: [] })
     assert s.opened is .Some(o) && o.empty_text() == "Nothing was said in this service."
     assert said(on(mut s, .DeleteService(old.clone()))) == "" && s.question() is .Some(q) && q.body.starts_with("Sunday, December 20, 2026, 10:00 will be moved")
@@ -471,12 +481,12 @@ priv fn any_msg(mut t: std.Tape, s: State, now_ms: u64, clock: std.time.DateTime
         27 => .Show([Screen.Live, .Audio, .History][t.pick(3)])
         28 => .Devices { inputs: if t.pick(4) == 0 { [] } else { [device("mixer", 4, true)] }, outputs: [device("phones", 2, true)] }
         29 => .ModelsFound(if t.pick(4) == 0 { Models { missing: ["x"] } } else { found() })
-        30 => .Failed(.ReadService)
+        30 => .Failed(.ReadService(folder))
         31 => .Service(.Loading("the voice"))
         32 | 33 => .Service(.Listening)
         34 => .Service(.Level([0.0f32, 0.01, 0.2][t.pick(3)]))
         35 => .Service(phrase(t.pick(50_000), t.pick(20_000), if t.bool() { "" } else { "too late" }))
-        36 => .Service(.Trouble { about: [service.About.Saving, .Loudspeaker, .Restart][t.pick(3)], message: "" })
+        36 => .Service(.Trouble { about: [service.About.Saving, .Loudspeaker, .Broken, .Restart][t.pick(4)], message: "" })
         37 => .Service(.Stopped(if t.bool() { "" } else { "broken" }))
         38 => .ToggleMenu(.Input)
         _ => .Tick { now_ms: now_ms + t.pick(5000), clock }
@@ -531,7 +541,7 @@ test "no order of clicks and events reaches an impossible state" (seed: u64, mut
                 .TrashService { folder } | .ReadService { folder } => { assert folder != s.running && folder == "old" }
                 .Save => {
                     let russian: Set<str> = Set.new()
-                    for e in s.settings.terms { assert !e.english.is_empty() && russian.insert(comparable(e.russian)) }
+                    for e in s.settings.terms { assert !e.english.is_empty() && russian.insert(core.term_key(e.russian)) }
                 }
                 _ => {}
             }
@@ -569,13 +579,19 @@ test "a recording that cannot be played is converted first, and the last choice 
     assert on(mut s, .Start)[0] is .Start { source, .. } && source is .Recording { path } && path == "/tmp/Sunday.wav"
     s = ready()?
     let _ = on(mut s, .RecordingPicked("/a/Sunday.mp4"))
-    let _ = on(mut s, .Failed(.FindConverter))
+    let _ = on(mut s, .Failed(.FindConverter("/a/Sunday.mp4")))
     assert s.can_start() && s.recording.is_empty() && s.strips()[0].what.contains("ffmpeg")
     // Choosing a microphone instead forgets the recording.
     let _ = on(mut s, .RecordingPicked("/a/Sunday.mp4"))
-    let _ = on(mut s, .UseInput(Chosen {}))
+    assert said(on(mut s, .UseInput(Chosen {}))) == "convert nothing"
     let _ = on(mut s, .RecordingConverted { picked: "/a/Sunday.mp4", path: "/tmp/Sunday.wav" })
     assert s.recording.is_empty() && s.can_start()
+    // So does another recording, and what went wrong with the first is no news any more.
+    let _ = on(mut s, .RecordingPicked("/a/Sunday.mp4"))
+    assert said(on(mut s, .RecordingPicked("/a/May.wav"))) == "convert nothing" && s.recording == "/a/May.wav"
+    let known = s.strips().len()
+    let _ = on(mut s, .Failed(.ConvertRecording("/a/Sunday.mp4")))
+    assert s.strips().len() == known && s.can_start()
 }
 
 test "a microphone that may not be used is explained, and a rehearsal needs none" {

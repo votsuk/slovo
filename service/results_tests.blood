@@ -33,12 +33,13 @@ test "every file is complete after each phrase, and silence says why" {
         assert track[44 + 2200 * 48..] == b"\xff\x3f\x01\xc0"
 
         let silent = phrase(2, 65_000)
-        silent.problem = "refused: TooLong"
+        silent.verdict = .TooLong
+        silent.silence = .Some(.Refused)
         silent.times.play_start_ms = 0
         silent.times.play_end_ms = 0
         r.add(move silent, [])?
         assert std.sys.Fs.read_text("/out/phrases.jsonl")?.lines().len() == 2
-        assert std.sys.Fs.read_text("/out/transcript.md")?.ends_with("| 0:00 | Один \\| два | One \\| two | |\n| 1:05 | Один \\| два | *Silent (refused: TooLong)* | |\n")
+        assert std.sys.Fs.read_text("/out/transcript.md")?.ends_with("| 0:00 | Один \\| два | One \\| two | |\n| 1:05 | Один \\| два | *Silent (refused: Verdict.TooLong)* | |\n")
         assert std.sys.Fs.read_text("/out/summary.json")?.contains("\"skipped\":1")
 
         let whole = r.finish(10_000)?
@@ -66,7 +67,7 @@ test "words said while nothing could be saved are written once it works" {
 
 test "the report counts only what was heard" {
     let noise = phrase(3, 5000)
-    noise.problem = NO_WORDS
+    noise.silence = .Some(.NoWords)
     noise.translating_ms = 0
     noise.times.play_start_ms = 0
     noise.times.play_end_ms = 0

@@ -28,8 +28,23 @@ pub enum News {
     Tell { event: Event }
 }
 
-/// A phrase on its way through the stages. Each stage fills in its own part; `problem` says why
-/// nobody will hear it, and later stages then only pass it on.
+/// Why nobody hears a phrase.
+@derive(Eq, Show)
+pub enum Silence {
+    /// Coughs, music and the like: there was nothing to translate, so nothing went wrong.
+    NoWords
+    /// On its way when the service was stopped.
+    Stopped
+    TooLate
+    NoLoudspeaker
+    /// Its English did not pass the checks; `Phrase.verdict` says which.
+    Refused
+    /// An engine failed.
+    Broken { what: str }
+}
+
+/// A phrase on its way through the stages. Each stage fills in its own part. Once it has a `silence`,
+/// later stages only pass it on.
 pub struct Phrase {
     pub times: core.Times
     /// When the pause had lasted long enough to end the phrase.
@@ -45,14 +60,21 @@ pub struct Phrase {
     pub restarted: bool = false
     pub terms: Vec<core.Term> = []
     pub rate: f32 = 1.0
-    pub problem: str = ""
+    pub silence: Option<Silence> = .None
 }
 
-/// Coughs, music and the like: there was nothing to translate, so nothing went wrong.
-pub const NO_WORDS: str = "no words"
-pub const TOO_LATE: str = "too late"
-/// On its way when the service was stopped.
-pub const STOPPED: str = "stopped"
+/// For the results and the log; "" for a phrase that was heard.
+pub fn Phrase.problem(p: Phrase) -> str {
+    match p.silence {
+        .None => ""
+        .Some(.NoWords) => "no words"
+        .Some(.Stopped) => "stopped"
+        .Some(.TooLate) => "too late"
+        .Some(.NoLoudspeaker) => "no loudspeaker"
+        .Some(.Refused) => "refused: ${p.verdict}"
+        .Some(.Broken { what }) => what.clone()
+    }
+}
 
 /// Phrases that may wait between two stages: an hour and a half of sermon, though only as text. It is
 /// this large so that hearing never waits and never drops one; `core.is_too_late` clears a backlog.

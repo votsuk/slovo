@@ -47,14 +47,14 @@ pub fn translate_all(setup: Setup, wires: Wires) needs { std.sys.Net, std.sys.Pr
     let .Some(began) = wires.wait_for_start(.Translation) else { return }
     let previous: Vec<core.Pair> = []
     while (try wires.heard.recv()).ok() is .Some(phrase) {
-        if phrase.problem.is_empty() {
+        if phrase.silence.is_none() {
             if wires.is_halting() {
-                phrase.problem = STOPPED
+                phrase.silence = .Some(.Stopped)
             } else if core.is_too_late(phrase.times.spoken_end_ms, began.ms()) {
-                phrase.problem = TOO_LATE
+                phrase.silence = .Some(.TooLate)
             }
         }
-        if phrase.problem.is_empty() {
+        if phrase.silence.is_none() {
             phrase.translating_ms = began.ms()
             let restarts = server.restarts
             phrase.terms = core.matching_terms(setup.glossary, phrase.russian)
@@ -66,17 +66,18 @@ pub fn translate_all(setup: Setup, wires: Wires) needs { std.sys.Net, std.sys.Pr
                         previous.push(core.Pair { russian: phrase.russian.clone(), english: i.english.clone() })
                         if previous.len() > core.CONTEXT { previous = previous.slice(1, previous.len()) }
                     } else {
-                        phrase.problem = "refused: ${i.verdict}"
+                        phrase.silence = .Some(.Refused)
                     }
                     phrase.english = i.english.clone()
                     phrase.verdict = i.verdict
                     phrase.retried = i.retried
                     phrase.refused = i.refused.clone()
                 }
-                .Err(e) => { phrase.problem = if wires.is_halting() { STOPPED } else { "translation failed: ${explained(e)}" } }
+                .Err(e) => { phrase.silence = .Some(if wires.is_halting() { .Stopped } else { .Broken("translation failed: ${explained(e)}") }) }
             }
             phrase.restarted = server.restarts > restarts
-            if phrase.restarted && !wires.is_halting() { wires.trouble(.Restart, "The translation stopped working and was started again.") }
+            // One that broke again at once is `Broken`.
+            if phrase.restarted && !(phrase.silence is .Some(.Stopped | .Broken { .. })) { wires.trouble(.Restart, "The translation stopped working and was started again.") }
             phrase.times.translated_ms = began.ms()
         }
         if wires.translated.send(move phrase).is_err() { return }
@@ -181,8 +182,9 @@ needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } 
     let t = match move std.mem.replace(mut s.running, .None) {
         .Some(t) => t
         .None => {
+            let fresh = start_translator(s.program, s.model, wires)?
             s.restarts += 1
-            start_translator(s.program, s.model, wires)?
+            fresh
         }
     }
     let answer = provide { Hurry(wires.halting.share()) } { try t.translate(messages) }

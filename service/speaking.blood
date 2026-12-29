@@ -43,6 +43,7 @@ needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs } fails { voice.Error, 
     let output = Output { id: setup.output_id.clone(), plug: Plug.new(.Loudspeaker), end_ms: 0 }
     // The listeners matter more than the log, so a full disk stops nothing.
     let saving = true
+    let broken = false
     note_saving(mut saving, try results.open(), wires)
     loop {
         let works = output.works(began, controls, wires)
@@ -51,22 +52,22 @@ needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs } fails { voice.Error, 
             continue
         }
         let samples: Vec<f32> = []
-        if phrase.problem.is_empty() {
+        if phrase.silence.is_none() {
             if wires.is_halting() {
-                phrase.problem = STOPPED
+                phrase.silence = .Some(.Stopped)
             } else if !works {
-                phrase.problem = "no loudspeaker"
+                phrase.silence = .Some(.NoLoudspeaker)
             } else if core.is_too_late(phrase.times.spoken_end_ms, output.free_at(began.ms())) {
-                phrase.problem = TOO_LATE
+                phrase.silence = .Some(.TooLate)
             }
         }
-        if phrase.problem.is_empty() {
+        if phrase.silence.is_none() {
             match move try speaker.speak(phrase.english) {
                 .Ok(spoken) => { samples = spoken.samples.clone() }
-                .Err(e) => { phrase.problem = "speech failed: ${e.reason}" }
+                .Err(e) => { phrase.silence = .Some(.Broken("speech failed: ${e.reason}")) }
             }
         }
-        if phrase.problem.is_empty() {
+        if phrase.silence.is_none() {
             phrase.times.voiced_ms = began.ms()
             let slot = core.next_slot(phrase.times.voiced_ms, output.free_at(phrase.times.voiced_ms), playing_ms(samples))
             if slot.rate > 1.0 { samples = voice.faster(samples, slot.rate) }
@@ -79,10 +80,11 @@ needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs } fails { voice.Error, 
                 phrase.times.play_end_ms = start_ms + playing_ms(samples)
                 output.end_ms = phrase.times.play_end_ms
             } catch {
-                sound.Error { reason } => { phrase.problem = "speech failed: $reason" }
+                sound.Error { reason } => { phrase.silence = .Some(.Broken("speech failed: $reason")) }
             }
         }
-        if phrase.problem != NO_WORDS { wires.tell(phrase_event(phrase)) }
+        note_lost(mut broken, phrase, wires)
+        if !(phrase.silence is .Some(.NoWords)) { wires.tell(phrase_event(phrase)) }
         note_saving(mut saving, try results.add(move phrase, samples), wires)
     }
     // The last words are still in the loudspeaker.
@@ -96,6 +98,22 @@ pub fn sample(models_folder: str, voice_name: str, text: str) -> Vec<f32> needs 
     let speaker = voice.Speaker.open("$models_folder/${phonon()}", voice_name)?
     defer speaker.close()
     speaker.speak(text)?.samples.clone()
+}
+
+/// Every phrase ends here, so here it shows whether they get through, whichever stage failed.
+priv fn note_lost(mut broken: bool, phrase: Phrase, wires: Wires) {
+    match phrase.silence {
+        .None => {
+            if broken { wires.tell(.Solved(.Broken)) }
+            broken = false
+        }
+        .Some(.Broken { what }) => {
+            if !broken { wires.trouble(.Broken, "Nobody hears what is said now: $what") }
+            broken = true
+        }
+        .Some(.TooLate) => wires.trouble(.Behind, "This was left out, because it came too late: ${phrase.russian}")
+        .Some(.NoWords | .Stopped | .NoLoudspeaker | .Refused) => {}
+    }
 }
 
 priv fn note_saving(mut saving: bool, done: std.Result<(), std.sys.IoError>, wires: Wires) {
@@ -113,7 +131,7 @@ priv fn phrase_event(p: Phrase) -> Event {
         russian: p.russian.clone(),
         english: p.english.clone(),
         delay_ms: std.u64.saturating_sub(p.times.play_start_ms, p.times.spoken_start_ms),
-        problem: p.problem.clone(),
+        problem: p.problem(),
     }
 }
 

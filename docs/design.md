@@ -80,7 +80,7 @@ Four threads beside each other, so that the window never waits:
 
 - **The window** (`main`) owns the state, draws it and does what `on` asks for. It sleeps until something happens, and wakes 4 times a second for the clock.
 - **Errands** (`behind`) do one thing after the other that takes a while: list devices, look for models, save settings, read and delete files.
-- **Conversions** (`behind`) make a WAV of a rehearsal recording that is a video or M4A. An hour of it takes a while, so it has a thread of its own, and it gives up when the app closes or another recording is picked.
+- **Conversions** (`behind`) make a WAV of a rehearsal recording that is a video or M4A. An hour of it takes a while, so it has a thread of its own, and it gives up when the app closes or anything else is chosen.
 - **The service** (`behind`) runs one service after the other and keeps the Mac awake meanwhile.
 
 They answer with a `Msg` in one inbox and then post an empty event to the window, which wakes it. When the window closes, `controls.stop()` ends the service, the errands that are left are finished, and only then does the program end.

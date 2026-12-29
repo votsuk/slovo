@@ -51,10 +51,12 @@ pub enum About {
     Listening
     /// The listeners hear everything all the same.
     Saving
+    /// Phrases are lost, because an engine keeps failing. Solved by the next one that is spoken.
+    Broken
     // These are over when they are told.
     /// An engine broke and was started again.
     Restart
-    /// A phrase was left out, because too many wait.
+    /// A phrase was left out, because it would have come too late.
     Behind
 }
 

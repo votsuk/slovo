@@ -133,7 +133,11 @@ static bool open_line(Line *l, uint32_t how, ma_device_config config, const char
 static bool start_line(Line *l, uint32_t how, char *error, size_t error_size) {
     if (how == BY_HAND) return true;
     ma_result result = ma_device_start(&l->device);
-    if (result == MA_SUCCESS) return true;
+    if (result == MA_SUCCESS) {
+        // Opening may take seconds, as with Bluetooth, and is not the silence of a lost device.
+        atomic_store(&l->last_call_ms, now_ms(l));
+        return true;
+    }
     snprintf(error, error_size, "The sound device did not start: %s.", ma_result_description(result));
     return false;
 }

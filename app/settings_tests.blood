@@ -70,6 +70,9 @@ test "a term needs both sides and may not be there already" {
     assert term_problem(terms, "", " вечеря  господня ", "x") == "“Вечеря Господня” is already in the list. Edit that entry instead."
     assert term_problem(terms, "", "Еще", "x").contains("already")
     assert term_problem(terms, "", "вечеря", "supper") == ""
+    // Whatever the glossary cannot tell apart, or never finds.
+    assert term_problem(terms, "", "Вечеря-Господня.", "x").contains("already") && term_problem(terms, "", "Вечерря Господня", "x").contains("already")
+    assert term_problem(terms, "", "—", "x") == "Fill in the Russian word." && term_problem(terms, "", "и", "and") == "Fill in the Russian word."
     // An entry may keep its own word, but not take another's.
     assert term_problem(terms, "ещё", "еще", "more") == ""
     assert term_problem(terms, "ещё", "вечеря господня", "more").contains("already")

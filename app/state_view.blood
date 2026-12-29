@@ -122,6 +122,7 @@ pub fn State.status(s: State) -> (str, Tone) {
         .Live => {
             if s.has_trouble(.Loudspeaker) { return ("No English sound", .Danger) }
             if s.has_trouble(.Listening) || s.sound() is .NoSound { return ("Preacher not heard", .Danger) }
+            if s.has_trouble(.Broken) { return ("Not translating", .Danger) }
             if s.is_silent() { return ("Sound is off", .Warning) }
             (if s.recording.is_empty() { "Translating" } else { "Rehearsing" }, .Good)
         }

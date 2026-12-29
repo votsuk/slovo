@@ -58,6 +58,11 @@ test "ё, capitals and a lost double letter do not matter" {
     assert finds("колосянам", "К КОЛОССЯНАМ 3:16")
 }
 
+test "a term with a Latin letter or a digit among its last ones is only another word" {
+    // The "o" of the first is Latin, as someone types it with the wrong keyboard.
+    for term in ["псалoм", "ковид1", "aльфa", "хoрь"] { assert !finds(term, "Мы поём псалом о мире") && finds(term, "это $term") }
+}
+
 test "only the terms present come back, once each and in glossary order" {
     assert found(["служение", "благодать", "хор"], "Хор — это служение. Хор! Наше служение") == ["служение", "хор"]
     assert found(["хор"], "").is_empty()

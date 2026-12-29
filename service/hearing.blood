@@ -113,14 +113,14 @@ needs { speech.Native, std.sys.Clock } {
     let sound = heard.sound.slice(from_ms, cut.end_ms)
     let all = try { with_listener<Vec<speech.Word>>(mut listener, models, wires, { mut l => try l.transcribe(sound) })? } catch {
         speech.Error { message } => {
-            send(began, mut heard, wires, start_ms, cut.end_ms, cut_ms, "", "recognition failed: $message")
+            send(began, mut heard, wires, start_ms, cut.end_ms, cut_ms, "", .Some(.Broken("recognition failed: $message")))
             return
         }
     }
     // A word that was cut in two counts where most of it is.
     let words = [w.clone() for w in all if from_ms + (w.start_ms + w.end_ms) / 2 >= heard.until_ms]
     if words.is_empty() {
-        send(began, mut heard, wires, cut.start_ms, cut.end_ms, cut_ms, "", NO_WORDS)
+        send(began, mut heard, wires, cut.start_ms, cut.end_ms, cut_ms, "", .Some(.NoWords))
         return
     }
     let split = core.hold_back(std.text.join([w.text.clone() for w in words], " "))
@@ -134,17 +134,17 @@ needs { speech.Native, std.sys.Clock } {
     }
     heard.held = split.later.clone()
     heard.context_ms = std.num.min(cut.start_ms, heard.until_ms)
-    if !split.now.is_empty() { send(began, mut heard, wires, start_ms, end_ms, cut_ms, split.now, "") }
+    if !split.now.is_empty() { send(began, mut heard, wires, start_ms, end_ms, cut_ms, split.now, .None) }
 }
 
 /// Nobody finished the sentence, so what there is of it goes out, except loose words at its end.
 priv fn send_held(began: Began, mut heard: Heard, wires: Wires) needs { std.sys.Clock } {
     if heard.held.is_empty() { return }
     let text = core.hold_back("${std.mem.take(mut heard.held)}.").now
-    if !text.is_empty() { send(began, mut heard, wires, heard.until_ms, heard.last_cut.end_ms, began.ms(), text, "") }
+    if !text.is_empty() { send(began, mut heard, wires, heard.until_ms, heard.last_cut.end_ms, began.ms(), text, .None) }
 }
 
-priv fn send(began: Began, mut heard: Heard, wires: Wires, start_ms: u64, end_ms: u64, cut_ms: u64, russian: str, problem: str)
+priv fn send(began: Began, mut heard: Heard, wires: Wires, start_ms: u64, end_ms: u64, cut_ms: u64, russian: str, move silence: Option<Silence>)
 needs { std.sys.Clock } {
     heard.phrases += 1
     let times = core.Times {
@@ -157,7 +157,6 @@ needs { std.sys.Clock } {
         play_start_ms: 0,
         play_end_ms: 0,
     }
-    if wires.heard.try_send(Phrase { times, cut_ms, translating_ms: 0, russian: russian.clone(), problem: problem.clone() }) is .Err(.Full { item }) {
-        wires.trouble(.Behind, "The translation is too far behind, and this was left out: ${item.russian}")
-    }
+    // It is never full, see `WAITING`.
+    let _ = wires.heard.try_send(Phrase { times, cut_ms, translating_ms: 0, russian: russian.clone(), silence })
 }

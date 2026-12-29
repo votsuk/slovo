@@ -1,0 +1,24 @@
+namespace service
+
+priv fn ended(move silence: Option<Silence>) -> Phrase {
+    let times = core.Times { id: 1, spoken_start_ms: 0, spoken_end_ms: 0, heard_ms: 0, translated_ms: 0, voiced_ms: 0, play_start_ms: 0, play_end_ms: 0 }
+    Phrase { times, cut_ms: 0, translating_ms: 0, russian: "Мир вам", silence }
+}
+
+test "an engine that keeps failing is told once, until a phrase is spoken again" {
+    let told = with_wires<Vec<str>, std.tasks.NoError> { wires =>
+        let broken = false
+        let phrases: Vec<Option<Silence>> = [.None, .Some(.Broken("a")), .Some(.NoWords), .Some(.Broken("b")), .Some(.TooLate), .Some(.Refused), .None, .None]
+        for silence in phrases { note_lost(mut broken, ended(silence.clone()), wires) }
+        let told: Vec<str> = []
+        while wires.news.try_recv().ok() is .Some(news) {
+            told.push(match news {
+                .Tell(.Trouble { about, message }) => "$about: $message"
+                .Tell(.Solved { about }) => "$about is over"
+                _ => "something else"
+            })
+        }
+        told
+    }
+    assert told == ["About.Broken: Nobody hears what is said now: a", "About.Behind: This was left out, because it came too late: Мир вам", "About.Broken is over"]
+}

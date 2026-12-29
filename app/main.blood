@@ -36,7 +36,7 @@ needs {
     defer std.sync.Channel.release(move errands)
     let starts: std.sync.Channel<Ask> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move starts)
-    let picks: std.sync.Channel<str> = std.sync.Channel.unbounded()
+    let picks: std.sync.Channel<Option<str>> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move picks)
     let samples: std.sync.Channel<Ask> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move samples)

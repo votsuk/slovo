@@ -95,7 +95,7 @@ pub fn Results.add(mut r: Results, move phrase: Phrase, sound: [f32]) needs { st
         std.sys.Fs.write_all(r.files[0].lines, json_line(p))?
         std.sys.Fs.write_all(r.files[0].transcript, transcript_row(p))?
     }
-    if p.problem.is_empty() { r.files[0].english.place(p.times.play_start_ms, sound)? }
+    if p.silence.is_none() { r.files[0].english.place(p.times.play_start_ms, sound)? }
     // Until the end, the share of time counts the part heard so far.
     let _ = r.write_summary(p.times.spoken_end_ms)?
 }
@@ -137,7 +137,7 @@ priv fn json_line(p: Phrase) -> str {
         cut_ms: p.cut_ms,
         translating_ms: p.translating_ms,
         rate: (p.rate.to_f64() * 1000.0).round() / 1000.0,
-        problem: p.problem.clone(),
+        problem: p.problem(),
     }
     "${std.json.encode(line)}\n"
 }
@@ -145,8 +145,8 @@ priv fn json_line(p: Phrase) -> str {
 priv const TRANSCRIPT_HEAD: str = "# Sermon test\n\nFor the reviewer: mark each phrase good, minor (awkward, or a detail is off) or serious (wrong meaning, wrong verse, wrong teaching). \"Silent\" means the listeners heard nothing.\n\n| Time | Russian, as recognized | English, as spoken | good / minor / serious |\n|---|---|---|---|\n"
 
 priv fn transcript_row(p: Phrase) -> str {
-    if p.problem == NO_WORDS { return "" }
-    let english = if p.problem.is_empty() { p.english.clone() } else { "*Silent (${p.problem})*" }
+    if p.silence is .Some(.NoWords) { return "" }
+    let english = if p.silence.is_none() { p.english.clone() } else { "*Silent (${p.problem()})*" }
     "| ${clock_time(p.times.spoken_start_ms)} | ${cell(p.russian)} | ${cell(english)} | |\n"
 }
 
@@ -161,13 +161,13 @@ priv fn clock_time(ms: u64) -> str {
 }
 
 pub fn report(done: [Phrase], recording_ms: u64) -> Report {
-    let spoken = [p.times for p in done if p.problem.is_empty()]
+    let spoken = [p.times for p in done if p.silence.is_none()]
     let without_words: u64 = 0
     let retried: u64 = 0
     let server_restarts: u64 = 0
     let playing_ms: u64 = 0
     for p in done {
-        if p.problem == NO_WORDS { without_words += 1 }
+        if p.silence is .Some(.NoWords) { without_words += 1 }
         if p.retried { retried += 1 }
         if p.restarted { server_restarts += 1 }
         playing_ms += p.times.play_end_ms - p.times.play_start_ms
@@ -187,10 +187,10 @@ pub fn report(done: [Phrase], recording_ms: u64) -> Report {
         delay_from_end: delays.from_end,
         median_steps: Steps {
             speaking_ms: median([between(t.spoken_start_ms, t.spoken_end_ms) for t in spoken]),
-            pause_ms: median([between(p.times.spoken_end_ms, p.cut_ms) for p in done if p.problem.is_empty()]),
-            recognition_ms: median([between(p.cut_ms, p.times.heard_ms) for p in done if p.problem.is_empty()]),
+            pause_ms: median([between(p.times.spoken_end_ms, p.cut_ms) for p in done if p.silence.is_none()]),
+            recognition_ms: median([between(p.cut_ms, p.times.heard_ms) for p in done if p.silence.is_none()]),
             wait_for_translator_ms: median(at_translator),
-            translation_ms: median([between(p.translating_ms, p.times.translated_ms) for p in done if p.problem.is_empty()]),
+            translation_ms: median([between(p.translating_ms, p.times.translated_ms) for p in done if p.silence.is_none()]),
             voice_ms: median([between(t.translated_ms, t.voiced_ms) for t in spoken]),
             wait_to_play_ms: median(to_play),
         },

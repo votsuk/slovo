@@ -55,7 +55,7 @@ needs { std.sys.Fs, std.sys.Process, sound.Native, Bell } {
             .Save => save_settings(folder, errand.settings) catch { std.sys.IoError { .. } => mail.send(.Failed(.SaveSettings)) }
             .ListServices => mail.send(try { .ServicesListed(list_services(services)?) } catch { std.sys.IoError { .. } => .Failed(.ListServices) })
             .ReadService { folder: name } => mail.send(try { .ServiceRead { folder: name.clone(), lines: read_service("$services/$name")? } } catch {
-                std.sys.IoError { .. } => .Failed(.ReadService)
+                std.sys.IoError { .. } => .Failed(.ReadService(name.clone()))
             })
             .TrashService { folder: name } => mail.send(try { trash_service("$services/$name")?; .ServiceTrashed(name.clone()) } catch {
                 std.sys.IoError { .. } | std.sys.Nonzero { .. } => .Failed(.TrashService)
@@ -175,26 +175,27 @@ priv fn is_over(samples: std.sync.Channel<Ask>) -> bool { samples.len() > 0 || s
 priv fn converted_folder(folder: str) -> str { "$folder/rehearsal" }
 
 /// Makes a WAV of each recording that cannot be played as it is, such as a video, until `picks` is
-/// closed. On a thread of its own because an hour of video takes a while.
-pub fn run_conversions(places: Places, picks: std.sync.Channel<str>, mail: Mail) needs { std.sys.Fs, std.sys.Process, Bell } {
+/// closed. Whatever comes next, another one or `.None`, ends the one before. On a thread of its own because an hour of video takes a while.
+pub fn run_conversions(places: Places, picks: std.sync.Channel<Option<str>>, mail: Mail) needs { std.sys.Fs, std.sys.Process, Bell } {
     let kept = converted_folder(places.folder)
-    while (try picks.recv()).ok() is .Some(picked) {
+    while (try picks.recv()).ok() is .Some(wanted) {
+        let .Some(picked) = wanted else { continue }
         let path = "$kept/${std.path.file_name(picked) ?? "recording"}.wav"
         let .Some(ffmpeg) = service.find_program("ffmpeg", places.path) else {
-            mail.send(.Failed(.FindConverter))
+            mail.send(.Failed(.FindConverter(picked)))
             continue
         }
         let done = try convert(ffmpeg, picked, path, picks)
-        // Another one was picked meanwhile, or the app closes.
+        // It is not wanted any more, or the app closes.
         if picks.len() > 0 || picks.is_closed() { continue }
-        mail.send(if done is .Ok(true) { .RecordingConverted { picked, path } } else { .Failed(.ConvertRecording) })
+        mail.send(if done is .Ok(true) { .RecordingConverted { picked, path } } else { .Failed(.ConvertRecording(picked)) })
     }
     // Most often there is none.
     let _ = (try std.sys.Fs.remove_tree(kept)).ok()
 }
 
-/// Whether it worked. Gives up when another one is picked or the app closes.
-priv fn convert(ffmpeg: str, picked: str, path: str, picks: std.sync.Channel<str>) -> bool
+/// Whether it worked. Gives up when it is not wanted any more or the app closes.
+priv fn convert(ffmpeg: str, picked: str, path: str, picks: std.sync.Channel<Option<str>>) -> bool
 needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(std.path.parent(path) ?? "")?
     let command = std.sys.command(ffmpeg)

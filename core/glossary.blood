@@ -33,6 +33,9 @@ priv fn contains_term(spoken: [str], term: [str]) -> bool {
     false
 }
 
+/// The same for two spellings that are one term to `matching_terms`; "" for one that it never finds.
+pub fn term_key(russian: str) -> str { std.text.join(glossary_words(russian), " ") }
+
 /// Recognition often drops one of two equal consonants ("Колосянам"), so both sides lose it. "И"
 /// may stand anywhere for emphasis ("повязкой и на лбу"), so it does not separate the words of a term.
 priv fn glossary_words(text: str) -> Vec<str> {
@@ -112,13 +115,15 @@ priv fn has_ending(word: str, stem: str, endings: str) -> bool {
 
 /// "церков" becomes "церкв" and "агнец" becomes "агнц", as in "церкви" and "агнца".
 priv fn without_fleeting_vowel(stem: str) -> str {
-    // Every Russian letter is two bytes.
+    // Three Russian letters, of two bytes each.
     if stem.len() < 6 {
         return stem.clone()
     }
-    let last = stem.len() - 2
-    let vowel: view str = stem[last - 2..last]
-    if vowel == "о" || vowel == "е" { "${stem[..last - 2]}${stem[last..]}" } else { stem.clone() }
+    // Someone may have typed a Latin letter or a digit among them, which is one byte.
+    let last = stem.floor_char_boundary(stem.len() - 1)
+    let before = stem.floor_char_boundary(last - 1)
+    let vowel: view str = stem[before..last]
+    if vowel == "о" || vowel == "е" { "${stem[..before]}${stem[last..]}" } else { stem.clone() }
 }
 
 /// A starting glossary for a Russian evangelical church. Words with an everyday second meaning

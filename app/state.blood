@@ -36,18 +36,18 @@ pub enum Menu {
     Voice
 }
 
-/// Something `main` tried for an `Ask` and could not do.
-@derive(Copy, Eq, Show)
+/// Something `main` tried for an `Ask` and could not do. What may be unwanted by now says which it was.
+@derive(Eq, Show)
 pub enum Failure {
     SaveSettings
     ListServices
-    ReadService
+    ReadService { folder: str }
     ShowFolder
     TrashService
     PickRecording
     /// The recording needs ffmpeg, which is not there.
-    FindConverter
-    ConvertRecording
+    FindConverter { picked: str }
+    ConvertRecording { picked: str }
     PlaySample
 }
 
@@ -111,8 +111,9 @@ pub enum Ask {
     Sample { voice: str, output_id: str }
     /// Show the file dialog, then send `Msg.RecordingPicked` unless it was canceled.
     PickRecording
-    /// Answered with `Msg.RecordingConverted`.
-    ConvertRecording { picked: str }
+    /// Convert this recording and give up any other; `.None` when none is wanted any more. Answered
+    /// with `Msg.RecordingConverted`.
+    ConvertRecording { picked: Option<str> }
     /// Answered with `Msg.ServicesListed`.
     ListServices
     /// Answered with `Msg.ServiceRead`.
@@ -265,11 +266,9 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
         }
         .RecordingPicked { path } => {
             if s.can_change_sound() {
-                s.converting = ""
-                if can_play(path) { s.recording = path } else {
-                    s.converting = path.clone()
-                    return [.ConvertRecording(path)]
-                }
+                if can_play(path) { return s.use_recording(path) }
+                s.converting = path.clone()
+                return [.ConvertRecording(.Some(path))]
             }
         }
         .RecordingConverted { picked, path } => {
@@ -280,8 +279,18 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
             }
         }
         .Failed { what } => {
-            if what is .ReadService { s.opened = .None }
-            if what is .FindConverter | .ConvertRecording { s.converting = "" }
+            // Nobody waits for it when something else was chosen meanwhile.
+            match what {
+                .ReadService { folder } => {
+                    if !s.is_open(folder) { return [] }
+                    s.opened = .None
+                }
+                .FindConverter { picked } | .ConvertRecording { picked } => {
+                    if picked != s.converting { return [] }
+                    s.converting = ""
+                }
+                _ => {}
+            }
             s.report(failure(what))
         }
         .Show { screen } => {
@@ -324,13 +333,13 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
         .UseInput { device } => {
             s.menu = .None
             if s.can_change_sound() {
-                s.recording = ""
-                s.converting = ""
+                let asks = s.use_recording("")
                 if device != s.settings.input {
                     s.settings.input = device
                     s.settings.channel = 1
-                    return [.Save]
+                    asks.push(.Save)
                 }
+                return asks
             }
         }
         .UseChannel { channel } => {
@@ -381,6 +390,14 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
     []
 }
 
+/// Takes `recording`, or the microphone for "", in place of one that may still be converted.
+priv fn State.use_recording(mut s: State, recording: str) -> Vec<Ask> {
+    s.recording = recording.clone()
+    if s.converting.is_empty() { return [] }
+    s.converting = ""
+    [.ConvertRecording(.None)]
+}
+
 priv fn State.tick(mut s: State, now_ms: u64, clock: std.time.DateTime) -> Vec<Ask> {
     s.now_ms = std.num.max(s.now_ms, now_ms)
     s.clock = .Some(clock)
@@ -423,6 +440,7 @@ priv fn trouble(about: service.About) -> Problem {
         .Loudspeaker => (.Danger, "Listeners hear nothing. The headphones or loudspeaker do not work.", "Plug them in again. The English returns by itself.")
         .Microphone => (.Danger, "The preacher is not heard. The microphone does not work.", "Plug it in again. The translation goes on by itself.")
         .Listening => (.Danger, "The preacher is not understood. Something in the translator broke.", "If this stays, press Stop, then Start.")
+        .Broken => (.Danger, "Listeners are missing words. A part of the translator broke.", "If this stays, press Stop, then Start.")
         .Saving => (.Warning, "This service is not being saved. The translation goes on.", "Free some space on the disk. Saving goes on by itself.")
         .Restart => (.Warning, "A part of the translator broke and was started again.", "A phrase may be missing. If it happens often, close other programs.")
         .Behind => (.Warning, "The translation is too far behind, so some words were left out.", "Close other programs.")
@@ -606,12 +624,12 @@ priv fn failure(what: Failure) -> Problem {
     let (happened, advice) = match what {
         .SaveSettings => ("Your last change could not be saved.", "Check that the disk is not full, then make the change again.")
         .ListServices => ("Past services could not be listed.", "Open History again to retry.")
-        .ReadService => ("This service could not be opened.", "Show its folder to look at the files.")
+        .ReadService { .. } => ("This service could not be opened.", "Show its folder to look at the files.")
         .ShowFolder => ("The folder could not be shown.", "Open History again to see whether the service is still there.")
         .TrashService => ("The service could not be deleted.", "Close any program that is using its files, then try again.")
         .PickRecording => ("The window for choosing a file could not be opened.", "Try again.")
-        .FindConverter => ("This kind of recording needs the program ffmpeg, which is not installed.", "Choose a WAV, MP3 or FLAC file instead.")
-        .ConvertRecording => ("No sound could be read from this recording.", "Choose another file.")
+        .FindConverter { .. } => ("This kind of recording needs the program ffmpeg, which is not installed.", "Choose a WAV, MP3 or FLAC file instead.")
+        .ConvertRecording { .. } => ("No sound could be read from this recording.", "Choose another file.")
         .PlaySample => ("This voice could not be played.", "Check in Audio what the English plays through, then choose the voice again.")
     }
     Problem { origin: .App, what: happened, advice }

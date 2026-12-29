@@ -92,19 +92,13 @@ priv fn keep_aside(folder: str, path: str) -> str needs { std.sys.Fs } {
 /// Why this term cannot be kept, or "". `was` is the Russian of the entry being changed, "" for a
 /// new one.
 pub fn term_problem(terms: [Entry], was: str, russian: str, english: str) -> str {
-    let word = comparable(russian)
-    if word.is_empty() { return "Fill in the Russian word." }
+    let key = core.term_key(russian)
+    if key.is_empty() { return "Fill in the Russian word." }
     if english.trim().is_empty() { return "Fill in the English translation." }
     for t in terms {
-        if t.russian != was && comparable(t.russian) == word {
+        if t.russian != was && core.term_key(t.russian) == key {
             return "“${t.russian}” is already in the list. Edit that entry instead."
         }
     }
     ""
-}
-
-/// Two spellings that the glossary would treat as one term.
-priv fn comparable(russian: str) -> str {
-    let words = [word.clone() for word in std.text.lower(russian).replace("ё", "е").split(" ") if !word.is_empty()]
-    std.text.join(words, " ")
 }
