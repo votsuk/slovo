@@ -7,7 +7,9 @@ pub const FIRST_VOICE: str = "Miles"
 pub const BUILT_IN_VOICE: str = voice.DEFAULT_VOICE
 
 pub struct Models {
-    /// Names of files that a service cannot do without.
+    /// Where all but the programs belong.
+    pub folder: str = ""
+    /// What a service cannot do without: places in `folder`, and names of programs.
     pub missing: Vec<str> = []
     /// The translation model's file name; "" when there is none.
     pub translation: str = ""
@@ -60,7 +62,7 @@ priv fn is_in(names: [str], name: str) -> bool {
 
 pub fn find_models(installed: service.Installation) -> Models needs { std.sys.Fs } {
     // The chosen voice is no hindrance, since the built-in one speaks when it is not there.
-    let found = Models { missing: [file_name(path) for path in installed.missing(BUILT_IN_VOICE)] }
+    let found = Models { folder: installed.models.clone(), missing: [(path.strip_prefix("${installed.models}/") ?? file_name(path)).clone() for path in installed.missing(BUILT_IN_VOICE)] }
     if !found.missing.contains(installed.translation_model) { found.translation = installed.translation_model.clone() }
     for voice in installed.voices() {
         if voice != BUILT_IN_VOICE && voice != BUILT_IN_NAME && !is_in(CHARACTERS, voice) { found.voices.push(voice.clone()) }

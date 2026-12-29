@@ -39,7 +39,7 @@ priv fn State.blocker(s: State) -> Option<Strip> {
 priv fn State.hindrance(s: State) -> (str, str) {
     if s.models is .Some(models) && s.inputs is .Some(inputs) {
         if !models.missing.is_empty() {
-            return ("Some files of the translator are missing.", "Put them back, and this message goes away: ${std.text.join(models.missing, ", ")}")
+            return ("Some files of the translator are missing.", "Put them in ${models.folder}, and this message goes away: ${std.text.join(models.missing, ", ")}")
         }
         if s.recording.is_empty() {
             if s.access is .Denied { return ("This app may not use the microphone.", "Open System Settings, Privacy & Security, Microphone, and switch on Slovo.") }
@@ -338,6 +338,19 @@ pub fn State.clear_text(s: State) -> str {
         0 => ""
         1 => "Moves 1 past service to the ${trash_name()}."
         n => "Moves all $n past services to the ${trash_name()}."
+    }
+}
+
+/// At the bottom of the sidebar.
+pub fn State.version_text(s: State) -> str { if s.version is .Some(v) { "v$v" } else { "Development build" } }
+
+/// What came of the last look for a newer version; "" when there is nothing to say.
+pub fn State.update_text(s: State) -> str {
+    match s.update {
+        .Unasked | .Newer { .. } => ""
+        .Checking => "Checking for updates…"
+        .Current => "Slovo is up to date"
+        .Unknown => "Update check failed"
     }
 }
 

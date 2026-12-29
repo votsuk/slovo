@@ -58,6 +58,7 @@ pub enum Failure {
     FindConverter { picked: str }
     ConvertRecording { picked: str }
     PlaySample
+    OpenDownload
 }
 
 pub enum Msg {
@@ -75,6 +76,7 @@ pub enum Msg {
     /// `path` is what can be played of the recording `picked`.
     RecordingConverted { picked: str, path: str }
     Failed { what: Failure }
+    UpdateChecked { update: Update }
     // Clicks.
     Show { screen: Screen }
     Start
@@ -108,6 +110,9 @@ pub enum Msg {
     Confirm
     Keep
     UseRetention { retention: Retention }
+    CheckForUpdate
+    /// Shows the page of the newer version.
+    Download
 }
 
 /// What `main` must do. Folders are names inside `services/`.
@@ -134,6 +139,9 @@ pub enum Ask {
     ShowFolder { folder: str }
     /// Answered with `Msg.ServiceTrashed`.
     TrashService { folder: str }
+    /// Answered with `Msg.UpdateChecked`.
+    CheckForUpdate { current: semver.Version }
+    OpenDownload { version: semver.Version }
     /// Put the keyboard there, which also brings it into view.
     Focus { spot: Spot }
     /// Close the window. Nothing is running any more.
@@ -208,6 +216,9 @@ priv enum Button {
 }
 
 pub struct State {
+    /// Of this app. `main` sets it; `.None` when it is not a release.
+    pub version: Option<semver.Version> = .None
+    pub update: Update = .Unasked
     pub screen: Screen = .Live
     /// The screen that the window showed last. `main` keeps it.
     pub drawn: Screen = .Live
@@ -341,6 +352,7 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
             }
             s.report(failure(what))
         }
+        .UpdateChecked { update } => { s.update = update }
         .Show { screen } => {
             s.screen = screen
             s.opened = .None
@@ -452,6 +464,15 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
                 // Those that are too old now go as soon as the list is there.
                 return [.Save, .ListServices]
             }
+        }
+        .CheckForUpdate => {
+            if s.version is .Some(current) && s.update != .Checking {
+                s.update = .Checking
+                return [.CheckForUpdate(current.clone())]
+            }
+        }
+        .Download => {
+            if s.update is .Newer(version) { return [.OpenDownload(version.clone())] }
         }
         term => return s.edit_terms(move term)
     }
@@ -762,6 +783,7 @@ priv fn failure(what: Failure) -> Problem {
         .FindConverter { .. } => ("This kind of recording needs the program ffmpeg, which is not installed.", "Choose a WAV, MP3 or FLAC file instead.")
         .ConvertRecording { .. } => ("No sound could be read from this recording.", "Choose another file.")
         .PlaySample => ("This voice could not be played.", "Check in Audio what the English plays through, then choose the voice again.")
+        .OpenDownload => ("The download page could not be opened.", "Try again.")
     }
     Problem { origin: .App, what: happened, advice }
 }

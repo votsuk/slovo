@@ -37,6 +37,10 @@ pub enum Scene {
     Settings
     RetentionMenu
     Clearing
+    Checking
+    UpToDate
+    Newer
+    NoAnswer
 }
 
 priv const MINUTE_MS: u64 = 60_000
@@ -44,11 +48,13 @@ priv const MINUTE_MS: u64 = 60_000
 /// The state behind `scene`, reached by the clicks and events that lead there.
 pub fn state(scene: Scene, said: [app.Line]) -> app.State {
     let s = app.State.new(app.Loaded { settings: app.Settings {}, kept_as: "" })
+    s.version = (try semver.Version.parse("0.0.1-dev.1")).ok()
     tick(mut s, 0)
     if scene is .First { return s }
     let access: sound.Access = if scene is .Asking { .NotAsked } else { .Allowed }
     send(mut s, .Devices { inputs: [device("MacBook Pro Microphone", 1, true), device("SQ-5 Mixer", 32, false)], outputs: [device("MacBook Pro Speakers", 2, true), device("External Headphones", 2, false)], access })
     send(mut s, .ModelsFound(app.Models {
+        folder: "/Users/anna/Library/Application Support/Slovo/models"
         missing: if scene is .Missing { ["Hy-MT3-7B-Q4_K_M.gguf"] } else { [] },
         translation: "Hy-MT3-7B-Q4_K_M.gguf", voices: ["Alfie", "Brooklyn", "Elodie-Rose", "Hadley", "Miles", "Preston", "default", "Trevor", "Zoey"],
     }))
@@ -127,6 +133,10 @@ pub fn state(scene: Scene, said: [app.Line]) -> app.State {
                 send(mut s, .ServiceRead { folder: "2026-12-20 09-58-40", lines: [l.clone() for l in said] })
             }
         }
+        .Checking => send(mut s, .CheckForUpdate)
+        .UpToDate => send(mut s, .UpdateChecked(.Current))
+        .Newer => send(mut s, .UpdateChecked(.Newer(semver.Version.new(0, 0, 2))))
+        .NoAnswer => send(mut s, .UpdateChecked(.Unknown))
         .First | .Ready | .Missing => {}
     }
     if scene is .Leaving { send(mut s, .CloseWindow) }

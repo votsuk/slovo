@@ -27,9 +27,12 @@ needs {
     speech.Native, voice.Native, sound.Native, service.Devices, Bell, ui.WindowHost, ui.desktop.Host,
 } {
     let folder = data_folder()
-    let places = Places { folder: folder.clone(), path: std.sys.Env.var("PATH") ?? "" }
+    let beside = std.path.parent(std.sys.Process.self_path() ?? "") ?? ""
+    // The app's own llama-server comes before any other.
+    let places = Places { folder: folder.clone(), path: "$beside/../Helpers${if std.os.target() is .Windows { ";" } else { ":" }}${std.sys.Env.var("PATH") ?? ""}" }
     let s = State.new(load_settings(folder))
-    r.set_fonts(fonts(font_folder()))
+    s.version = version_in(std.sys.Fs.read_text("$beside/../Info.plist") ?? "")
+    r.set_fonts(fonts(font_folder(beside)))
     r.set_idle_wait_ms(TICK_MS)
 
     let inbox: std.sync.Channel<Msg> = std.sync.Channel.unbounded()
@@ -99,6 +102,12 @@ needs {
                         }
                     }
                     .ConvertRecording { picked } => { let _ = picks.send(picked.clone()) }
+                    .CheckForUpdate { current } => { let _ = errands.send(.CheckForUpdate(current.clone())) }
+                    .OpenDownload { version } => {
+                        ui.desktop.Host.open_url(download_page(version)) catch {
+                            ui.desktop.Error.Unsupported | ui.desktop.Error.InvalidUrl { .. } | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.Failed { .. } => { asks.append_move(on(mut s, .Failed(.OpenDownload))) }
+                        }
+                    }
                     .Focus { spot } => { sight.wanted = spot.id() }
                     .Quit => r.request_quit()
                     .LookAround => { let _ = errands.send(.LookAround) }
@@ -142,9 +151,8 @@ priv fn local_time() -> std.time.DateTime needs { std.sys.Clock } {
 }
 
 /// The fonts are inside the Mac app, or beside the program on Windows, or in the project while it is
-/// being written.
-priv fn font_folder() -> str needs { std.sys.Fs, std.sys.Process } {
-    let beside = std.path.parent(std.sys.Process.self_path() ?? "") ?? ""
+/// being written. `beside` is the folder of the program.
+priv fn font_folder(beside: str) -> str needs { std.sys.Fs } {
     for folder in ["$beside/../Resources/fonts", "$beside/fonts"] {
         if std.sys.Fs.exists(folder) ?? false { return folder.clone() }
     }

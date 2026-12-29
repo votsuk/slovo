@@ -25,6 +25,8 @@ priv fn said(asks: [Ask]) -> str {
         .ReadService { folder } => "read $folder"
         .ShowFolder { folder } => "show $folder"
         .TrashService { folder } => "trash $folder"
+        .CheckForUpdate { current } => "check $current"
+        .OpenDownload { version } => "download $version"
         .Focus { spot } => "$spot"
         .Quit => "quit"
     } for ask in asks], ", ")
@@ -33,6 +35,7 @@ priv fn said(asks: [Ask]) -> str {
 /// A state in which Start works, at 1000 ms.
 priv fn ready() -> State fails { std.Malformed } {
     let s = State.new(Loaded { settings: Settings {}, kept_as: "" })
+    s.version = .Some(semver.Version.new(0, 0, 1))
     assert said(on(mut s, .Tick { now_ms: 1000, clock: sunday()? })) == "look, list"
     let _ = on(mut s, .Devices { inputs: [device("mixer", 4, false), device("laptop", 1, true)], outputs: [device("phones", 2, true)] })
     let _ = on(mut s, .ModelsFound(found()))
@@ -120,10 +123,10 @@ test "start says what is in the way and works once it is put right" {
     // Nobody has looked yet, so nothing is wrong yet.
     assert said(on(mut s, .Start)) == "" && s.strips().is_empty() && s.status() == ("Getting ready…", .Info)
     let _ = at(mut s, 0)?
-    let _ = on(mut s, .ModelsFound(Models { missing: ["a.gguf", "b.gguf"] }))
+    let _ = on(mut s, .ModelsFound(Models { folder: "/models", missing: ["a.gguf", "b.gguf"] }))
     let _ = on(mut s, .Devices { inputs: [], outputs: [] })
     assert said(on(mut s, .Start)) == "" && s.status() == ("Not ready", .Warning)
-    assert s.strips()[0].what == "Some files of the translator are missing."
+    assert s.strips()[0].what == "Some files of the translator are missing." && s.strips()[0].advice.contains("/models")
     assert said(at(mut s, 2900)?) == "" && said(at(mut s, 3000)?) == "look"
     let _ = on(mut s, .ModelsFound(found()))
     assert s.strips()[0].what.starts_with("No microphone was found.")
@@ -485,6 +488,20 @@ test "all history is cleared after asking, and what cannot be moved stays" {
     assert folders(s) == [all[1].clone()]
 }
 
+test "a newer version is looked for only when asked, one time at a time" {
+    let s = ready()?
+    assert s.version_text() == "v0.0.1" && s.update_text() == "" && said(on(mut s, .Download)) == ""
+    assert said(on(mut s, .CheckForUpdate)) == "check 0.0.1" && said(on(mut s, .CheckForUpdate)) == ""
+    let _ = on(mut s, .UpdateChecked(.Unknown))
+    assert s.update_text() == "Update check failed" && said(on(mut s, .CheckForUpdate)) == "check 0.0.1"
+    let _ = on(mut s, .UpdateChecked(.Newer(semver.Version.new(0, 0, 2))))
+    assert said(on(mut s, .Download)) == "download 0.0.2"
+    // While it is being written the app is no version, so nothing is newer.
+    s.version = .None
+    s.update = .Unasked
+    assert s.version_text() == "Development build" && said(on(mut s, .CheckForUpdate)) == ""
+}
+
 test "services that are too old go by themselves, but neither renamed nor stuck ones" {
     let s = ready()?
     let all = ["Rehearsal with Anna", "2026-12-26 10-00-01", "2026-12-20 10-00-00", "2026-11-27 10-00-00", "2026-11-27 09-59-59"]
@@ -522,7 +539,7 @@ priv fn any_msg(mut t: std.Tape, s: State, now_ms: u64, clock: std.time.DateTime
     let retention = std.Variants.values<Retention>()[t.pick(5)]
     let word = ["", "хор", "Хор ", "псалом", "новое"][t.pick(5)].clone()
     let chosen = Chosen { id: ["", "mixer", "gone"][t.pick(3)].clone(), name: "It" }
-    match t.pick(50) {
+    match t.pick(55) {
         0 | 1 | 2 => .Start
         3 | 4 => .Stop
         5 => .Mute(t.bool())
@@ -563,13 +580,16 @@ priv fn any_msg(mut t: std.Tape, s: State, now_ms: u64, clock: std.time.DateTime
         43 => .UseRetention(retention)
         44 => .Failed(.TrashService(folder))
         45 => .ToggleMenu(.Retention)
+        46 | 47 => .CheckForUpdate
+        48 => .UpdateChecked(if t.bool() { .Current } else { .Unknown })
+        49 => .Download
         _ => .Tick { now_ms: now_ms + t.pick(5000), clock }
     }
 }
 
 /// Calls every reader, since a trap in one would close the window.
 priv fn look_at(s: State) -> u64 {
-    let texts = [s.status().0, s.delay_text(), s.running_text(), s.english_text().0, s.empty_text(), s.locked_text(), s.recording_name(), s.translation_text(), s.draft_problem(), s.sound().label(), s.no_services_text(), s.earlier_text(), s.retention_text(), s.clear_text()]
+    let texts = [s.status().0, s.delay_text(), s.running_text(), s.english_text().0, s.empty_text(), s.locked_text(), s.recording_name(), s.translation_text(), s.draft_problem(), s.sound().label(), s.no_services_text(), s.earlier_text(), s.retention_text(), s.clear_text(), s.version_text(), s.update_text()]
     let choices = 0
     for menu in std.Variants.values<Menu>() { choices += s.choices(menu).len() }
     texts.len() + choices + s.strips().len() + (if s.question().is_some() { 1 } else { 0 })

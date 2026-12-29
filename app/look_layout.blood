@@ -9,7 +9,7 @@ pub const MIN_HEIGHT: f32 = 560.0
 
 priv const PANEL_MARGIN: f32 = 8.0
 priv const NAV_HEIGHT: f32 = 32.0
-/// Under the line at the bottom of the sidebar.
+/// Under the line at the bottom of the sidebar. A button there makes it taller.
 priv const FOOTER_HEIGHT: f32 = 61.0
 /// Between the header's line and the first card.
 priv const PAGE_TOP: f32 = 10.0
@@ -28,11 +28,12 @@ pub fn window<Msg>(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
     v.stack("window", ui.Box { w: .Fill, h: .Fill, style: ground }, |mut v| body(mut v))
 }
 
-/// The sidebar with `nav` at its top and the app's name at its bottom, and `page` on the panel beside it.
+/// The sidebar with `nav` at its top and `footer` at its bottom, and `page` on the panel beside it.
 /// On a Mac the sidebar leaves room for the window's own red, yellow and green buttons.
 pub fn frame<Msg>(
     mut v: ui.View<Msg>,
     nav: |mut ui.View<Msg>| -> (),
+    footer: |mut ui.View<Msg>| -> (),
     page: |mut ui.View<Msg>| -> (),
 ) {
     let top: f32 = if std.os.target_os() == 1u8 { 40.0 } else { 20.0 }
@@ -42,9 +43,7 @@ pub fn frame<Msg>(
                 nav(mut v)
             }
             line(mut v, FRAME)
-            v.row("footer", ui.Box { h: .Fixed { pt: FOOTER_HEIGHT }, align: .Center, pad: ui.Insets.xy(SPACE, 0.0) }) { mut v =>
-                words(mut v, "app", "Slovo", .Muted)
-            }
+            v.col("footer", ui.Box { h: .Hug, min_h: FOOTER_HEIGHT, justify: .Center, pad: ui.Insets { left: SPACE, top: SPACE_SMALL, right: SPACE_SMALL, bottom: SPACE_SMALL } }) { mut v => footer(mut v) }
         }
         let margin = ui.Insets { left: 0.0, top: PANEL_MARGIN, right: PANEL_MARGIN, bottom: PANEL_MARGIN }
         v.col("page", ui.Box { w: .Fill, h: .Fill, pad: margin }) { mut v =>

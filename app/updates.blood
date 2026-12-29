@@ -1,0 +1,62 @@
+/// Which version this is, and whether a newer one can be downloaded. The app asks GitHub only when
+/// someone clicks, and never on its own.
+namespace app
+
+priv const REPOSITORY: str = "votsuk/slovo"
+
+/// What is known about a newer version.
+@derive(Eq, Show)
+pub enum Update {
+    /// Nobody asked yet.
+    Unasked
+    Checking
+    /// There is none.
+    Current
+    Newer { version: semver.Version }
+    /// GitHub could not be asked.
+    Unknown
+}
+
+@derive(std.Json)
+priv struct Release { tag_name: str }
+
+/// The version in the `Info.plist` of a Mac app. `.None` while the app is being written: only a
+/// release has one, taken from its tag.
+pub fn version_in(plist: str) -> Option<semver.Version> {
+    let parts = plist.split("<key>CFBundleShortVersionString</key>")
+    if parts.len() != 2 { return .None }
+    let value = parts[1].split("</string>")[0].trim()
+    parse_version(value.strip_prefix("<string>") ?? "")
+}
+
+priv fn parse_version(text: str) -> Option<semver.Version> { (try semver.Version.parse(text)).ok() }
+
+/// The newest of the releases `tags` that is newer than `current`. Only a dev version hears of other
+/// dev versions.
+pub fn newer(current: semver.Version, tags: [str]) -> Option<semver.Version> {
+    let newest = current.clone()
+    for tag in tags {
+        if parse_version(tag.strip_prefix("v") ?? "") is .Some(v) && (current.is_prerelease() || !v.is_prerelease()) && v.cmp_precedence(newest) is .Greater {
+            newest = v.clone()
+        }
+    }
+    if newest.eq_precedence(current) { .None } else { .Some(newest) }
+}
+
+/// Asks GitHub, which takes 5 seconds at most.
+pub fn check_for_update(current: semver.Version) -> Update needs { std.sys.Process } {
+    let command = std.sys.command(if std.os.target() is .Windows { "curl" } else { "/usr/bin/curl" })
+    // "-q" has to be the first. The newest release alone would leave out the dev versions.
+    for word in ["-q", "-sSfL", "--proto", "=https", "--max-time", "5", "--max-filesize", "2000000", "-A", "Slovo", "https://api.github.com/repos/$REPOSITORY/releases?per_page=100"] {
+        std.sys.arg(mut command, word)
+    }
+    try {
+        let releases = std.json.decode<Vec<Release>>(std.sys.Process.run(command)?.stdout)?
+        if newer(current, [r.tag_name.clone() for r in releases]) is .Some(version) { .Newer(version.clone()) } else { .Current }
+    } catch {
+        std.sys.IoError { .. } | std.sys.Nonzero { .. } | std.json.Bad { .. } => .Unknown
+    }
+}
+
+/// The page that offers `version` to a browser.
+pub fn download_page(version: semver.Version) -> str { "https://github.com/$REPOSITORY/releases/tag/v$version" }

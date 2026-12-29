@@ -18,6 +18,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             |mut v| {
                 for (screen, name, icon) in SCREENS { nav_item(mut v, name, icon, s.screen == screen, .Show(screen)) }
             },
+            |mut v| footer(s, mut v),
             |mut v| match s.screen {
                 .Live => live_page(s, mut v)
                 .Audio => audio_page(s, mut v)
@@ -27,6 +28,21 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 .Settings => settings_page(s, mut v)
             })
         if s.question() is .Some(q) { confirm(mut v, q.title, q.body, q.yes, .No, .Yes) }
+    }
+}
+
+/// Which version this is, and whether there is a newer one.
+priv fn footer(s: State, mut v: ui.View<Msg>) {
+    let text = s.update_text()
+    if s.update is .Newer(version) {
+        v.row("newer", ui.Box {}) { mut v => button(mut v, "download", "Download $version", .Plain, .Download) }
+    } else if text != "" {
+        words(mut v, "update", text, .Note)
+        v.describe_live_polite()
+    }
+    v.row("version", ui.Box { align: .Center }) { mut v =>
+        words(mut v, "text", s.version_text(), .Note)
+        if s.version.is_some() { icon_button(mut v, "check", .Refresh, "Check for updates", .CheckForUpdate) }
     }
 }
 

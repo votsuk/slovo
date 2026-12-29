@@ -220,8 +220,24 @@ test "Tab reaches the end of a list that is taller than the window" {
     let last = on_page(["body", "terms"]).index(b.state.settings.terms.len() - 1).child("term").child("delete")
     for _ in 0..b.state.settings.terms.len() * 2 + 20 {
         b.scene.input_with(mut b.state, .Key { key: .Tab }, draw, { mut _s, move _msg, move cmds => move cmds })
-        b.settle()
+        // As much of `settle` as one key needs. All of it for each would take half a minute.
+        for _ in 0..3 {
+            b.frame()
+            if b.sight.keep(mut b.scene, mut b.state) { b.scene.invalidate() }
+        }
         if b.scene.focused() == last { break }
     }
+    b.settle()
     assert b.scene.focused() == last && b.focused().1
+}
+
+test "the version is at the bottom of the sidebar, with a button that looks for a newer one" {
+    let b = bench(app.pictures.state(.Ready, []))
+    assert b.seen(b.named("v0.0.1-dev.1")).0 == 1.0
+    b.press("Check for updates, button")
+    assert b.state.update is .Checking && b.seen(b.named("Checking for updates")).0 == 1.0
+    b.click(.UpdateChecked(.Newer(semver.Version.new(0, 0, 2))))
+    let offer = b.seen(b.named("Download 0.0.2, button")).1
+    let version = b.seen(b.named("v0.0.1-dev.1")).1
+    assert offer.y + offer.h <= version.y && version.y + version.h <= MIN_HEIGHT && offer.x + offer.w <= SIDEBAR_WIDTH
 }

@@ -75,11 +75,11 @@ test "the list says the day and the time apart, and keeps a name that someone ga
     assert (PastService { folder: "Rehearsal with Anna", ..p.clone() }).short_title() == ("Rehearsal with Anna", "")
 }
 
-test "missing files are named without their folders, and character voices are left out" {
+test "missing files are named by their place among the models, and character voices are left out" {
     provide { std.sys.MemFs } {
         let installed = service.Installation { models: "/models", server: "/opt/llama-server", translation_model: "big.gguf" }
         let bad = find_models(installed)
-        assert bad.missing.contains("llama-server") && bad.missing.contains("big.gguf") && bad.translation == "" && bad.voices == [BUILT_IN_VOICE]
+        assert bad.missing.contains("llama-server") && bad.missing.contains("big.gguf") && bad.missing.contains("phonon-coreml/phonon-31m-en") && bad.translation == "" && bad.voices == [BUILT_IN_VOICE]
         let voices = ""
         for file in installed.missing(BUILT_IN_VOICE) {
             if file.ends_with("-en") {

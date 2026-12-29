@@ -43,6 +43,7 @@ pub enum Errand {
     ListServices
     ReadService { folder: str }
     TrashService { folder: str }
+    CheckForUpdate { current: semver.Version }
 }
 
 /// Does one errand after the other, until `errands` is closed and empty.
@@ -64,6 +65,7 @@ needs { std.sys.Fs, std.sys.Process, sound.Native, Bell } {
             .TrashService { folder: name } => mail.send(try { trash_service("$services/$name")?; .ServiceTrashed(name.clone()) } catch {
                 std.sys.IoError { .. } | std.sys.Nonzero { .. } => .Failed(.TrashService(name.clone()))
             })
+            .CheckForUpdate { current } => mail.send(.UpdateChecked(check_for_update(current)))
         }
     }
 }
