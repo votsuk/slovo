@@ -8,7 +8,7 @@ Only macOS on Apple silicon has been tried. The Windows build is untested.
 
 ## Use the app
 
-Double-click `Slovo.app`. It needs the models and `llama-server` from "Set up" below.
+Double-click `Slovo.app`. It needs the models from "Set up" below.
 
 1. **Audio.** Choose the microphone or mixer, the channel the preacher is on, and where the English plays. Use headphones: a loudspeaker near the microphone would be heard and translated again.
 2. **Live.** Press **Start**. The first time, macOS asks for the microphone; click Allow. Loading takes up to a minute, and then the words appear as the preacher speaks.
@@ -25,11 +25,10 @@ Everything is kept in `~/Library/Application Support/Slovo`: `settings.json`, an
 
 ## Set up
 
-1. Install Blood 0.0.26, Clang 16 or newer, and llama.cpp, so that `llama-server` is on the `PATH`.
-2. Build `transcribe.cpp` and `xn-ptts` in `.deps/`, then copy their libraries into the packages:
+1. Install Blood 0.0.26, Xcode's command line tools, CMake and Rust, so that `blood`, `cmake` and `cargo` are on the `PATH`.
+2. Build the engines. This downloads `transcribe.cpp`, `xn-ptts` and `llama.cpp` at fixed commits, builds them in `.deps/` and copies the libraries into the packages. The first time takes a few minutes.
 
-       ./speech/vendor.sh
-       ./voice/vendor.sh
+       tools/build-deps.sh
 
 3. Put these models in one folder, `~/Library/Application Support/Slovo/models`. The tests look there.
 
@@ -41,12 +40,32 @@ Everything is kept in `~/Library/Application Support/Slovo`: `settings.json`, an
    | `phonon-coreml/phonon-31m-en/` | speaks the English |
    | `Hy-MT3-1.8B-Q4_K_M.gguf` | only for `blood test`; it gets Bible verses wrong |
 
+The tests need the `llama-server` of Homebrew (`brew install llama.cpp`), and the sermon test also takes one from the `PATH`. The app has its own inside.
+
 ## Build the app
 
-    blood build --release app.main -o slovo
-    tools/make-app.sh slovo .
+    tools/make-app.sh
 
-macOS asks for the microphone again after every build. `app/bundle/README.md` explains how to bring the app to another Mac.
+This makes `.work/Slovo.app`. macOS asks for the microphone again after every build. `app/bundle/README.md` explains what is inside and how to bring it to another Mac.
+
+## Release a version
+
+Push a tag. GitHub builds the app and publishes it as a DMG.
+
+    git push origin main
+    git tag v0.0.1-dev.1
+    git push origin v0.0.1-dev.1
+
+| Tag | Becomes |
+|---|---|
+| `v0.0.1-dev.1` | a dev version, marked as a pre-release |
+| `v0.0.1` | a stable version, marked as the latest |
+
+The tag is the only place where the version is written. Run `blood test` before tagging: GitHub has no models, so it tests only `core`, `app` and `sound`. When a build fails, nothing is published. Fix it and push the next tag.
+
+A stable version must be signed, which needs a paid Apple Developer account. `app/bundle/README.md` says how to set that up. Until then stable tags fail, and dev versions are blocked by macOS until someone clicks Open Anyway.
+
+The button beside the version in the app asks GitHub whether there is a newer one. That works only while the repository is public.
 
 ## Run the sermon test
 
