@@ -227,6 +227,8 @@ pub struct State {
     priv length_ms: u64 = 0
     priv delays: Vec<u64> = []
     priv ear: Ear = Ear {}
+    /// The bars that show the loudness.
+    pub scope: Scope = Scope.new()
 }
 
 pub fn State.new(move loaded: Loaded) -> State {
@@ -413,6 +415,7 @@ priv fn State.tick(mut s: State, now_ms: u64, clock: std.time.DateTime) -> Vec<A
     s.now_ms = std.num.max(s.now_ms, now_ms)
     s.clock = .Some(clock)
     if s.began_ms is .Some(began) { s.length_ms = s.now_ms - began }
+    if s.phase is .Live { s.scope.hear(s.now_ms, s.peak()) }
     let due = if s.looked_ms is .Some(at) { s.now_ms - at >= LOOK_EVERY_MS } else { true }
     if s.phase != .Ready || !due { return [] }
     s.looked_ms = .Some(s.now_ms)
@@ -429,6 +432,7 @@ priv fn State.hear_from_service(mut s: State, move event: service.Event) -> Vec<
                 s.phase = .Live
                 s.began_ms = .Some(s.now_ms)
                 s.ear = new_ear(s.now_ms)
+                s.scope = Scope.new()
             }
         }
         .Level { peak } => hear_level(mut s.ear, s.now_ms, peak)
@@ -449,8 +453,8 @@ priv fn State.hear_from_service(mut s: State, move event: service.Event) -> Vec<
 priv fn trouble(about: service.About) -> Problem {
     let (tone, what, advice): (Tone, str, str) = match about {
         .Loudspeaker => (.Danger, "Listeners hear nothing. The headphones or loudspeaker do not work.", "Plug them in again. The English returns by itself.")
-        .Microphone => (.Danger, "The preacher is not heard. The microphone does not work.", "Plug it in again. The translation goes on by itself.")
-        .Listening => (.Danger, "The preacher is not understood. Something in the translator broke.", "If this stays, press Stop, then Start.")
+        .Microphone => (.Danger, "The speaker is not heard. The microphone does not work.", "Plug it in again. The translation goes on by itself.")
+        .Listening => (.Danger, "The speaker is not understood. Something in the translator broke.", "If this stays, press Stop, then Start.")
         .Broken => (.Danger, "Listeners are missing words. The translator broke or cannot keep up.", "If this stays, press Stop, then Start.")
         .Saving => (.Warning, "This service is not being saved. The translation goes on.", "Free some space on the disk. Saving goes on by itself.")
         .Restart => (.Warning, "A part of the translator broke and was started again.", "A phrase may be missing. If it happens often, close other programs.")

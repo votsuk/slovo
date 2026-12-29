@@ -1,0 +1,45 @@
+namespace app
+
+/// `seconds` of hearing at 30 pictures a second, each as loud as `peak_at` says for its number.
+priv fn heard(seconds: u64, peak_at: (u64) -> f32) -> Scope {
+    let s = Scope.new()
+    for i in 0..seconds * 30 { s.hear(i * 33, peak_at(i)) }
+    s
+}
+
+priv fn tallest(s: Scope) -> f32 {
+    let most: f32 = 0.0
+    for i in 0..BARS { most = std.f32.max(most, s.reach(i)) }
+    most
+}
+
+priv fn speech(i: u64) -> f32 {
+    let syllable = 0.5 + 0.5 * std.f32.sin(i.to_f32() * 0.9)
+    0.2 * (0.1 + 0.9 * syllable * syllable)
+}
+
+test "silence leaves the bars at rest" {
+    assert tallest(heard(5, { _i => 0.0 })) < 0.02
+}
+
+test "a voice makes the bars grow" {
+    assert tallest(heard(5, speech)) > 0.4
+}
+
+test "a sound reaches the middle before the ends" {
+    let s = heard(5, { _i => 0.0 })
+    for i in 0..4 { s.hear(5 * 30 * 33 + i * 33, 0.3) }
+    assert s.reach(BARS / 2) > 0.2
+    assert s.reach(0) < 0.02 && s.reach(BARS - 1) < 0.02
+}
+
+test "a steady sound is the room and soon moves nothing" {
+    assert tallest(heard(40, { _i => 0.05 })) < 0.02
+}
+
+test "a window that slept is not caught up with" {
+    let s = heard(5, speech)
+    let before = s.time
+    s.hear(5 * 30 * 33 + 60_000, 0.1)
+    assert s.time - before < 0.3
+}

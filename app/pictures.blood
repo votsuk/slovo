@@ -147,7 +147,7 @@ priv fn send(mut s: app.State, move msg: app.Msg) { let _ = app.on(mut s, move m
 
 priv fn tick(mut s: app.State, now_ms: u64) { send(mut s, .Tick { now_ms, clock: std.time.utc(std.time.Timestamp { ns: 1_798_365_604_000_000_000 }) }) }
 
-/// A service in which all of `said` has been spoken and `peak` is how loud the preacher is now.
+/// A service in which all of `said` has been spoken and `peak` is how loud the preacher is at most.
 priv fn listen(mut s: app.State, said: [app.Line], peak: f32) {
     send(mut s, .Start)
     send(mut s, .Service(.Listening))
@@ -159,7 +159,9 @@ priv fn listen(mut s: app.State, said: [app.Line], peak: f32) {
     let from_ms: u64 = 600_000
     for i in 0..300 {
         tick(mut s, from_ms + i * 100)
-        send(mut s, .Service(.Level(peak)))
+        // Syllables, as the bars of the loudness take a steady sound for the room.
+        let syllable = 0.5 + 0.5 * std.f32.sin(i.to_f32() * 2.7)
+        send(mut s, .Service(.Level(peak * (0.1 + 0.9 * syllable * syllable))))
     }
 }
 

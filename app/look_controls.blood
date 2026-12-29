@@ -6,8 +6,6 @@ priv const CONTROL_HEIGHT: f32 = 28.0
 /// So that a menu fits above or below its row in the smallest window. Half a choice shows that there
 /// are more.
 priv const MENU_MAX_HEIGHT: f32 = 218.0
-priv const METER_WIDTH: f32 = 120.0
-priv const METER_HEIGHT: f32 = 6.0
 priv const SWITCH_WIDTH: f32 = 24.0
 priv const SWITCH_HEIGHT: f32 = 16.0
 /// A longer choice would leave no room for the title of its row.
@@ -190,25 +188,24 @@ pub fn text_field<Msg>(mut v: ui.View<Msg>, key: str, name: str, typed: str, sen
     v.field(key, name, typed, ui.FieldSpec { h: .Fixed { pt: CONTROL_HEIGHT }, style: st }, |move text| send(move text))
 }
 
-/// How loud it is, from the loudest sample (`peak`, 0 to 1) of the last moment, with `word` for it.
-/// The word is on the left so the bar stays put when it changes. The ear hears ratios, so the bar is
-/// in decibels: straight from `peak` it would hardly move for ordinary speech.
-pub fn level_meter<Msg>(mut v: ui.View<Msg>, key: str, name: str, word: str, peak: f32, tone: Tone) {
-    let share = loudness(peak)
+/// How loud it is, as the bars of `scope` with `word` for it; `peak` (0 to 1) is the loudest sample
+/// of the last moment, for a screen reader. The word is on the left so the bars stay put when it
+/// changes. With `on` false nobody listens and the bars are at rest.
+pub fn level_meter<Msg>(mut v: ui.View<Msg>, key: str, name: str, word: str, peak: f32, tone: Tone, scope: Scope, on: bool) {
     v.row(key, ui.Box { w: .Hug, gap: SPACE_MEDIUM, align: .Center }) { mut v =>
         let ink = if tone is .Info { MUTED } else { tone.ink() }
         v.text_box("word", word, .Hug, .Hug, v.style(ui.Style { color: .Some(ink), ..Voice.Body.style() }))
-        let trough = v.style(ui.Style { radius: METER_HEIGHT / 2.0, bg: .Some(EDGE) })
-        v.row("trough", ui.Box { w: .Fixed { pt: METER_WIDTH }, h: .Fixed { pt: METER_HEIGHT }, style: trough }) { mut v =>
+        v.row("dots", ui.Box { w: .Hug, h: .Hug }) { mut v =>
             v.describe_label(name)
-            v.describe_range(share * 100.0, 0.0, 100.0)
-            let bar = v.style(ui.Style { radius: METER_HEIGHT / 2.0, bg: .Some(tone.ink()) })
-            v.rect("bar", ui.Box { w: .Fixed { pt: METER_WIDTH * share }, h: .Fill, style: bar })
+            v.describe_range(loudness(peak) * 100.0, 0.0, 100.0)
+            scope_bars(mut v, "scope", scope, on, ink)
             v.decorative()
         }
     }
 }
 
+/// The ear hears ratios, so this is in decibels: straight from `peak` it would hardly move for
+/// ordinary speech.
 fn loudness(peak: f32) -> f32 {
     if !(peak > 0.0) { return 0.0 }
     ui.clamp01(1.0 - 20.0 * std.f32.log10(peak) / METER_FLOOR_DB)

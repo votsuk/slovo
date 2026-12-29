@@ -231,7 +231,7 @@ test "a preacher who is far too quiet is reported, a few coughs are not" {
     listen(mut s, 10_000, 29_900, 0.01)?
     assert s.sound() is .Waiting
     listen(mut s, 29_900, 30_100, 0.01)?
-    assert s.sound() is .Quiet && s.strips()[0].what.starts_with("The preacher is too quiet")
+    assert s.sound() is .Quiet && s.strips()[0].what.starts_with("The speaker is too quiet")
     listen(mut s, 30_100, 30_200, 0.05)?
     assert s.sound() is .Good
     s = live()?
@@ -263,14 +263,14 @@ test "a trouble that lasts stays until it is solved, the worst on top and in the
     let _ = on(mut s, .Failed(.SaveSettings))
     for about in [service.About.Microphone, .Saving, .Behind, .Loudspeaker] { break_down(mut s, about) }
     let strips = s.strips()
-    assert strips.len() == 5 && strips[0].what.starts_with("Listeners hear nothing.") && strips[1].what.starts_with("The preacher is not heard.")
+    assert strips.len() == 5 && strips[0].what.starts_with("Listeners hear nothing.") && strips[1].what.starts_with("The speaker is not heard.")
     // Neither may be waved away.
     assert strips[0].dismiss.is_none() && strips[1].dismiss.is_none()
     assert s.status() == ("No English sound", .Danger) && s.english_text() == ("Not working. Listeners hear nothing.", .Some(.Danger))
     let _ = event(mut s, phrase(5000, 9000, ""))
     assert s.strips().len() == 4
     let _ = event(mut s, .Solved(.Loudspeaker))
-    assert s.status() == ("Preacher not heard", .Danger) && s.english_text() == ("On", .None)
+    assert s.status() == ("Speaker not heard", .Danger) && s.english_text() == ("On", .None)
     let _ = event(mut s, .Solved(.Microphone))
     assert s.status() == ("Translating", .Good) && shown(s)[0].contains("not being saved")
     let _ = event(mut s, .Solved(.Saving))

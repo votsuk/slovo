@@ -28,8 +28,6 @@ pub struct Question {
 
 pub const LOUDSPEAKER_NOTE: str = "A loudspeaker near the microphone will be heard by it and translated again. Let people listen with headphones."
 pub const VOCABULARY_NOTE: str = "Changes are used from the next start."
-/// Nothing else keeps a laptop awake once its lid is closed.
-pub const KEEP_OPEN: str = "Keep the lid open and the charger plugged in."
 pub const NO_SERVICES: str = "Each one is saved here when you press Start."
 
 /// Why Start cannot be pressed.
@@ -77,7 +75,7 @@ pub fn State.strips(s: State) -> Vec<Strip> {
         strips.push(Strip { tone: sound.tone(), what: "No sound is coming in.", advice: "Check that the microphone is switched on and its cable is plugged in." })
     }
     if sound is .Quiet {
-        strips.push(Strip { tone: sound.tone(), what: "The preacher is too quiet to be understood well.", advice: "Turn the microphone up, or move it closer." })
+        strips.push(Strip { tone: sound.tone(), what: "The speaker is too quiet to be understood well.", advice: "Turn the microphone up, or move it closer." })
     }
     s.add_problems(mut strips, { p => !(p.tone is .Danger) && p.origin is .Running(_) })
     s.add_problems(mut strips, { p => !(p.tone is .Danger) && !(p.origin is .Running(_)) })
@@ -112,7 +110,7 @@ pub fn State.status(s: State) -> (str, Tone) {
         .Loading => ("Loading…", .Info)
         .Live => {
             if s.has_trouble(.Loudspeaker) { return ("No English sound", .Danger) }
-            if s.has_trouble(.Listening) || s.sound() is .NoSound { return ("Preacher not heard", .Danger) }
+            if s.has_trouble(.Listening) || s.sound() is .NoSound { return ("Speaker not heard", .Danger) }
             if s.has_trouble(.Broken) { return ("Not translating", .Danger) }
             if s.is_silent() { return ("Sound is off", .Warning) }
             (if s.recording.is_empty() { "Translating" } else { "Rehearsing" }, .Good)
@@ -162,19 +160,9 @@ pub fn State.first_shown(s: State) -> u64 {
 /// In place of an empty transcript.
 pub fn State.empty_text(s: State) -> str {
     match s.phase {
-        .Ready => if s.can_start() { "Press Start when the service begins. $KEEP_OPEN" } else { "They appear here once a service runs." }
-        .Loading | .Live => "They appear here as the preacher speaks. $KEEP_OPEN"
+        .Ready => if s.can_start() { "Press Start when the service begins." } else { "They appear here once a service runs." }
+        .Loading | .Live => "They appear here as the speaker talks."
         .Stopping => "Nothing was said in this service."
-    }
-}
-
-/// At the foot of the sidebar, so that every screen shows whether a service runs.
-pub fn State.sidebar_text(s: State) -> str {
-    match s.phase {
-        .Ready => "Not running"
-        .Loading => "Loading…"
-        .Live => "Translating, ${s.running_text()}"
-        .Stopping => "Stopping…"
     }
 }
 

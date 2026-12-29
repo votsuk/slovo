@@ -8,7 +8,7 @@ priv struct Desk { open: bool = false, asking: bool = false, picked: u64 = 0, ac
 
 priv fn draw(s: Desk, mut v: ui.View<Msg>) {
     app.window(mut v) { mut v =>
-        app.frame(mut v, |mut v| app.nav_item(mut v, "Live", .Live, true, .Under), |mut _v| {}, |mut v| {
+        app.frame(mut v, |mut v| app.nav_item(mut v, "Live", .Live, true, .Under), |mut v| {
             app.page_header(mut v, "Audio") { mut _v => }
             app.page_body(mut v) { mut v =>
                 app.card(mut v, "card") { mut v =>

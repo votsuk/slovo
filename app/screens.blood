@@ -18,10 +18,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             |mut v| {
                 for (screen, name, icon) in SCREENS { nav_item(mut v, name, icon, s.screen == screen, .Show(screen)) }
             },
-            |mut v| {
-                words(mut v, "state", s.sidebar_text(), .Note)
-                words(mut v, "private", "Nothing leaves this computer", .Note)
-            },
             |mut v| match s.screen {
                 .Live => live_page(s, mut v)
                 .Audio => audio_page(s, mut v)
@@ -58,8 +54,8 @@ priv fn live_page(s: State, mut v: ui.View<Msg>) {
     page_still(mut v) { mut v =>
         strips(s, mut v)
         card(mut v, "now") { mut v =>
-            row(mut v, "preacher", .Audio, "Preacher", "") { mut v =>
-                level_meter(mut v, "level", "Loudness of the preacher", s.sound().label(), s.peak(), s.sound().tone())
+            row(mut v, "speaker", .Audio, "Speaker", "") { mut v =>
+                level_meter(mut v, "level", "Loudness of the speaker's voice", s.sound().label(), s.peak(), s.sound().tone(), s.scope, s.phase is .Live)
             }
             divider(mut v)
             row(mut v, "delay", .History, "Delay", "") { mut v => short(mut v, "text", s.delay_text(), .Body) }
@@ -143,7 +139,7 @@ priv fn audio_page(s: State, mut v: ui.View<Msg>) {
         card(mut v, "input") { mut v =>
             row(mut v, "microphone", .Audio, "Microphone", "") { mut v => menu_of(s, .Input, "Microphone", mut v) }
             divider(mut v)
-            row(mut v, "channel", .Live, "Channel", "Which socket of the mixer the preacher is on") { mut v =>
+            row(mut v, "channel", .Live, "Channel", "Which socket of the mixer the speaker's microphone is on") { mut v =>
                 menu_of(s, .Channel, "Channel", mut v)
             }
             divider(mut v)
@@ -166,7 +162,7 @@ priv fn languages_page(s: State, mut v: ui.View<Msg>) {
         strips(s, mut v)
         locked(s, mut v)
         card(mut v, "languages") { mut v =>
-            row(mut v, "from", .Audio, "The preacher speaks", "") { mut v => short(mut v, "text", "Russian", .Body) }
+            row(mut v, "from", .Audio, "Speaker's language", "") { mut v => short(mut v, "text", "Russian", .Body) }
             divider(mut v)
             row(mut v, "to", .Languages, "Listeners hear", "") { mut v => short(mut v, "text", "English", .Body) }
             divider(mut v)

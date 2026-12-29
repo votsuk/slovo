@@ -1,0 +1,116 @@
+/// The preacher's loudness as a row of thin bars with nothing behind them. A sound makes the bars in
+/// the middle grow and then travels to both ends, so the row shows the last third of a second.
+/// At rest the bars are a dotted line.
+///
+/// How the loudness is followed (`AutoLevel` and `Scope.step`) comes from the Dot scope of Hex
+/// (https://github.com/anomalyco/hex, MIT licence, copyright 2026 Christopher Langton), in
+/// `src/rune_hud/dot_scope.rs` and `src/rune_hud/dot_scope/scope.rs`. The picture is Slovo's own.
+namespace app
+
+pub const SCOPE_WIDTH: f32 = 112.0
+pub const SCOPE_HEIGHT: f32 = 22.0
+priv const BARS: u64 = 28
+priv const BAR_WIDTH: f32 = 2.0
+/// From one bar to the next, in points.
+priv const PITCH: f32 = 4.0
+
+priv const TAU: f32 = 6.2831855
+/// The loudness moves in steps of this length, so that any frame rate draws the same picture.
+priv const STEP: f32 = 1.0 / 240.0
+/// More than this at once is a window that was asleep, and is not caught up with.
+priv const LONGEST_MS: u64 = 250
+/// Steps of the past that are remembered.
+priv const HISTORY: u64 = 256
+/// How fast a sound travels from the middle to the ends, in points a second.
+priv const TRAVEL: f32 = 150.0
+/// Quieter than this never moves a bar, in decibels below full.
+priv const NOISE_FLOOR: f32 = -60.0
+
+/// What counts as loud follows the preacher: the loudest of late is full, and the room is nothing.
+@derive(Copy)
+priv struct AutoLevel {
+    peak: f32 = -30.0
+    room: f32 = -55.0
+}
+
+pub struct Scope {
+    priv auto: AutoLevel = AutoLevel {}
+    /// The loudness, 0 to 1, smoothed.
+    priv level: f32 = 0.0
+    /// What follows `level` on a spring, so that the bars bounce a little.
+    priv swing: f32 = 0.0
+    priv velocity: f32 = 0.0
+    /// `swing` step by step, the newest at `head - 1`.
+    priv history: Vec<f32>
+    priv head: u64 = 0
+    priv time: f32 = 0.0
+    /// Time that has passed and is not yet stepped through, in seconds.
+    priv pending: f32 = 0.0
+    priv at_ms: Option<u64> = .None
+}
+
+pub fn Scope.new() -> Scope { Scope { history: Vec.filled(HISTORY, 0.0) } }
+
+/// Moves on to `now_ms`, with `peak` (0 to 1) being heard.
+pub fn Scope.hear(mut s: Scope, now_ms: u64, peak: f32) {
+    let passed_ms = if s.at_ms is .Some(at) { std.num.min(std.u64.saturating_sub(now_ms, at), LONGEST_MS) } else { 0 }
+    s.at_ms = .Some(now_ms)
+    s.pending += passed_ms.to_f32() / 1000.0
+    let loudness = 20.0 * std.f32.log10(std.f32.max(peak, 0.0) + 0.000001)
+    while s.pending >= STEP {
+        s.pending -= STEP
+        s.step(loudness)
+    }
+}
+
+priv fn follow(value: f32, target: f32, time: f32) -> f32 { value + (target - value) * (1.0 - std.f32.exp(-STEP / time)) }
+
+priv fn AutoLevel.step(mut a: AutoLevel, loudness: f32) -> f32 {
+    let db = std.f32.max(loudness, -120.0)
+    a.room = follow(a.room, db, if db < a.room { 0.3 } else { 6.0 })
+    let lowest = std.f32.max(a.room, NOISE_FLOOR) + 16.0
+    a.peak = std.f32.max(if db > a.peak { follow(a.peak, db, 0.04) } else { follow(a.peak, lowest, 3.0) }, lowest)
+    let low = std.f32.max(std.f32.max(a.room, NOISE_FLOOR) + 5.0, a.peak - 24.0)
+    ui.clamp01((db - low) / std.f32.max(a.peak - low, 1.0))
+}
+
+priv fn Scope.step(mut s: Scope, loudness: f32) {
+    let raw = s.auto.step(loudness)
+    s.level = follow(s.level, raw, if raw > s.level { 0.03 } else { 0.12 })
+    let w = TAU * 6.5
+    s.velocity += (-w * w * (s.swing - s.level) - 2.0 * 0.52 * w * s.velocity) * STEP
+    s.swing += s.velocity * STEP
+    s.history[s.head] = std.f32.max(s.swing, 0.0)
+    s.head = (s.head + 1) % HISTORY
+    s.time += STEP
+}
+
+/// How tall bar `i` is, from 0 for a dot to 1 for the whole height.
+fn Scope.reach(s: Scope, i: u64) -> f32 {
+    let x = std.f32.abs(i.to_f32() - (BARS - 1).to_f32() / 2.0) * PITCH
+    let steps = std.f32.min(x / TRAVEL / STEP, (HISTORY - 2).to_f32())
+    let whole = steps.to_u64()
+    let part = steps - whole.to_f32()
+    let a = (s.head + 2 * HISTORY - 1 - whole) % HISTORY
+    let b = (a + HISTORY - 1) % HISTORY
+    let heard = s.history[a] * (1.0 - part) + s.history[b] * part
+    // Neighbours differ, or a steady voice would draw a smooth hill.
+    let grain = 0.72 + 0.28 * std.f32.sin(i.to_f32() * 2.4 + s.time * (5.0 + (i % 5).to_f32()))
+    // Lower towards the ends, where the sound fades.
+    let fade = 1.0 - 0.65 * std.f32.smoothstep(8.0, SCOPE_WIDTH / 2.0, x)
+    ui.clamp01(heard * grain * fade)
+}
+
+/// The bars in `ink`. With `on` false nobody listens, and they are grey dots.
+pub fn scope_bars<Msg>(mut v: ui.View<Msg>, key: str, s: Scope, on: bool, ink: ui.Color) {
+    v.canvas(key, ui.Size { w: SCOPE_WIDTH, h: SCOPE_HEIGHT }) { mut c, _t =>
+        for i in 0..BARS {
+            let reach: f32 = if on { s.reach(i) } else { 0.0 }
+            let x = (SCOPE_WIDTH - (BARS - 1).to_f32() * PITCH) / 2.0 + i.to_f32() * PITCH
+            // Half of what is above the round ends. A line of no length is not drawn.
+            let half = std.f32.max((SCOPE_HEIGHT - BAR_WIDTH) * reach / 2.0, 0.01)
+            let colour = if on { ink.with_alpha(0.4 + 0.6 * std.f32.min(reach * 3.0, 1.0)) } else { EDGE }
+            c.line(ui.canvas.Pt.new(x, SCOPE_HEIGHT / 2.0 - half), ui.canvas.Pt.new(x, SCOPE_HEIGHT / 2.0 + half), ui.canvas.StrokeStyle { width: BAR_WIDTH, ink: colour, caps: ui.CAP_ROUND })
+        }
+    }
+}

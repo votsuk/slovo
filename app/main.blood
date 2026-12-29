@@ -15,6 +15,8 @@ priv const HEIGHT: f32 = 740.0
 /// How often the time on the screen moves while nothing else happens. Everything else wakes the
 /// window itself.
 priv const TICK_MS: u64 = 250
+/// How often the bars of the loudness move: 30 times a second, while they show and somebody listens.
+priv const FRAME_MS: u64 = 33
 
 /// Returns the exit status, once the window is closed and everything behind it has ended.
 /// `each_turn` is where the rehearsal clicks and takes its pictures.
@@ -62,9 +64,11 @@ needs {
             let news: Vec<Msg> = []
             let came = inbox.drain(mut news)
             let now_ms = std.sys.Clock.now() / 1_000_000
-            let due = now_ms - drawn_ms >= TICK_MS
-            // The loudness comes ten times a second and shows only on Live.
-            let shows = due || s.screen is .Live || news.any({ msg => !(msg is .Service(.Level(_))) })
+            let every_ms = if s.screen is .Live && s.phase is .Live { FRAME_MS } else { TICK_MS }
+            r.set_idle_wait_ms(every_ms)
+            let due = now_ms - drawn_ms >= every_ms
+            // The loudness comes ten times a second and shows only on Live, where `due` draws it.
+            let shows = due || news.any({ msg => !(msg is .Service(.Level(_))) })
             if came > 0 || due {
                 asks.append_move(on(mut s, .Tick { now_ms, clock: local_time() }))
                 for msg in move news { asks.append_move(on(mut s, move msg)) }
