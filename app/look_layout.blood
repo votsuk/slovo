@@ -13,8 +13,6 @@ priv const NAV_HEIGHT: f32 = 32.0
 priv const PAGE_TOP: f32 = 10.0
 priv const ROW_HEIGHT: f32 = 44.0
 priv const TALL_ROW_HEIGHT: f32 = 60.0
-/// On a full screen a row wider than this parts its title from its control too far to read across.
-priv const COLUMN_WIDTH: f32 = 960.0
 priv const DIALOG_WIDTH: f32 = 460.0
 
 /// The whole window. Put one `frame` in it, then a `confirm` when one is open.
@@ -43,7 +41,7 @@ pub fn frame<Msg>(
         let margin = ui.Insets { left: 0.0, top: PANEL_MARGIN, right: PANEL_MARGIN, bottom: PANEL_MARGIN }
         v.col("page", ui.Box { w: .Fill, h: .Fill, pad: margin }) { mut v =>
             let panel = v.style(ui.Style {
-                bg: .Some(BACKGROUND), radius: RADIUS_PANEL, border_w: hairline(), border: .Some(FRAME), clip_children: true
+                bg: .Some(BACKGROUND), radius: RADIUS_PANEL, border_w: LINE_WIDTH, border: .Some(FRAME), clip_children: true
             })
             v.col("panel", ui.Box { w: .Fill, h: .Fill, style: panel }) { mut v => page(mut v) }
         }
@@ -69,33 +67,27 @@ pub fn nav_item<Msg>(mut v: ui.View<Msg>, name: str, icon: Icon, selected: bool,
     }
 }
 
-/// The screen's name, with room for its one action on the right.
+/// The screen's name, with room for its one action on the right, and a line under both.
 pub fn page_header<Msg>(mut v: ui.View<Msg>, title: str, action: |mut ui.View<Msg>| -> ()) {
-    v.row("header", ui.Box { h: .Fixed { pt: HEADER_HEIGHT }, justify: .Center, pad: ui.Insets.xy(SPACE, 0.0) }) { mut v =>
-        v.row("line", ui.Box { h: .Fill, max_w: COLUMN_WIDTH, gap: SPACE, align: .Center }) { mut v =>
-            words(mut v, "title", title, .Title)
-            v.describe_heading()
-            action(mut v)
-        }
+    v.row("header", ui.Box { h: .Fixed { pt: HEADER_HEIGHT }, gap: SPACE, align: .Center, pad: ui.Insets.xy(SPACE, 0.0) }) { mut v =>
+        words(mut v, "title", title, .Title)
+        v.describe_heading()
+        action(mut v)
     }
     line(mut v, FRAME)
 }
 
 /// What is under the header. It scrolls when it is taller than the window.
 pub fn page_body<Msg>(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
-    v.scroll("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.row("middle", ui.Box { justify: .Center, pad: ui.Insets { left: SPACE, top: PAGE_TOP, right: SPACE, bottom: SPACE_LARGE } }) { mut v =>
-            v.col("column", ui.Box { max_w: COLUMN_WIDTH }) { mut v => body(mut v) }
-        }
-    }
+    let pad = ui.Insets { left: SPACE, top: PAGE_TOP, right: SPACE, bottom: SPACE_LARGE }
+    v.scroll("body", ui.Box { w: .Fill, h: .Fill, pad }) { mut v => body(mut v) }
 }
 
 /// Like `page_body`, for a page that stays put because a part of it scrolls by itself: the part
 /// that fills the height.
 pub fn page_still<Msg>(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
-    v.row("still", ui.Box { w: .Fill, h: .Fill, justify: .Center, pad: ui.Insets { left: SPACE, top: PAGE_TOP, right: SPACE, bottom: SPACE } }) { mut v =>
-        v.col("column", ui.Box { h: .Fill, max_w: COLUMN_WIDTH }) { mut v => body(mut v) }
-    }
+    let pad = ui.Insets { left: SPACE, top: PAGE_TOP, right: SPACE, bottom: SPACE }
+    v.col("still", ui.Box { w: .Fill, h: .Fill, pad }) { mut v => body(mut v) }
 }
 
 /// Names the card under it and parts it from the card above.
@@ -109,13 +101,13 @@ pub fn section_title<Msg>(mut v: ui.View<Msg>, title: str) {
 
 /// A group of rows. Put a `divider` between them.
 pub fn card<Msg>(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
-    let st = v.style(ui.Style { bg: .Some(CARD), radius: RADIUS_CARD, border_w: hairline(), border: .Some(BORDER) })
+    let st = v.style(ui.Style { bg: .Some(CARD), radius: RADIUS_CARD, border_w: LINE_WIDTH, border: .Some(BORDER) })
     v.col(key, ui.Box { style: st }) { mut v => body(mut v) }
 }
 
 /// A card that takes the height that is left, for something that scrolls by itself.
 pub fn filling_card<Msg>(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
-    let st = v.style(ui.Style { bg: .Some(CARD), radius: RADIUS_CARD, border_w: hairline(), border: .Some(BORDER), clip_children: true })
+    let st = v.style(ui.Style { bg: .Some(CARD), radius: RADIUS_CARD, border_w: LINE_WIDTH, border: .Some(BORDER), clip_children: true })
     v.col(key, ui.Box { h: .Fill, style: st }) { mut v => body(mut v) }
 }
 
@@ -170,13 +162,13 @@ pub fn divider<Msg>(mut v: ui.View<Msg>) { line(mut v, BORDER) }
 
 priv fn line<Msg>(mut v: ui.View<Msg>, color: ui.Color) {
     let st = v.style(ui.Style { bg: .Some(color) })
-    v.zstack_box(ui.Box { h: .Fixed { pt: hairline() }, style: st }) { mut v => v.decorative() }
+    v.zstack_box(ui.Box { h: .Fixed { pt: LINE_WIDTH }, style: st }) { mut v => v.decorative() }
 }
 
 /// Something the volunteer should know, above the cards: what happened, then what to do about it.
 /// A screen reader says it when it appears. `dismiss` is for one that does not go away by itself.
 pub fn notice<Msg>(mut v: ui.View<Msg>, key: str, tone: Tone, what: str, advice: str, move dismiss: Option<Msg>) {
-    let st = v.style(ui.Style { bg: .Some(tone.fill()), radius: RADIUS_CARD, border_w: hairline(), border: .Some(tone.edge()) })
+    let st = v.style(ui.Style { bg: .Some(tone.fill()), radius: RADIUS_CARD, border_w: LINE_WIDTH, border: .Some(tone.edge()) })
     v.col(key, ui.Box { pad: ui.Insets { bottom: SPACE_MEDIUM } }) { mut v =>
         v.row("strip", ui.Box { gap: SPACE_MEDIUM, align: .Center, pad: ui.Insets.xy(SPACE, SPACE_MEDIUM), style: st }) { mut v =>
             let sign: Icon = match tone { .Good => .Check, .Info => .Info, .Warning | .Danger => .Warning }
@@ -222,7 +214,7 @@ pub fn confirm<Msg: std.Clone>(mut v: ui.View<Msg>, title: str, question: str, a
         v.col("middle", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
             v.row("line", ui.Box { justify: .Center }) { mut v =>
                 let st = v.style(ui.Style {
-                    overlay: true, bg: .Some(CARD), radius: RADIUS_PANEL, border_w: hairline(), border: .Some(BORDER)
+                    overlay: true, bg: .Some(CARD), radius: RADIUS_PANEL, border_w: LINE_WIDTH, border: .Some(BORDER)
                     shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4, focus_for: outside
                 })
                 let box = ui.Box { w: .Fixed { pt: DIALOG_WIDTH }, gap: SPACE, pad: ui.Insets { left: 20.0, top: 20.0, right: 20.0, bottom: SPACE }, style: st }

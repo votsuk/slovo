@@ -54,7 +54,7 @@ priv fn push<Msg>(mut v: ui.View<Msg>, key: str, icon: Option<Icon>, name: str, 
     let st = v.style(ui.Style {
         radius: RADIUS_CONTROL
         bg: .Some(fill), hover_bg: .Some(lighter(fill, 0.08)), pressed_bg: .Some(lighter(fill, 0.04))
-        border_w: hairline(), border: .Some(edge)
+        border_w: LINE_WIDTH, border: .Some(edge)
         focus_for: v.scope_id().child(key)
     })
     let box = ui.Box { w: .Hug, h: .Fixed { pt: CONTROL_HEIGHT }, gap: SPACE_SMALL, align: .Center, pad: ui.Insets.xy(SPACE_MEDIUM, 0.0), style: st }
@@ -147,7 +147,7 @@ priv fn menu<Msg: std.Clone>(mut v: ui.View<Msg>, options: [str], chosen: Option
         if way is .Down { v.spacer("under", .Fill, .Fixed { pt: SPACE_LARGE }) }
         v.row("right", ui.Box { justify: .End }) { mut v =>
             let st = v.style(ui.Style {
-                overlay: true, bg: .Some(RAISED), radius: RADIUS_CONTROL, border_w: hairline(), border: .Some(EDGE)
+                overlay: true, bg: .Some(RAISED), radius: RADIUS_CONTROL, border_w: LINE_WIDTH, border: .Some(EDGE)
                 shadow_blur: 16.0, shadow_dy: 6.0, shadow_alpha: 0.4, focus_for: outside
             })
             v.scroll("menu", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, pad: ui.Insets.all(SPACE_TIGHT), style: st }) { mut v =>
@@ -174,7 +174,7 @@ priv fn option<Msg>(mut v: ui.View<Msg>, at: u64, name: str, on: bool, move msg:
 fn switch<Msg>(mut v: ui.View<Msg>, key: str, on: bool) {
     let (fill, rim) = if on { (0x4c63edu32, 0x687cefu32) } else { (0x6d6d6du32, 0x848484u32) }
     let track = v.style(ui.Style {
-        radius: SWITCH_HEIGHT / 4.0, bg: .Some(ui.Color.from_rgb(fill, 1.0)), border_w: hairline(), border: .Some(ui.Color.from_rgb(rim, 1.0))
+        radius: SWITCH_HEIGHT / 4.0, bg: .Some(ui.Color.from_rgb(fill, 1.0)), border_w: LINE_WIDTH, border: .Some(ui.Color.from_rgb(rim, 1.0))
         hover_opacity: .Some(0.9), inherit_hover: true, focus_for: v.scope_id()
     })
     v.row(key, ui.Box { w: .Fixed { pt: SWITCH_WIDTH }, h: .Fixed { pt: SWITCH_HEIGHT }, justify: if on { .End } else { .Start }, pad: ui.Insets.all(2.0), style: track }) { mut v =>
@@ -187,7 +187,7 @@ fn switch<Msg>(mut v: ui.View<Msg>, key: str, on: bool) {
 /// One line of typing. `name` shows inside while it is empty.
 pub fn text_field<Msg>(mut v: ui.View<Msg>, key: str, name: str, typed: str, send: |move str| -> Msg) {
     let st = v.style(ui.Style {
-        radius: RADIUS_CONTROL, bg: .Some(BACKGROUND), border_w: hairline(), border: .Some(EDGE)
+        radius: RADIUS_CONTROL, bg: .Some(BACKGROUND), border_w: LINE_WIDTH, border: .Some(EDGE)
         pad: ui.Insets.xy(10.0, 6.0), font: ui.Font.sized(SIZE_BODY, FACE_PLAIN), color: .Some(if typed == "" { MUTED } else { TEXT }), caret_ink: .Some(TEXT)
         focus_for: v.scope_id().child(key)
     })

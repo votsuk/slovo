@@ -90,14 +90,14 @@ priv fn live_page(s: State, mut v: ui.View<Msg>) {
 }
 
 /// The scrolling part of the Live screen, which `main` keeps at its end.
-pub fn transcript_id() -> ui.Id { on_page(["still", "column", "said", "lines"]) }
+pub fn transcript_id() -> ui.Id { on_page(["still", "said", "lines"]) }
 
 /// Where on the screen a `Spot` is.
 pub fn Spot.id(spot: Spot) -> ui.Id {
-    let column = on_page(["body", "middle", "column"])
+    let body = on_page(["body"])
     match spot {
-        .Russian { at } => editor_id(column.child("terms"), at).child("russian")
-        .English { at } => editor_id(column.child("terms"), at).child("english")
+        .Russian { at } => editor_id(body.child("terms"), at).child("russian")
+        .English { at } => editor_id(body.child("terms"), at).child("english")
         .Choice { menu, at } => {
             let (card, row) = match menu {
                 .Input => ("input", "microphone")
@@ -105,7 +105,7 @@ pub fn Spot.id(spot: Spot) -> ui.Id {
                 .Output => ("output", "loudspeaker")
                 .Voice => ("languages", "voice")
             }
-            inside(column, [card, row, "menu", "drop", "right", "menu", "option"]).index(at)
+            inside(body, [card, row, "menu", "drop", "right", "menu", "option"]).index(at)
         }
     }
 }

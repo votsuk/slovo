@@ -77,6 +77,8 @@ The phone page is not built yet, so there is no Listeners screen until it works.
 
 Every kind of control has one size, as in Hex. Only titles and the English in the transcript are larger than the rest. What is wrong stands out by its color, not by its size, and trouble also gets a strip above the card.
 
+Every screen has the same header, its name with a line under it, and fills the window from edge to edge, as in Hex.
+
 Words on screen are plain, in sentence case, and say what to do. No model names outside Languages, no jargon.
 
 ## Safety

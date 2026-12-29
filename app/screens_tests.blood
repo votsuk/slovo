@@ -99,7 +99,7 @@ test "a name that is too long for its row is cut" {
 
 test "Tab reaches the end of a list that is taller than the window" {
     let b = bench(app.pictures.state(.Vocabulary, []))
-    let last = on_page(["body", "middle", "column", "terms"]).index(b.state.settings.terms.len() - 1).child("term").child("delete")
+    let last = on_page(["body", "terms"]).index(b.state.settings.terms.len() - 1).child("term").child("delete")
     for _ in 0..b.state.settings.terms.len() * 2 + 20 {
         b.scene.input_with(mut b.state, .Key { key: .Tab }, draw, { mut _s, move _msg, move cmds => move cmds })
         b.settle()

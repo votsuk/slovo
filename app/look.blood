@@ -36,6 +36,9 @@ pub const RADIUS_CONTROL: f32 = 6.0
 pub const RADIUS_CARD: f32 = 8.0
 pub const RADIUS_PANEL: f32 = 10.0
 
+/// Of every edge and dividing line. Thinner looks finer on a Retina screen, but fades out on others.
+pub const LINE_WIDTH: f32 = 1.0
+
 pub const SPACE_TIGHT: f32 = 4.0
 pub const SPACE_SMALL: f32 = 8.0
 pub const SPACE_MEDIUM: f32 = 12.0
@@ -123,6 +126,3 @@ fn Tone.fill(tone: Tone) -> ui.Color {
 fn Tone.edge(tone: Tone) -> ui.Color {
     ui.Color.from_rgb(match tone { .Info => 0x2c47c8u32, .Good => 0x1d783cu32, .Warning => 0xac8833u32, .Danger => 0x97252bu32 }, 1.0)
 }
-
-/// One device pixel on a Retina screen; Windows screens are often not, and half a pixel fades out.
-fn hairline() -> f32 { if std.os.target_os() == 1u8 { 0.5 } else { 1.0 } }

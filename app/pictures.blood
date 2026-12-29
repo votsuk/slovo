@@ -170,8 +170,8 @@ priv fn device(name: str, channels: u64, is_default: bool) -> sound.Device { sou
 
 priv fn past(folder: str, length_ms: u64, phrases: u64) -> app.PastService { app.PastService { folder: folder.clone(), length_ms, phrases } }
 
-priv fn take(scene: Scene, said: [app.Line], w: f32, h: f32, fonts: str, path: str) -> bool needs { ui.WindowHost } {
-    let sh = ui.Window.open(w, h, "Pictures", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+priv fn take(scene: Scene, said: [app.Line], w: f32, h: f32, scale: ui.BackingScale, fonts: str, path: str) -> bool needs { ui.WindowHost } {
+    let sh = ui.Window.open(w, h, "Pictures", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale })
     defer sh.close()
     if !sh.is_open() { return false }
     for (face, file) in app.FONT_FILES { if !sh.font(face, "$fonts/$file", 0u8) { return false } }
@@ -198,8 +198,12 @@ pub fn main() -> u8 {
         let said = app.read_service(args[1]) catch { std.sys.IoError { .. } => return 1 }
         said[said.len() - 3].spoken = false
         for scene in SCENES {
-            for (size, w, h) in [("", 1000.0f32, 740.0f32), ("-small", app.MIN_WIDTH, app.MIN_HEIGHT)] {
-                if !take(scene, said, w, h, args[0], "${args[2]}/${std.text.lower("$scene").replace("scene.", "")}$size.png") { return 1 }
+            for (size, w, h, scale) in [
+                ("", 1000.0f32, 740.0f32, ui.BackingScale.Retina2x), ("-small", app.MIN_WIDTH, app.MIN_HEIGHT, .Retina2x),
+                // Half of an ultrawide screen that is not Retina, where thin lines are the first to go.
+                ("-wide", 1720.0, 740.0, .Scale1x),
+            ] {
+                if !take(scene, said, w, h, scale, args[0], "${args[2]}/${std.text.lower("$scene").replace("scene.", "")}$size.png") { return 1 }
             }
         }
     }
