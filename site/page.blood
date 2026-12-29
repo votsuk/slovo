@@ -1,11 +1,24 @@
-/// The page. The delay is its design: a phrase is heard and lights up as it was spoken, and its
+/// The page. The delay is its design: a phrase appears as it is heard, and its
 /// translation follows as late as it really did.
 namespace site
 
 /// What is between two `*` is stamped.
-priv const SUMMARY: str = "*Slovo* listens to a *Russian sermon* and *speaks it in English* a few seconds later. It runs on one Mac, with no internet."
+priv const SUMMARY: str = "*Slovo* listens to a *Russian sermon* and *speaks it in English* a few seconds later. It runs on one computer, with no internet."
 
-/// One language on the time line, `side` being its class in `styles.css`.
+/// A system that Slovo is offered for. Without a `file`, the address of the download, it is shown as
+/// coming soon and can't be clicked.
+priv struct Platform {
+    name: str
+    file: Option<str>
+}
+
+priv const PLATFORMS: [Platform; 3] = [
+    Platform { name: "Mac", file: .None },
+    Platform { name: "Windows", file: .None },
+    Platform { name: "Linux", file: .None },
+]
+
+/// One language of the sample, `side` being its class in `styles.css`.
 priv struct Lane {
     side: str
     label: str
@@ -16,32 +29,31 @@ priv struct Lane {
 }
 
 /// A phrase from a real run of the sermon test on John 1, read by a computer voice. The times are
-/// where each voice speaks in `sample.mp3`, which is cut from that run without moving anything.
-priv const LANES: [Lane; 2] = [
-    Lane { side: "first", label: "The preacher, in Russian", lang: "ru", said: "В начале было Слово, и слово было у Бога, и слово было Бог.", from_ms: 180, to_ms: 4230 },
-    Lane { side: "second", label: "Slovo, in English, with the voice Miles", lang: "en", said: "In the beginning was the Word, and the Word was with God, and the Word was God.", from_ms: 5870, to_ms: 9920 },
-]
+/// where each voice is heard in `sample.mp3`, which is cut from that run without moving anything.
+priv const RUSSIAN: Lane = Lane { side: "first", label: "The preacher, in Russian", lang: "ru", said: "В начале было Слово, и слово было у Бога, и слово было Бог.", from_ms: 180, to_ms: 5950 }
+priv const ENGLISH: Lane = Lane { side: "second", label: "Slovo, in English, with the voice Miles", lang: "en", said: "In the beginning was the Word, and the Word was with God, and the Word was God.", from_ms: 7710, to_ms: 11710 }
 /// How long `sample.mp3` is.
-priv const SAMPLE_MS: u64 = 10_300
+priv const SAMPLE_MS: u64 = 12_100
 priv const STEPS: [(str, str); 3] = [
-    ("Connect the sound", "Plug the church mixer or a microphone into the Mac and choose the preacher's channel."),
+    ("Connect the sound", "Plug the church mixer or a microphone into the computer and choose the preacher's channel."),
     ("Press Start", "Each phrase appears in Russian and in English as the preacher speaks."),
     ("Listen", "Slovo reads the English aloud, for listeners with headphones."),
 ]
-priv const FACTS: [(str, str); 4] = [
-    ("No internet needed", "Listening, translating and speaking all happen on the Mac."),
-    ("Nothing is sent away", "The transcript stays on the same Mac, where you can read it again later."),
-    ("Your church's words", "List the names and terms that should always be translated your way."),
-    ("A few seconds behind", "In a 10-minute test, the English typically began 3.4 seconds after a phrase ended."),
+/// Each with the path of its icon.
+priv const FACTS: [(str, str, str); 4] = [
+    ("M2 2l12 12M8 12.5h.01M5.5 9.8a3.6 3.6 0 0 1 5 0M3.2 7.2a7 7 0 0 1 2.6-1.6M8.4 5a7 7 0 0 1 4.4 2.2", "No internet during the service", "Listening, translating and speaking all happen on your computer."),
+    ("M4 7h8v6.5H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2", "Nothing is sent away", "The transcript stays on the same computer, where you can read it again later."),
+    ("M3 12.5v-9A1.5 1.5 0 0 1 4.5 2H13v12H4.5a1.5 1.5 0 0 1 0-3H13M6 5h4", "Your church's words", "List the names and terms that should always be translated your way."),
+    ("M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2M8 4.8V8l2.2 1.4", "A few seconds behind", "In a 10-minute test, the English typically began 3.4 seconds after a phrase ended."),
 ]
-priv const LIMITS: [str; 4] = [
-    "It translates Russian to English, and no other languages",
-    "It has only been tried on Macs with Apple silicon",
-    "Setting it up still takes some technical skill",
-    "It makes mistakes, so don't rely on it where every word must be right",
+priv const QUESTIONS: [(str, str); 3] = [
+    ("What kind of computer do I need?", "A Mac with Apple silicon, 16 GB of memory and 6 GB of free space. Newer chips translate sooner."),
+    ("Can we try it before Sunday?", "Yes. Choose a recording of a past sermon, and Slovo translates it as if it were live."),
+    ("Does it work with other languages?", "Only Russian to English for now."),
 ]
 
-/// The worn edges of the stamps. Each of the three has its own, or they would look copied.
+/// The worn edges of the stamps. The three in the summary each have their own, and so do the three
+/// headings, or they would look copied.
 priv fn stamp_edges(mut v: web.View<web.NoMsg>) {
     v.svg("0 0 1 1") { v =>
         v.class("edges")
@@ -75,11 +87,37 @@ priv fn summary(mut v: web.View<web.NoMsg>) {
     }
 }
 
-/// Each word lights up when its share of the time has passed, which `player.js` sees to.
+priv fn downloads(mut v: web.View<web.NoMsg>) {
+    v.ul { v =>
+        v.class("downloads")
+        v.role("list")
+        for p in PLATFORMS {
+            v.li { v =>
+                match p.file {
+                    .Some(file) => v.a(file) { v => v.bool_attr("download", true); v.text("Download for ${p.name}") }
+                    .None => {
+                        v.text("Download for ${p.name} ")
+                        v.span { v => v.text("Coming soon") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A drawn window around `body`.
+priv fn window(title: str, mut v: web.View<web.NoMsg>, body: (mut web.View<web.NoMsg>) -> ()) {
+    v.div { v =>
+        v.class("window")
+        v.p { v => v.class("bar"); v.text(title) }
+        body(mut v)
+    }
+}
+
+/// Each word appears when its share of the time has passed, which `player.js` sees to.
 priv fn lane(l: Lane, mut v: web.View<web.NoMsg>) {
     v.div { v =>
         v.class("lane ${l.side}")
-        v.style_attr("--from:${l.from_ms};--to:${l.to_ms}")
         v.p { v => v.class("label"); v.text(l.label) }
         v.p { v =>
             v.class("phrase")
@@ -94,7 +132,31 @@ priv fn lane(l: Lane, mut v: web.View<web.NoMsg>) {
                 at += word.len() + 1
             }
         }
-        v.div { v => v.class("time"); v.aria_hidden() }
+    }
+}
+
+/// How long nobody speaks between the phrase and its translation, as "1.6".
+priv fn wait_seconds() -> str {
+    let tenths = (ENGLISH.from_ms - RUSSIAN.to_ms + 50) / 100
+    "${tenths / 10}.${tenths % 10}"
+}
+
+/// The whole sample from left to right: the phrase, the wait, the translation.
+priv fn track(mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("track")
+        v.aria_hidden()
+        for (side, text, from_ms, to_ms) in [
+            (RUSSIAN.side, "Russian", RUSSIAN.from_ms, RUSSIAN.to_ms),
+            ("wait", "${wait_seconds()}s", RUSSIAN.to_ms, ENGLISH.from_ms),
+            (ENGLISH.side, "English", ENGLISH.from_ms, ENGLISH.to_ms),
+        ] {
+            v.span { v =>
+                v.class(side)
+                v.style_attr("--from:$from_ms;--to:$to_ms")
+                v.text(text)
+            }
+        }
     }
 }
 
@@ -130,21 +192,29 @@ priv fn player(sample: str, mut v: web.View<web.NoMsg>) {
             icon("back", "M8 3a5 5 0 1 0 4.9 6h-1.6A3.5 3.5 0 1 1 8 4.5c.9 0 1.7.3 2.3.9L8.5 7H13V2.5l-1.6 1.8A5 5 0 0 0 8 3z", mut v)
             v.text("Restart")
         }
+        v.p { v =>
+            v.class("hint")
+            v.bool_attr("hidden", true)
+            v.svg("0 0 48 24") { v =>
+                v.aria_hidden()
+                v.svg_el("path") { v => v.attr("d", "M46 5C38 19 20 21 5 13M12.9 12 5 13l3.6 7.1") }
+            }
+            v.text("Play the demo")
+        }
         v.p { v => v.class("clock"); v.bool_attr("hidden", true) }
     }
 }
 
-/// A heading at the left and what it is about at the right.
 priv fn part(heading: str, mut v: web.View<web.NoMsg>, body: (mut web.View<web.NoMsg>) -> ()) {
     v.section { v =>
-        v.class("part")
-        v.h2 { v => v.text(heading) }
-        v.div { v => body(mut v) }
+        v.h2 { v => v.class("stamp"); v.text(heading) }
+        body(mut v)
     }
 }
 
 priv fn steps(mut v: web.View<web.NoMsg>) {
     v.ol { v =>
+        v.class("cells")
         v.role("list")
         for (title, text) in STEPS {
             v.li { v =>
@@ -157,8 +227,10 @@ priv fn steps(mut v: web.View<web.NoMsg>) {
 
 priv fn facts(mut v: web.View<web.NoMsg>) {
     v.dl { v =>
-        for (title, text) in FACTS {
+        v.class("cells")
+        for (path, title, text) in FACTS {
             v.div { v =>
+                icon("sign", path, mut v)
                 v.dt { v => v.text(title) }
                 v.dd { v => v.text(text) }
             }
@@ -166,11 +238,18 @@ priv fn facts(mut v: web.View<web.NoMsg>) {
     }
 }
 
-priv fn limits(mut v: web.View<web.NoMsg>) {
-    v.p { v => v.class("lead"); v.text("Slovo is alpha software. It works, but it isn't finished.") }
-    v.ul { v =>
-        v.role("list")
-        for line in LIMITS { v.li { v => v.text(line) } }
+priv fn questions(mut v: web.View<web.NoMsg>) {
+    v.div { v =>
+        v.class("questions")
+        v.p { v => v.class("lead"); v.text("Slovo is alpha software. It works, but it isn't finished. It makes mistakes, so don't rely on it where every word must be right.") }
+        v.dl { v =>
+            for (question, answer) in QUESTIONS {
+                v.div { v =>
+                    v.dt { v => v.text(question) }
+                    v.dd { v => v.text(answer) }
+                }
+            }
+        }
     }
 }
 
@@ -195,29 +274,36 @@ fn page(files: Files) -> web.Document {
         v.div { v =>
             v.class("hero")
             v.h1 { v => v.text("Hear the sermon in English.") }
-            v.div { v =>
-                summary(mut v)
-                v.p { v => v.text("Still being tested. There is no public download yet.") }
-            }
+            summary(mut v)
+            downloads(mut v)
         }
         v.section { v =>
             v.class("lanes")
             v.aria_label("Hear one phrase and its translation")
             v.style_attr("--total:$SAMPLE_MS")
-            player(files.sample, mut v)
-            for l in LANES { lane(l, mut v) }
-            v.p { v => v.class("note"); v.text("From a real test. A computer voice reads the Russian, and Slovo began the English 1.4 seconds after the phrase ended.") }
+            window("Demo: John 1, a real test", mut v) { v =>
+                v.div { v =>
+                    v.class("pair")
+                    lane(RUSSIAN, mut v)
+                    lane(ENGLISH, mut v)
+                }
+                track(mut v)
+                player(files.sample, mut v)
+            }
+            v.p { v => v.class("note"); v.text("A computer voice reads the Russian. The English begins ${wait_seconds()} seconds after it stops.") }
         }
         part("How it works", mut v, steps)
         v.figure { v =>
-            v.img(files.picture, "The Live screen of Slovo: each Russian phrase with its English translation below it, a loudness meter and a Stop button.") { v =>
-                v.width_attr("2000")
-                v.height_attr("1480")
+            window("Slovo", mut v) { v =>
+                v.img(files.picture, "The Live screen of Slovo: each Russian phrase with its English translation below it, moving bars for the loudness and a Stop button.") { v =>
+                    v.width_attr("2000")
+                    v.height_attr("1480")
+                }
             }
             v.figcaption { v => v.text("Slovo translating John 1, read by a computer voice.") }
         }
         part("What to expect", mut v, facts)
-        part("Where it stands", mut v, limits)
+        part("Where it stands", mut v, questions)
     }
     v.footer { v =>
         v.p { v =>

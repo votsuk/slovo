@@ -74,7 +74,7 @@ To hear both at once, the preacher on the left and the English on the right:
 
 ## Build the website
 
-The page about Slovo is in `site/`, a workspace of its own. Its words are in `page.blood`, its look in `styles.css` and its sample player in `player.js`. `sample.mp3` is one phrase cut from a run of the sermon test: Russian read by the Piper voice Denis, and Slovo's English in the voice Miles.
+The page about Slovo is in `site/`, a workspace of its own. Its words are in `page.blood`, its look in `styles.css` and its sample player in `player.js`. `sample.mp3` is one phrase cut from a run of the sermon test: Russian read by a voice made with Qwen3-TTS VoiceDesign (Apache 2.0), and Slovo's English in the voice Miles.
 
     cd site
     blood run
