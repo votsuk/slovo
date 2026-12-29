@@ -1,0 +1,226 @@
+/// What can be clicked or typed in. Each has a name for a screen reader, takes the keyboard, and is
+/// drawn from what it is told: none of them keeps anything itself.
+namespace app
+
+priv const CONTROL_HEIGHT: f32 = 28.0
+priv const LARGE_HEIGHT: f32 = 36.0
+/// So that a menu fits above or below its row in the smallest window. Half a choice shows that there
+/// are more.
+priv const MENU_MAX_HEIGHT: f32 = 218.0
+priv const METER_WIDTH: f32 = 200.0
+priv const METER_HEIGHT: f32 = 12.0
+/// A longer choice would leave no room for the title of its row.
+priv const VALUE_WIDTH: f32 = 320.0
+/// The arrow's drawing is narrower than its box, and it should end where the other controls do.
+priv const ARROW_WIDTH: f32 = ICON_SIZE - 3.0
+/// Quieter than this draws an empty meter. Speech close to a microphone peaks around -20 to -6.
+priv const METER_FLOOR_DB: f32 = -60.0
+
+/// Turns the open container into a button called `name`.
+fn press<Msg>(mut v: ui.View<Msg>, name: str, move msg: Msg) {
+    v.on_click(move msg)
+    v.describe_label(name)
+}
+
+@derive(Copy, Eq)
+pub enum ButtonKind {
+    Plain
+    /// The one thing a screen is for.
+    Primary
+    /// Stops or deletes.
+    Danger
+}
+
+pub fn button<Msg>(mut v: ui.View<Msg>, key: str, name: str, kind: ButtonKind, move msg: Msg) {
+    push(mut v, key, .None, name, kind, CONTROL_HEIGHT, SPACE_MEDIUM, move msg)
+}
+
+/// The large action in a page's header, with an icon so it is found without reading.
+pub fn large_button<Msg>(mut v: ui.View<Msg>, key: str, icon: Icon, name: str, kind: ButtonKind, move msg: Msg) {
+    push(mut v, key, .Some(icon), name, kind, LARGE_HEIGHT, SPACE, move msg)
+}
+
+fn ButtonKind.colors(kind: ButtonKind) -> (ui.Color, ui.Color, ui.Color) {
+    match kind {
+        .Plain => (RAISED, EDGE, TEXT)
+        .Primary => (ACCENT, ACCENT, ui.Color.from_rgb(0xffffffu32, 1.0))
+        .Danger => (Tone.Danger.fill(), Tone.Danger.edge(), DANGER)
+    }
+}
+
+priv fn push<Msg>(mut v: ui.View<Msg>, key: str, icon: Option<Icon>, name: str, kind: ButtonKind, h: f32, side: f32, move msg: Msg) {
+    let (fill, edge, ink) = kind.colors()
+    let st = v.style(ui.Style {
+        radius: RADIUS_CONTROL
+        bg: .Some(fill), hover_bg: .Some(lighter(fill, 0.08)), pressed_bg: .Some(lighter(fill, 0.04))
+        border_w: hairline(), border: .Some(edge)
+        focus_for: v.scope_id().child(key)
+    })
+    let box = ui.Box { w: .Hug, h: .Fixed { pt: h }, gap: SPACE_SMALL, align: .Center, pad: ui.Insets.xy(side, 0.0), style: st }
+    v.row(key, box) { mut v =>
+        press(mut v, name, move msg)
+        if icon is .Some(sign) { app.icon(mut v, "icon", sign, ICON_SIZE, ink) }
+        let words = v.style(ui.Style { color: .Some(ink), ..Voice.Body.style() })
+        v.text_box("name", name, .Hug, .Hug, words)
+        v.decorative()
+    }
+}
+
+priv fn lighter(c: ui.Color, by: f32) -> ui.Color { ui.Color.over_srgb(c, ui.Color.from_rgb(0xffffffu32, 1.0), by) }
+
+/// A small button that is only an icon, for a row that has no room for words. `name` is what a
+/// screen reader says.
+pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, icon: Icon, name: str, move msg: Msg) {
+    let st = v.style(ui.Style { radius: RADIUS_CONTROL, bg: .Some(ui.Color.clear()), hover_bg: .Some(RAISED), pressed_bg: .Some(RAISED), focus_for: v.scope_id().child(key) })
+    v.row(key, ui.Box { w: .Fixed { pt: CONTROL_HEIGHT }, h: .Fixed { pt: CONTROL_HEIGHT }, align: .Center, justify: .Center, style: st }) { mut v =>
+        press(mut v, name, move msg)
+        app.icon(mut v, "icon", icon, ICON_SIZE, MUTED)
+    }
+}
+
+/// What a row is set to, with an arrow because clicking goes somewhere to change or read it.
+pub fn value<Msg>(mut v: ui.View<Msg>, key: str, name: str, shown: str, move msg: Msg) {
+    choice(mut v, key, name, shown, .ChevronRight, 0u8, move msg)
+}
+
+priv fn choice<Msg>(mut v: ui.View<Msg>, key: str, name: str, shown: str, arrow: Icon, flags: u8, move msg: Msg) {
+    let st = v.style(ui.Style { radius: RADIUS_SMALL, bg: .Some(ui.Color.clear()), hover_opacity: .Some(0.8), pressed_opacity: .Some(0.8), focus_for: v.scope_id().child(key) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: SPACE_LARGE }, gap: SPACE_SMALL, align: .Center, style: st }) { mut v =>
+        press(mut v, name, move msg)
+        v.describe(flags, shown)
+        short(mut v, "shown", shown, .Body)
+        v.decorative()
+        v.row("arrow", ui.Box { w: .Fixed { pt: ARROW_WIDTH } }) { mut v => app.icon(mut v, "icon", arrow, ICON_SIZE, DIM) }
+    }
+}
+
+/// Which way a menu opens. `Up` is for a row that is low on its page.
+@derive(Copy, Eq)
+pub enum Way {
+    Down
+    Up
+}
+
+/// Picks one of `options`. `open` is the caller's to keep: `toggle` flips it, and `pick` gets the
+/// place in `options` and should close it. Escape or a click elsewhere on the page sends `toggle`.
+pub fn select<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, name: str, options: [str], chosen: Option<u64>, open: Option<Way>,
+    move toggle: Msg, pick: |u64| -> Msg,
+) {
+    let shown = fitting(mut v, if chosen is .Some(at) && at < options.len() { options[at] } else { "Not used" })
+    // As wide as the closed control: the open menu hangs over the page and must not push the row.
+    let w = v.measure_text(shown, Voice.Body.style().font) + SPACE_SMALL + ARROW_WIDTH
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: SPACE_LARGE } }) { mut v =>
+        choice(mut v, "shown", name, shown, .ChevronDown, if open.is_some() { ui.EXPANDED } else { 0u8 }, toggle.clone())
+        if open is .Some(way) { menu(mut v, options, chosen, way, move toggle, pick) }
+    }
+}
+
+/// `text`, or as much of its beginning as a row has room for.
+pub fn fitting<Msg>(mut v: ui.View<Msg>, text: str) -> str {
+    let w = v.measure_text(text, Voice.Body.style().font)
+    if w <= VALUE_WIDTH { return text.clone() }
+    let letters: Vec<std.text.Char> = [c for c in text.chars()]
+    // Letters differ in width, so leave a little room.
+    let keep = (letters.len().to_f32() * VALUE_WIDTH / w * 0.94).to_u64()
+    let start = ""
+    for c in letters[0..std.num.min(keep, letters.len())] { start.push_char(c) }
+    "${start.trim()}…"
+}
+
+priv fn menu<Msg: std.Clone>(mut v: ui.View<Msg>, options: [str], chosen: Option<u64>, way: Way, move close: Msg, pick: |u64| -> Msg) {
+    let over = v.style(ui.Style { overlay: true })
+    let through = v.style(ui.Style { overlay: true, blocks_input: false })
+    // Whatever can be clicked is a stop for the keyboard too, so the menu wears the ring of this one.
+    let outside = v.scope_id().child("outside").child("anywhere")
+    v.row("outside", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: through }) { mut v =>
+        v.rect("anywhere", ui.Box { w: .Fixed { pt: 8000.0 }, h: .Fixed { pt: 8000.0 }, style: over })
+        press(mut v, "Close", close.clone())
+    }
+    let widest: f32 = 0.0
+    for name in options { widest = std.num.max<f32>(widest, v.measure_text(name, Voice.Body.style().font)) }
+    let w = widest + SPACE_LARGE + ICON_SIZE + SPACE
+    let h = std.num.min<f32>(options.len().to_f32() * CONTROL_HEIGHT + SPACE_SMALL, MENU_MAX_HEIGHT)
+    // It hangs out of the closed control, whose height this has.
+    v.col("drop", ui.Box { w: .Fill, h: .Fill, gap: SPACE_TIGHT, justify: if way is .Up { .End } else { .Start }, style: through }) { mut v =>
+        if way is .Down { v.spacer("under", .Fill, .Fixed { pt: SPACE_LARGE }) }
+        v.row("right", ui.Box { justify: .End }) { mut v =>
+            let st = v.style(ui.Style {
+                overlay: true, bg: .Some(RAISED), radius: RADIUS_CONTROL, border_w: hairline(), border: .Some(EDGE)
+                shadow_blur: 16.0, shadow_dy: 6.0, shadow_alpha: 0.4, focus_for: outside
+            })
+            v.scroll("menu", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, pad: ui.Insets.all(SPACE_TIGHT), style: st }) { mut v =>
+                v.key(.Escape, ui.Mods {}, move close)
+                for i in 0..options.len() { option(mut v, i, options[i], chosen is .Some(at) && at == i, pick(i)) }
+            }
+        }
+        if way is .Up { v.spacer("over", .Fill, .Fixed { pt: SPACE_LARGE }) }
+    }
+}
+
+priv fn option<Msg>(mut v: ui.View<Msg>, at: u64, name: str, on: bool, move msg: Msg) {
+    let st = v.style(ui.Style { radius: RADIUS_SMALL, bg: .Some(ui.Color.clear()), hover_bg: .Some(EDGE), focus_for: v.id_at("option", at) })
+    v.row_at("option", at, ui.Box { h: .Fixed { pt: CONTROL_HEIGHT }, gap: SPACE_SMALL, align: .Center, pad: ui.Insets.xy(SPACE_SMALL, 0.0), style: st }) { mut v =>
+        press(mut v, name, move msg)
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        words(mut v, "name", name, .Body)
+        v.decorative()
+        if on { app.icon(mut v, "on", .Check, ICON_SIZE, ACCENT_INK) }
+    }
+}
+
+/// On or off. `name` says what is on, since the row's title is not part of the control.
+pub fn switch<Msg>(mut v: ui.View<Msg>, key: str, name: str, on: bool, move msg: Msg) {
+    slider(mut v, key, name, on, 24.0, 16.0, move msg)
+}
+
+/// The switch a volunteer has to hit without looking twice.
+pub fn large_switch<Msg>(mut v: ui.View<Msg>, key: str, name: str, on: bool, move msg: Msg) {
+    slider(mut v, key, name, on, 48.0, 28.0, move msg)
+}
+
+priv fn slider<Msg>(mut v: ui.View<Msg>, key: str, name: str, on: bool, w: f32, h: f32, move msg: Msg) {
+    let (fill, rim) = if on { (0x4c63edu32, 0x687cefu32) } else { (0x6d6d6du32, 0x848484u32) }
+    let track = v.style(ui.Style { radius: h / 4.0, bg: .Some(ui.Color.from_rgb(fill, 1.0)), border_w: hairline(), border: .Some(ui.Color.from_rgb(rim, 1.0)), hover_opacity: .Some(0.9), focus_for: v.scope_id().child(key) })
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, justify: if on { .End } else { .Start }, pad: ui.Insets.all(2.0), style: track }) { mut v =>
+        press(mut v, name, move msg)
+        v.describe_switch(on)
+        let thumb = v.style(ui.Style { radius: h / 4.0 - 2.0, bg: .Some(TEXT), animate: true })
+        v.rect("thumb", ui.Box { w: .Fixed { pt: h - 4.0 }, h: .Fill, style: thumb })
+        v.decorative()
+    }
+}
+
+/// One line of typing. `name` shows inside while it is empty.
+pub fn text_field<Msg>(mut v: ui.View<Msg>, key: str, name: str, typed: str, send: |move str| -> Msg) {
+    let st = v.style(ui.Style {
+        radius: RADIUS_CONTROL, bg: .Some(BACKGROUND), border_w: hairline(), border: .Some(EDGE)
+        pad: ui.Insets.xy(10.0, 6.0), font: ui.Font.sized(SIZE_BODY, FACE_PLAIN), color: .Some(if typed == "" { MUTED } else { TEXT }), caret_ink: .Some(TEXT)
+        focus_for: v.scope_id().child(key)
+    })
+    v.field(key, name, typed, ui.FieldSpec { h: .Fixed { pt: CONTROL_HEIGHT }, style: st }, |move text| send(move text))
+}
+
+/// How loud it is, from the loudest sample (`peak`, 0 to 1) of the last moment, with `word` for it.
+/// The word is on the left so the bar stays put when it changes. The ear hears ratios, so the bar is
+/// in decibels: straight from `peak` it would hardly move for ordinary speech.
+pub fn level_meter<Msg>(mut v: ui.View<Msg>, key: str, name: str, word: str, peak: f32, tone: Tone) {
+    let share = loudness(peak)
+    v.row(key, ui.Box { w: .Hug, gap: SPACE_MEDIUM, align: .Center }) { mut v =>
+        let ink = if tone is .Info { MUTED } else { tone.ink() }
+        v.text_box("word", word, .Hug, .Hug, v.style(ui.Style { color: .Some(ink), ..Voice.Title.style() }))
+        let trough = v.style(ui.Style { radius: METER_HEIGHT / 2.0, bg: .Some(EDGE) })
+        v.row("trough", ui.Box { w: .Fixed { pt: METER_WIDTH }, h: .Fixed { pt: METER_HEIGHT }, style: trough }) { mut v =>
+            v.describe_label(name)
+            v.describe_range(share * 100.0, 0.0, 100.0)
+            let bar = v.style(ui.Style { radius: METER_HEIGHT / 2.0, bg: .Some(tone.ink()) })
+            v.rect("bar", ui.Box { w: .Fixed { pt: METER_WIDTH * share }, h: .Fill, style: bar })
+            v.decorative()
+        }
+    }
+}
+
+fn loudness(peak: f32) -> f32 {
+    if !(peak > 0.0) { return 0.0 }
+    ui.clamp01(1.0 - 20.0 * std.f32.log10(peak) / METER_FLOOR_DB)
+}

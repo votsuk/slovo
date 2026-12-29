@@ -1,0 +1,166 @@
+/// Uses the whole app like a volunteer, with mouse events and a recording in place of a microphone,
+/// and makes no sound. The window is drawn but not shown, so that nobody clicks into it meanwhile:
+/// `rehearsal first|second <recording> <folder for the pictures>`. `second` expects what `first`
+/// left behind. It works in the folder of the user's own app, so give it another HOME.
+namespace app.rehearsal
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, service.Engines, app.Bell, ui.WindowHost, ui.desktop.Host.Memory } {
+        let args = std.os.args()
+        if args.len() != 3 { return 2 }
+        let script = Script { steps: if args[0] == "first" { first() } else { second() }, pictures: args[2].clone(), since_ns: std.sys.Clock.now() }
+        // The dialog for choosing a file is the system's, so a click cannot reach into it.
+        for _ in 0..2 { ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some([args[1].clone()])) }
+        let status = drive(mut script)
+        script.say("closed; the window never stood still for more than ${script.longest_ns / 1_000_000} ms")
+        if status != 0 { status } else if script.at < script.steps.len() { 1 } else { 0 }
+    }
+}
+
+priv fn drive(mut script: Script) -> u8
+needs {
+    std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks,
+    speech.Native, voice.Native, sound.Native, service.Devices, app.Bell, ui.WindowHost, ui.desktop.Host,
+} {
+    let r = ui.app.Runner.open_headless<ui.app.Main, app.Msg>()
+    defer r.close()
+    app.run_window(mut r) { mut r, s => script.turn(mut r, s) }
+}
+
+@derive(Show)
+priv enum Step {
+    /// Clicks what a screen reader calls this, once it is there.
+    Click { what: str }
+    Type { text: str }
+    /// Like Command-Q.
+    Close
+    Picture { name: str }
+    // The others wait until it is so.
+    CanStart
+    IsSilent
+    IsMuted
+    IsLive
+    IsReady
+    HasEnded
+    Phrases { count: u64 }
+    HasWord { russian: str }
+    PastServices { count: u64 }
+    HasRead
+}
+
+priv fn first() -> Vec<Step> {
+    [
+    .CanStart, .Picture("1-ready"),
+    .Click("Audio, button"), .Click("Play English through, button"), .Picture("2-menu"), .Click("No output, button"), .IsSilent, .Click("Choose a file"), .Picture("3-audio"),
+    .Click("Vocabulary, button"), .Click("Add a word, button"), .Click("Russian, text field"), .Type("клирос"), .Click("English, text field"), .Type("choir loft"),
+    .Click("Save, button"), .HasWord("клирос"), .Picture("4-word"),
+    .Click("Live, button"), .Click("Start, button"), .Picture("5-loading"), .IsLive, .Phrases(3), .Picture("6-live"),
+    .Close, .Picture("7-closing"), .Click("Cancel, button"), .Phrases(5), .Close, .Click("Stop and close, button"),
+    ]
+}
+
+/// The last run has a loudspeaker, but its sound is off from before the start.
+priv fn second() -> Vec<Step> {
+    [
+    .CanStart, .IsSilent, .HasWord("клирос"),
+    .Click("History, button"), .PastServices(1), .Click("Read, button"), .HasRead, .Picture("8-read"), .Click("All services, button"),
+    .Click("Audio, button"), .Click("Choose a file"), .Click("Live, button"), .Click("Start, button"), .Phrases(2), .Click("Stop, button"), .Picture("9-stopping"), .IsReady,
+    .Click("History, button"), .PastServices(2), .Picture("10-history"),
+    .Click("Audio, button"), .Click("Play English through, button"), .Click("System default, button"),
+    .Click("Live, button"), .Click("English sound, switch"), .IsMuted, .Click("Start, button"), .HasEnded, .Picture("11-ended"), .Close,
+    ]
+}
+
+/// Loading takes a while, and so does a recording of a minute.
+priv const PATIENCE_NS: u64 = 150_000_000_000
+
+struct Script {
+    steps: Vec<Step>
+    pictures: str
+    at: u64 = 0
+    /// When the step began.
+    since_ns: u64
+    turned_ns: u64 = 0
+    longest_ns: u64 = 0
+}
+
+fn Script.turn(mut t: Script, mut r: ui.app.Runner<ui.app.Main, app.Msg>, s: app.State) needs { app.Bell, ui.WindowHost, std.sys.Clock, std.sys.Stdio } {
+    let now = std.sys.Clock.now()
+    if t.turned_ns > 0 { t.longest_ns = std.num.max(t.longest_ns, now - t.turned_ns) }
+    t.turned_ns = now
+    if t.at == t.steps.len() { return }
+    let step = t.steps[t.at].clone()
+    if t.is_done(step, mut r, s) {
+        t.say("${(now - t.since_ns) / 1_000_000} ms, $step")
+        t.at += 1
+        t.since_ns = now
+        r.wake_now()
+    } else if now - t.since_ns > PATIENCE_NS {
+        t.say("gave up on $step, with ${s.status().0}\n${std.text.join([strip.what.clone() for strip in s.strips()], "\n")}\n${spoken(mut r)}")
+        r.request_quit()
+    }
+}
+
+fn Script.say(_t: Script, text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(text) }
+
+priv fn Script.is_done(t: Script, step: Step, mut r: ui.app.Runner<ui.app.Main, app.Msg>, s: app.State) -> bool needs { app.Bell, ui.WindowHost, std.sys.Clock } {
+    let window = r.window_handle(ui.app.MAIN)
+    // A moment for what the last click changed to be drawn, and for no two to be a double click.
+    let settled = std.sys.Clock.now() - t.since_ns > 700_000_000
+    match step {
+        .Click { what } => {
+            let .Some(at) = place(mut r, what) else { return false }
+            if !settled { return false }
+            for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
+                app.post(window, kind, 0, ((at.x + at.w / 2.0) * 16.0).to_i64(), ((at.y + at.h / 2.0) * 16.0).to_i64())
+            }
+            true
+        }
+        .Type { text } => {
+            if !settled { return false }
+            for c in text.chars() { app.post(window, ui.engine.EV_TEXT, 0, 0, c.to_i64()) }
+            true
+        }
+        .Close => {
+            if !settled { return false }
+            app.post(window, ui.engine.EV_QUIT, 0, 0, 0)
+            true
+        }
+        .Picture { name } => settled && r.with_window(ui.app.MAIN) { mut w => let _ = w.screenshot("${t.pictures}/$name.png") }
+        .CanStart => s.can_start()
+        .IsSilent => s.settings.output.is_none()
+        .IsMuted => s.muted
+        .IsLive => s.phase is .Live
+        .IsReady => s.phase is .Ready
+        .HasEnded => s.phase is .Ready && s.strips().any({ strip => strip.what == service.ENDED })
+        .Phrases { count } => s.phase is .Live && s.transcript.len() >= count
+        .HasWord { russian } => s.settings.terms.any({ term => term.russian == russian })
+        .PastServices { count } => s.past.len() == count
+        .HasRead => s.opened is .Some(o) && !o.lines.is_empty()
+    }
+}
+
+/// Where the first thing is that a screen reader calls `what`.
+priv fn place(mut r: ui.app.Runner<ui.app.Main, app.Msg>, what: str) -> Option<ui.Rect> {
+    let found: Option<ui.Rect> = .None
+    look(mut r) { scene =>
+        for id in scene.slab.v.decl.id {
+            if found.is_none() && scene.a11y.speak(id).starts_with(what) { found = scene.rect_of(id) }
+        }
+    }
+    found
+}
+
+priv fn spoken(mut r: ui.app.Runner<ui.app.Main, app.Msg>) -> str {
+    let all = ""
+    look(mut r) { scene => all = std.text.join([scene.a11y.speak(id) for id in scene.slab.v.decl.id if scene.a11y.node(id) is .Some(_)], "\n") }
+    all
+}
+
+@inline
+priv fn look(mut r: ui.app.Runner<ui.app.Main, app.Msg>, at: |ui.Scene<app.Msg>| -> ()) {
+    let .Some(ix) = r.find_slot(ui.app.MAIN) else { return }
+    let .Some(slot) = r.take_slot(ix) else { return }
+    at(slot.session.scene)
+    r.restore_slot(ix, move slot)
+}

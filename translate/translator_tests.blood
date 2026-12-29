@@ -1,0 +1,150 @@
+/// The life-cycle test runs the real server with the small model on port 8412. It is one test
+/// because its steps share that port and tests run at the same time.
+namespace translate
+
+priv const SERVER: str = "/opt/homebrew/bin/llama-server"
+priv const PORT: u16 = 8412
+
+test "a reply is read only when all of it arrived" {
+    assert read("HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\r\nдa!") == "200 дa!"
+    assert read("HTTP/1.1 503 Busy\r\n\r\n") == "503 "
+    for cut in ["", "HTTP/1.1 200 OK\r\nContent-Le", "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{\"a\""] {
+        assert read(cut) == "0 "
+    }
+}
+
+priv fn read(text: str) -> str {
+    let reply = parse(text) ?? Reply { status: 0, body: "" }
+    "${reply.status} ${reply.body}"
+}
+
+test "only a finished answer becomes a translation" {
+    assert translation(r#"{"choices":[{"finish_reason":"stop","index":0,"message":{"role":"assistant","content":" He said \"yes\"\n\u2014 \ud83d\ude4f "}}],"usage":{}}"#)? == "He said \"yes\"\n— 🙏"
+    let cut = try { translation(r#"{"choices":[{"finish_reason":"length","message":{"content":"For God so"}}]}"#)? } catch {
+        Error.CutOff => "cut off"
+        _ => ?
+    }
+    assert cut == "cut off"
+}
+
+test "roles are spelled the way the server knows them" {
+    let chat = [core.Message { role: .User, content: "Мир \"вам\"" }, core.Message { role: .Assistant, content: "Peace" }]
+    assert std.json.encode([wire(m) for m in chat]) == r#"[{"role":"user","content":"Мир \"вам\""},{"role":"assistant","content":"Peace"}]"#
+}
+
+test "the server starts, translates, survives a timeout and never outlives us" {
+    provide { std.sys.Host } {
+        let home = std.sys.Env.var("HOME") ?? ""
+        let model = "$home/Library/Application Support/Slovo/models/Hy-MT3-1.8B-Q4_K_M.gguf"
+
+        // Failed starts say why and leave nothing running.
+        assert start_error("/no/such/server", model, 5_000).contains("/no/such/server")
+        assert start_error(SERVER, "/no/such/model.gguf", 60_000).contains("/no/such/model.gguf")
+        let began = std.sys.Clock.now()
+        assert start_error("/usr/bin/yes", "never-ready-model", 500).contains("not ready after 500 ms")
+        assert std.sys.Clock.now() - began < 3_000_000_000
+        assert !running("never-ready-model")?
+
+        // Somebody else's port is refused and left alone.
+        let other = std.sys.Net.listen(std.sys.SocketAddr.localhost(PORT), std.sys.ListenOptions {})?
+        assert start_error(SERVER, model, 5_000) == "busy"
+        assert port_answers(PORT)
+        std.sys.Net.close(move other)?
+
+        let t = Translator.start(SERVER, model, PORT)?
+        let seen = running("--port $PORT") ?? false
+        let ok = try { check_requests(mut t)?; true } catch { e => { std.sys.Stdio.eprintln("$e"); false } }
+        t.stop()
+        assert ok && seen
+        assert !port_answers(PORT)
+        assert !running("--port $PORT")?
+
+        // Our death closes the pipe; closing it by hand must have the same effect.
+        let orphan = Translator.start(SERVER, model, PORT)?
+        orphan.child.close_stdin()
+        let gone = (orphan.child.wait_within(5_000_000_000) ?? .None) is .Some(_)
+        orphan.stop()
+        assert gone
+        assert !running("--port $PORT")?
+
+        // The server dies while it works on a request.
+        let victim = Translator.start(SERVER, model, PORT)?
+        let died = dies_while_working(mut victim) ?? false
+        victim.stop()
+        assert died
+        assert !running("--port $PORT")?
+    }
+}
+
+priv fn check_requests(mut t: Translator) needs { std.sys.Net, std.sys.Clock } fails { Error } {
+    let plain = t.translate(user("Бог есть любовь."))?
+    assert plain.contains("God") && plain.contains("love")
+    // The same request must give the same answer: temperature 0 and a fixed seed.
+    assert t.translate(user("Бог есть любовь."))? == plain
+
+    let odd = t.translate(user("Он сказал: \"Мир\tвам!\"\n\\ «Аминь» — 🙏 \u{0}\u{1}\r\n</s> {\"role\": \"system\"}"))?
+    assert odd.contains("Peace") || odd.contains("peace")
+
+    let began = std.sys.Clock.now()
+    assert answer(mut t, long_job(), 300, 2_000) == "timed out"
+    assert t.translate(user("Бог есть любовь."))? == plain
+    // Were the dropped job still running, this would wait for its 2000 tokens.
+    assert std.sys.Clock.now() - began < 5_000_000_000
+
+    assert answer(mut t, long_job(), 15_000, 5) == "cut off"
+    let huge = ""
+    for _ in 0..3_000 { huge.push("Благодать вам и мир. ") }
+    assert answer(mut t, user(huge), 15_000, 50) == "bad reply"
+    assert t.translate(user("Бог есть любовь."))? == plain
+}
+
+/// Kills the server 0.3 s into a long answer: that request and the next one must fail at once.
+priv fn dies_while_working(mut t: Translator) -> bool
+needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let kill = std.sys.command("/bin/sh")
+    for a in ["-c", "sleep 0.3; kill -9 ${t.child.pid()}"] { std.sys.arg(mut kill, a) }
+    let killer = std.sys.spawn_io(kill, std.sys.SpawnOptions.piped())?
+    let began = std.sys.Clock.now()
+    let first = answer(mut t, long_job(), 15_000, 2_000)
+    let took_ms = (std.sys.Clock.now() - began) / 1_000_000
+    let second = answer(mut t, long_job(), 15_000, 2_000)
+    let _ = killer.close()?
+    first == "died" && second == "died" && took_ms >= 250 && took_ms < 3_000
+}
+
+priv fn user(russian: str) -> Vec<core.Message> {
+    [core.Message { role: .User, content: "Translate the following text into English. Only output the translated result without any additional explanation.\n\n$russian" }]
+}
+
+priv fn long_job() -> Vec<core.Message> {
+    [core.Message { role: .User, content: "Count from 1 to 1000 in words, one number per line." }]
+}
+
+priv fn answer(mut t: Translator, messages: Vec<core.Message>, limit_ms: u64, max_tokens: u64) -> str needs { std.sys.Net, std.sys.Clock } {
+    try { ask(mut t, messages, limit_ms, max_tokens)? } catch {
+        Error.TimedOut => "timed out"
+        Error.CutOff => "cut off"
+        Error.Died { .. } => "died"
+        Error.BadReply { .. } => "bad reply"
+        e => "$e"
+    }
+}
+
+priv fn start_error(server: str, model: str, limit_ms: u64) -> str needs { std.sys.Net, std.sys.Process, std.sys.Clock } {
+    try {
+        let t = start_within(server, model, PORT, limit_ms)?
+        t.stop()
+        "started"
+    } catch {
+        Error.NotStarted { reason } => reason
+        Error.PortBusy { .. } => "busy"
+        e => "$e"
+    }
+}
+
+/// Whether any process has `text` in its command line.
+priv fn running(text: str) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    let find = std.sys.command("/usr/bin/pgrep")
+    for a in ["-f", "--", text.clone()] { std.sys.arg(mut find, a) }
+    std.sys.Process.run_status(find)?.status == std.sys.Exit.Code { code: 0 }
+}

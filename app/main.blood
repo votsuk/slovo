@@ -1,0 +1,208 @@
+/// The window. It draws the state, passes on what is clicked, and never waits for anything: files,
+/// devices and the service have threads of their own in `behind`.
+namespace app
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, service.Engines, Bell, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        run_window(mut r, { mut _r, _s => })
+    }
+}
+
+priv const WIDTH: f32 = 1000.0
+priv const HEIGHT: f32 = 740.0
+/// How often the time on the screen moves while nothing else happens. Everything else wakes the
+/// window itself.
+priv const TICK_MS: u64 = 250
+
+/// Returns the exit status, once the window is closed and everything behind it has ended.
+/// `each_turn` is where the rehearsal clicks and takes its pictures.
+@inline
+pub fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, each_turn: |mut ui.app.Runner<ui.app.Main, Msg>, State| -> ()) -> u8 from {}
+needs {
+    std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Process, std.sys.Clock, std.tasks.Tasks,
+    speech.Native, voice.Native, sound.Native, service.Devices, Bell, ui.WindowHost, ui.desktop.Host,
+} {
+    let folder = data_folder()
+    let places = Places { folder: folder.clone(), path: std.sys.Env.var("PATH") ?? "" }
+    let s = State.new(load_settings(folder))
+    r.set_fonts(fonts(font_folder()))
+    r.set_idle_wait_ms(TICK_MS)
+
+    let inbox: std.sync.Channel<Msg> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move inbox)
+    let errands: std.sync.Channel<Errand> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move errands)
+    let starts: std.sync.Channel<Ask> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move starts)
+    let picks: std.sync.Channel<str> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move picks)
+    let window: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let mail = Mail { inbox, window }
+    let controls = service.Controls.new()
+    let status: u8 = 0
+    scope {
+        let clerk = fork { run_errands(places, errands, mail) }
+        let host = fork { run_services(places, starts, controls, mail) }
+        let converter = fork { run_conversions(places, picks, mail) }
+        let asks: Vec<Ask> = []
+        let drawn_ms: u64 = 0
+        let sight = Sight {}
+        while r.next(mut s, declare, { _w, s, mut v => draw(s, mut v) }, { mut s, move msg, mut _cmds => asks.append_move(on(mut s, move msg)) }) {
+            if !r.is_open(ui.app.MAIN) {
+                status = 2
+                break
+            }
+            window.store(r.window_handle(ui.app.MAIN), .SeqCst)
+            let news: Vec<Msg> = []
+            let came = inbox.drain(mut news)
+            let now_ms = std.sys.Clock.now() / 1_000_000
+            let due = now_ms - drawn_ms >= TICK_MS
+            // The loudness comes ten times a second and shows only on Live.
+            let shows = due || s.screen is .Live || news.any({ msg => !(msg is .Service(.Level(_))) })
+            if came > 0 || due {
+                asks.append_move(on(mut s, .Tick { now_ms, clock: local_time() }))
+                for msg in move news { asks.append_move(on(mut s, move msg)) }
+                if shows {
+                    drawn_ms = now_ms
+                    r.invalidate(ui.app.MAIN)
+                }
+            }
+            for ask in std.mem.take(mut asks) {
+                match ask {
+                    .Start { muted, .. } => {
+                        controls.renew()
+                        controls.set_muted(muted)
+                        let _ = starts.send(ask.clone())
+                    }
+                    .Stop => controls.stop()
+                    .Mute { muted } => controls.set_muted(muted)
+                    // The system wants these two from the thread of the window.
+                    .PickRecording => if pick_recording() is .Some(answer) { asks.append_move(on(mut s, answer)) }
+                    .ShowFolder { folder: name } => {
+                        ui.desktop.Host.reveal_file("$folder/services/$name") catch {
+                            ui.desktop.Error.Unsupported | ui.desktop.Error.InvalidUrl { .. } | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.Failed { .. } => { asks.append_move(on(mut s, .Failed(.ShowFolder))) }
+                        }
+                    }
+                    .ConvertRecording { picked } => { let _ = picks.send(picked.clone()) }
+                    .Focus { spot } => { sight.wanted = spot.id() }
+                    .Quit => r.request_quit()
+                    errand => { let _ = errands.send(Errand { ask: errand.clone(), settings: s.settings.clone() }) }
+                }
+            }
+            // New words are drawn before the wait, so look at once whether the page has to follow.
+            if sight.follow(mut r, mut s) || (came > 0 && shows) { r.wake_now() }
+            each_turn(mut r, s)
+        }
+        // However the window ended, the service stops, and what was asked for before is still saved.
+        controls.stop()
+        std.sync.Channel.close(starts)
+        std.sync.Channel.close(errands)
+        std.sync.Channel.close(picks)
+        host.join_ok()
+        clerk.join_ok()
+        converter.join_ok()
+    }
+    status
+}
+
+priv fn declare(_s: State, mut shell: ui.app.Shell<ui.app.Main, Msg>) {
+    shell.window_with(ui.app.MAIN, "Slovo", ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.Size { w: WIDTH, h: HEIGHT }, min: .Some(ui.Size { w: MIN_WIDTH, h: MIN_HEIGHT }) }
+    })
+    shell.on_close(.CloseWindow)
+    shell.on_quit(.CloseWindow)
+}
+
+priv fn local_time() -> std.time.DateTime needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall()
+    std.time.local(now) catch { std.sys.IoError { .. } => std.time.utc(now) }
+}
+
+/// The fonts are inside the Mac app, or beside the program on Windows, or in the project while it is
+/// being written.
+priv fn font_folder() -> str needs { std.sys.Fs, std.sys.Process } {
+    let beside = std.path.parent(std.sys.Process.self_path() ?? "") ?? ""
+    for folder in ["$beside/../Resources/fonts", "$beside/fonts"] {
+        if std.sys.Fs.exists(folder) ?? false { return folder.clone() }
+    }
+    "app/fonts"
+}
+
+/// Asks for a recording. `.None` when it was canceled.
+priv fn pick_recording() -> Option<Msg> needs { ui.desktop.Host } {
+    let kinds: Vec<str> = [kind.clone() for kind in RECORDINGS]
+    let picked = ui.desktop.Host.open_files(ui.desktop.OpenFileOptions { title: .Some("Choose a recording"), allowed_extensions: kinds }) catch {
+        ui.desktop.Error.Unsupported | ui.desktop.Error.InvalidUrl { .. } | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.Failed { .. } => return .Some(.Failed(.PickRecording))
+    }
+    if picked is .Some(paths) && paths.len() > 0 { .Some(.RecordingPicked(paths[0].clone())) } else { .None }
+}
+
+/// Shows a part of the next row too. Tab only goes to what is in view.
+priv const AROUND_FOCUS: f32 = 48.0
+
+/// Scrolls by itself: to the newest words of a running service, unless someone scrolled up to read,
+/// and to what the keyboard was moved to.
+@derive(Copy)
+pub struct Sight {
+    was_at_end: bool = true
+    /// How far the words could be scrolled a moment ago.
+    most: f32 = 0.0
+    focused: ui.Id = ui.Id.none()
+    /// Where the keyboard has to go next.
+    pub wanted: ui.Id = ui.Id.none()
+}
+
+/// True when something moved, which has to be drawn.
+priv fn Sight.follow(mut g: Sight, mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool {
+    let .Some(at) = r.find_slot(ui.app.MAIN) else { return false }
+    let .Some(slot) = r.take_slot(at) else { return false }
+    let moved = g.keep(mut slot.session.scene, mut s)
+    r.restore_slot(at, move slot)
+    if moved { r.invalidate(ui.app.MAIN) }
+    moved
+}
+
+pub fn Sight.keep(mut g: Sight, mut scene: ui.Scene<Msg>, mut s: State) -> bool {
+    let to_end = g.keep_end(mut scene)
+    g.keep_focus(mut scene, mut s) || to_end
+}
+
+priv fn Sight.keep_end(mut g: Sight, mut scene: ui.Scene<Msg>) -> bool {
+    let id = transcript_id()
+    // On another screen. Whoever comes back wants the newest.
+    let .Some(range) = scene.scroll_range_of(id) else {
+        g.was_at_end = true
+        g.most = 0.0
+        return false
+    }
+    let grew = range.most > g.most
+    g.most = range.most
+    if grew && g.was_at_end { return scene.eph.scroll_by(id, range.most, range.most, scene.now_ns) }
+    g.was_at_end = scene.scroll_of(id) >= range.most - 2.0
+    false
+}
+
+/// `ui` scrolls to the keyboard on phones only, and it cannot put it on what is out of view.
+priv fn Sight.keep_focus(mut g: Sight, mut scene: ui.Scene<Msg>, mut s: State) -> bool {
+    let id = if g.wanted.is_none() { scene.focused() } else { g.wanted }
+    if id == g.focused { return false }
+    // Not drawn yet: look again next time.
+    let (.Some(node), .Some(there)) = (scene.slab.v.decl.find(id), scene.rect_of(id)) else { return false }
+    let up = scene.slab.v.decl.parent[node.to_u64()]
+    while up != ui.NO_NODE {
+        let around = scene.slab.v.decl.id[up.to_u64()]
+        if scene.scroll_range_of(around) is .Some(range) && scene.rect_of(around) is .Some(view) {
+            let above = there.y - view.y - AROUND_FOCUS
+            let below = there.y + there.h + AROUND_FOCUS - view.y - view.h
+            let by = if above < 0.0 { above } else { std.num.max<f32>(below, 0.0) }
+            if by != 0.0 && scene.eph.scroll_by(around, by, range.most, scene.now_ns) { return true }
+        }
+        up = scene.slab.v.decl.parent[up.to_u64()]
+    }
+    if !g.wanted.is_none() { scene.input_with(mut s, .Focus { id }, draw, { mut _s, move _msg, move cmds => move cmds }) }
+    g.wanted = ui.Id.none()
+    g.focused = scene.focused()
+    true
+}

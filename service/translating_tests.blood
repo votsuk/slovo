@@ -1,0 +1,125 @@
+namespace service
+
+/// Runs `interpret` on a phrase that follows Romans 15:5, with `answers` as the model.
+priv fn with_answers(answers: [Option<str>], mut prompts: Vec<str>) -> Interpretation {
+    let earlier = [core.Pair {
+        russian: "Бог же терпения и утешения да дарует вам быть в единомыслии между собою",
+        english: "May the God of patience and comfort grant you to be of one mind with one another.",
+    }]
+    let terms = [core.Term { russian: "хор", english: "choir" }]
+    interpret<std.tasks.NoError>("Что такое хор вообще?", earlier, terms, { chat =>
+        prompts.push(chat[0].content.clone())
+        answers[prompts.len() - 1].clone()
+    })
+}
+
+test "a good answer is cleaned and taken at once" {
+    let prompts: Vec<str> = []
+    let i = with_answers([.Some("\"What is a **choir**?\"\n")], mut prompts)
+    assert i.english == "What is a choir?" && i.verdict == .Good && !i.retried
+    assert prompts.len() == 1
+    assert prompts[0].contains("grant you to be of one mind") && prompts[0].contains("хор translates to choir")
+}
+
+test "a repeated verse is asked for again without the context" {
+    let prompts: Vec<str> = []
+    let verse = "May the God of patience and comfort grant you to be of one mind with one another."
+    let i = with_answers([.Some(verse.clone()), .Some("What is a choir?")], mut prompts)
+    assert i.english == "What is a choir?" && i.verdict == .Good && i.retried && i.refused == verse
+    assert !prompts[1].contains("one mind") && prompts[1].contains("хор translates to choir")
+}
+
+test "after two bad answers nothing may be spoken" {
+    let prompts: Vec<str> = []
+    let i = with_answers([.None, .Some("[Source Text] What is a choir?")], mut prompts)
+    assert i.verdict == .LeakedPrompt && i.retried
+    assert prompts.len() == 2
+}
+
+/// A stand-in for `llama-server` whose first answer goes wrong in the way the model's file name
+/// says. What it answers later is how often it has been started.
+priv const FAKE_SERVER: str = r##"#!/usr/bin/env python3
+import http.server, json, os, sys
+model, port = sys.argv[sys.argv.index("-m") + 1], int(sys.argv[sys.argv.index("--port") + 1])
+with open(model, "a") as f: f.write("x")
+starts = os.path.getsize(model)
+class Handler(http.server.BaseHTTPRequestHandler):
+    def reply(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def do_GET(self): self.reply(200, {})
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        always = "always" in model
+        if (starts == 1 or always) and "dies" in model: os._exit(1)
+        if (starts == 1 or always) and "error" in model:
+            return self.reply(500, {"error": {"code": 500, "message": "Compute error.", "type": "server_error"}})
+        self.reply(200, {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "start %d" % starts}}]})
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+"##
+
+/// Asks a new server twice. Each answer comes with the number of restarts so far.
+priv fn ask_twice(program: str, folder: str, model: str) -> str
+needs { std.sys.Env, std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } {
+    let setup = Setup { server_program: program.clone(), models_folder: folder.clone(), translation_model: model.clone(), ..setup_for(.Recording(""), "") }
+    let log = ""
+    with_wires<(), translate.Error>({ wires =>
+        let s = Server.start(setup, wires)?
+        defer s.stop()
+        for _ in 0..2 {
+            let answer = s.ask(wires, core.messages("Мир вам.", [], [])) ?? .Some("failed")
+            log.push("${answer ?? "cut off"}, ${s.restarts}; ")
+        }
+    })?
+    log
+}
+
+@target(os: "macos")
+test "a server that dies or answers with an error is started again once per phrase" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("service")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let program = dir.join("server")?
+        std.sys.write_text(program, FAKE_SERVER)?
+        let _ = std.sys.Process.run(std.sys.argv_command(["/bin/chmod", "+x", program.clone()]))?
+        // Another program has the first port, which is no reason to give up.
+        let other = try std.sys.Net.listen(std.sys.SocketAddr.localhost(FIRST_PORT), std.sys.ListenOptions {})
+        // The last is still broken after the restart: this phrase fails, and the next one tries anew.
+        let answers = [ask_twice(program, dir.path(), model) ?? "not started" for model in ["dies", "error", "always-dies"]]
+        match move other {
+            .Ok(fd) => std.sys.Net.close_quiet(move fd)
+            .Err(_) => {}
+        }
+        assert answers == ["start 2, 1; start 2, 1; ", "start 2, 1; start 2, 1; ", "failed, 1; failed, 3; "]
+    }
+}
+
+priv fn halt_later(wires: Wires) needs { std.sys.Clock } {
+    std.sys.Clock.sleep(std.time.millis(300))
+    wires.halt()
+}
+
+@target(os: "macos")
+test "a stop does not wait for the model to load" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // This never says that it is ready, and would be given two minutes.
+        let began = std.sys.Clock.now()
+        let started = with_wires<bool, std.tasks.NoError> { wires =>
+            let setup = Setup { server_program: "/usr/bin/yes", ..setup_for(.Recording(""), "") }
+            let (_, started) = all {
+                halt_later(wires),
+                match move try Server.start(setup, wires) {
+                    .Ok(s) => { s.stop(); true }
+                    .Err(_) => false
+                },
+            }
+            started
+        }
+        let took_ms = (std.sys.Clock.now() - began) / 1_000_000
+        assert !started && took_ms >= 300 && took_ms < 2_300
+    }
+}

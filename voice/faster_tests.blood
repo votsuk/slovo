@@ -1,0 +1,68 @@
+namespace voice
+
+/// Two seconds of a 120 Hz voice-like tone: a fundamental and two harmonics.
+priv fn hum() -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..48000 {
+        let t = 6.2831853 * 120.0 * i.to_f64() / 24000.0
+        out.push((0.4 * std.f64.sin(t) + 0.2 * std.f64.sin(2.0 * t) + 0.1 * std.f64.sin(3.0 * t)).to_f32())
+    }
+    out
+}
+
+/// How often the wave crosses zero upwards: once per period for `hum`.
+priv fn periods(x: [f32]) -> u64 {
+    let n: u64 = 0
+    for i in 1..x.len() {
+        if x[i - 1] < 0.0 && x[i] >= 0.0 { n += 1 }
+    }
+    n
+}
+
+priv fn largest_step(x: [f32]) -> f32 {
+    let step: f32 = 0.0
+    for i in 1..x.len() { step = std.f32.max(step, (x[i] - x[i - 1]).abs()) }
+    step
+}
+
+test "rate 1.0 and below, or no number at all, returns the samples unchanged" {
+    let x = hum()
+    assert faster(x, 1.0) == x
+    assert faster(x, 0.5) == x
+    assert faster(x, std.f32.from_bits(0x7FC0_0000)) == x
+}
+
+test "speech gets shorter by the rate, at the same pitch, with no clicks" {
+    let x = hum()
+    for rate in [1.05f32, 1.1f32, 1.2f32] {
+        let y = faster(x, rate)
+        let seconds = 2.0 / rate.to_f64()
+        assert y.len() == std.f64.round(48000.0 / rate.to_f64()).to_u64()
+        // Resampling instead would keep all 240 periods, whatever the length.
+        assert (periods(y).to_f64() - 120.0 * seconds).abs() <= 2.0
+        assert largest_step(y) <= largest_step(x) * 1.05
+    }
+}
+
+test "the whole phrase is played: a sound near the end stays near the end" {
+    let x: Vec<f32> = Vec.filled(48000, 0.0)
+    for i in 45600..46800 { x[i] = 0.5 * std.f32.sin(i.to_f32() * 0.05) }
+    let y = faster(x, 1.2)
+    let from: u64 = for i in 0..y.len() {
+        if y[i].abs() > 0.01 { break i }
+    } else { 0 }
+    assert from >= 37500 && from <= 38500
+}
+
+test "a rate above 1.2 is held at 1.2" {
+    let x = hum()
+    assert faster(x, 3.0) == faster(x, 1.2)
+}
+
+test "phrases shorter than one splice still work" {
+    let none: Vec<f32> = []
+    assert faster(none, 1.2).len() == 0
+    assert faster([0.5f32], 1.2).len() == 1
+    let x = hum()
+    assert faster(x.view_of()[0..100], 1.2).len() == 83
+}

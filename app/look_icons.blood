@@ -1,0 +1,75 @@
+/// The line icons of Hex and Rune (both MIT), on a 24 point grid with round ends.
+namespace app
+
+@derive(Copy, Eq)
+pub enum Icon {
+    Live, Audio, Languages, Vocabulary, History
+    Check, Info, Warning, Folder, Trash, Edit, Close
+    ChevronDown, ChevronLeft, ChevronRight
+    Play, Stop, Speaker, SpeakerOff
+}
+
+/// Every icon, for the gallery and the tests.
+pub const ICONS: [Icon; 19] = [
+    .Live, .Audio, .Languages, .Vocabulary, .History, .Check, .Info, .Warning, .Folder, .Trash, .Edit, .Close,
+    .ChevronDown, .ChevronLeft, .ChevronRight, .Play, .Stop, .Speaker, .SpeakerOff,
+]
+
+priv const ICON_GRID: f32 = 24.0
+priv const ICON_STROKE: f32 = 1.75
+pub const ICON_SIZE: f32 = 16.0
+
+/// SVG path data. Each part starts with an absolute `M`, so the parts can sit in one string.
+fn Icon.path(icon: Icon) -> str {
+    match icon {
+        .Live => "M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"
+        .Audio => "M12 2a3 3 0 0 1 3 3v7a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3"
+        .Languages => "M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"
+        .Vocabulary => "M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20M8 13l4-7 4 7M9.1 11h5.7"
+        .History => "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2"
+        .Check => "M5 12.5L9.75 17.25L19 7"
+        .Info => "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 11.5v5M12 7.75h.01"
+        .Warning => "M12 3L2.25 19.5H21.75zM12 9.5v4.5M12 16.75h.01"
+        .Folder => "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"
+        .Trash => "M3.75 6.75H20.25M3.75 6.75L6 21.75H18L20.25 6.75M8.25 6.75V2.25H15.75V6.75M9.75 17.25L9 10.5M14.25 17.25L15 10.5"
+        .Close => "M6.5 6.5L17.5 17.5M17.5 6.5L6.5 17.5"
+        .Edit => "M21.2 6.8a2.8 2.8 0 0 0-4-4L3.8 16.2a2 2 0 0 0-.5.8L2.2 21.2a.5.5 0 0 0 .6.6L7 20.7a2 2 0 0 0 .8-.5zM15 5l4 4"
+        .ChevronDown => "M6.75 9.75L12 14.25L17.25 9.75"
+        .ChevronLeft => "M14.25 6.75L9.75 12L14.25 17.25"
+        .ChevronRight => "M9.75 6.75L14.25 12L9.75 17.25"
+        .Play => "M6 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L7.5 3.64A1 1 0 0 0 6 4.5z"
+        .Stop => "M6 4.5H18A1.5 1.5 0 0 1 19.5 6V18A1.5 1.5 0 0 1 18 19.5H6A1.5 1.5 0 0 1 4.5 18V6A1.5 1.5 0 0 1 6 4.5z"
+        .Speaker => "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298zM16 9a5 5 0 0 1 0 6M19.364 18.364a9 9 0 0 0 0-12.728"
+        .SpeakerOff => "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298zM22 9l-6 6M16 9l6 6"
+    }
+}
+
+/// Draws `icon` in a square of `size` points. It says nothing to a screen reader: the control or
+/// row it belongs to has the name.
+pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, icon: Icon, size: f32, ink: ui.Color) {
+    let data = std.bytes.of_str(icon.path())
+    let path = svg.path_buf_new(32)
+    svg.parse_path_d(data.view_of(), svg.Span { start: 0, end: data.len() }, mut path)
+    let scale = size / ICON_GRID
+    let line = ui.canvas.StrokeStyle { width: ICON_STROKE * scale, ink, caps: ui.CAP_ROUND }
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c =>
+        let start = ui.canvas.Pt.new(0.0, 0.0)
+        let at = start
+        for step in path.cmds {
+            match step {
+                .Move { x, y } => { at = grid(x, y, scale); start = at }
+                .Line { x, y } => { let to = grid(x, y, scale); c.line(at, to, line); at = to }
+                .Quad { cx, cy, x, y } => { let to = grid(x, y, scale); c.quad_bezier(at, grid(cx, cy, scale), to, line); at = to }
+                .Cubic { c1x, c1y, c2x, c2y, x, y } => {
+                    let to = grid(x, y, scale)
+                    c.cubic_bezier(at, grid(c1x, c1y, scale), grid(c2x, c2y, scale), to, line)
+                    at = to
+                }
+                .Close => { c.line(at, start, line); at = start }
+            }
+        }
+    }
+    v.decorative()
+}
+
+priv fn grid(x: f64, y: f64, scale: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x.to_f32() * scale, y.to_f32() * scale) }

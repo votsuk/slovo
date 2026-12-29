@@ -1,0 +1,199 @@
+/// The middle stage: turns each Russian phrase into English that may be spoken.
+namespace service
+
+/// What came of one phrase. Speak `english` only when `verdict` is `.Good`.
+pub struct Interpretation {
+    pub english: str
+    pub verdict: core.Verdict
+    /// The first answer was refused, and this is the second.
+    pub retried: bool
+    /// That first answer, for the log.
+    pub refused: str
+}
+
+/// Asks once with context. A refused answer is asked for again without, because a wrong answer
+/// usually comes from the context. `ask` returns `.None` when the model rambled past its limit.
+pub fn interpret<E>(
+    russian: str,
+    previous: [core.Pair],
+    terms: [core.Term],
+    ask: [core.Message] -> Option<str> from { ask } fails E,
+) -> Interpretation fails E {
+    let (first, verdict) = attempt(russian, previous, ask(core.messages(russian, previous, terms))?)
+    if verdict == .Good {
+        return Interpretation { english: first, verdict, retried: false, refused: "" }
+    }
+    let (second, again) = attempt(russian, previous, ask(core.messages(russian, [], terms))?)
+    Interpretation { english: second, verdict: again, retried: true, refused: first }
+}
+
+priv fn attempt(russian: str, previous: [core.Pair], answer: Option<str>) -> (str, core.Verdict) {
+    if answer is .Some(text) {
+        let english = core.clean(text)
+        let verdict = core.judge(russian, english, previous)
+        (english, verdict)
+    } else {
+        ("", .TooLong)
+    }
+}
+
+/// Translates what `hear` sends until there is no more.
+pub fn translate_all(setup: Setup, wires: Wires) needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } {
+    defer std.sync.Channel.close(wires.translated)
+    defer std.sync.Channel.close(wires.heard)
+    let server = Server.start(setup, wires)?
+    defer server.stop()
+    let _ = server.ask(wires, core.messages("Благодать вам и мир.", [], []))?
+    let .Some(began) = wires.wait_for_start(.Translation) else { return }
+    let previous: Vec<core.Pair> = []
+    while (try wires.heard.recv()).ok() is .Some(phrase) {
+        if phrase.problem.is_empty() {
+            if wires.is_halting() {
+                phrase.problem = STOPPED
+            } else if core.is_too_late(phrase.times.spoken_end_ms, began.ms()) {
+                phrase.problem = TOO_LATE
+            }
+        }
+        if phrase.problem.is_empty() {
+            phrase.translating_ms = began.ms()
+            let restarts = server.restarts
+            phrase.terms = core.matching_terms(setup.glossary, phrase.russian)
+            let russian = core.without_fillers(phrase.russian)
+            let done: std.Result<Interpretation, translate.Error> = try interpret<translate.Error>(russian, previous, phrase.terms, { chat => server.ask(wires, chat)? })
+            match move done {
+                .Ok(i) => {
+                    if i.verdict == .Good {
+                        previous.push(core.Pair { russian: phrase.russian.clone(), english: i.english.clone() })
+                        if previous.len() > core.CONTEXT { previous = previous.slice(1, previous.len()) }
+                    } else {
+                        phrase.problem = "refused: ${i.verdict}"
+                    }
+                    phrase.english = i.english.clone()
+                    phrase.verdict = i.verdict
+                    phrase.retried = i.retried
+                    phrase.refused = i.refused.clone()
+                }
+                .Err(e) => { phrase.problem = if wires.is_halting() { STOPPED } else { "translation failed: ${explained(e)}" } }
+            }
+            phrase.restarted = server.restarts > restarts
+            if phrase.restarted && !wires.is_halting() { wires.trouble(.Restart, "The translation stopped working and was started again.") }
+            phrase.times.translated_ms = began.ms()
+        }
+        if wires.translated.send(move phrase).is_err() { return }
+    }
+}
+
+/// An error in words for a person.
+pub fn explained(e: translate.Error) -> str {
+    match e {
+        .NotStarted(reason) => "the translation server did not start: $reason"
+        .PortBusy(port) => "other programs use every port from $FIRST_PORT to $port"
+        .Died(reason) => "the translation server stopped: $reason"
+        .BadReply(reason) => "the translation server gave no translation: $reason"
+        .TimedOut => "the translation took too long"
+        .CutOff => "the translation had no end"
+    }
+}
+
+/// The translation server, started again when it breaks.
+pub linear struct Server {
+    priv running: Option<translate.Translator>
+    priv program: str
+    priv model: str
+    pub restarts: u64
+}
+
+/// Two runs at once, or another program, may have the first one.
+priv const FIRST_PORT: u16 = 8411
+priv const PORTS: u16 = 20
+
+pub fn Server.start(setup: Setup, wires: Wires) -> Server
+needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } {
+    let model = "${setup.models_folder}/${setup.translation_model}"
+    let first = start_translator(setup.server_program, model, wires)?
+    Server { running: .Some(first), program: setup.server_program.clone(), model, restarts: 0 }
+}
+
+/// Uses the first port that is free.
+priv fn start_translator(program: str, model: str, wires: Wires) -> translate.Translator
+needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } {
+    provide { Hurry(wires.halting.share()) } {
+        for port in FIRST_PORT..FIRST_PORT + PORTS {
+            match move try translate.Translator.start(program, model, port) {
+                .Ok(t) => return t
+                .Err(e) => { if !port_was_taken(e) { fail e } }
+            }
+        }
+    }
+    fail .PortBusy(FIRST_PORT + PORTS - 1)
+}
+
+/// Before the start, or by another run in the same moment.
+priv fn port_was_taken(e: translate.Error) -> bool {
+    match e {
+        .PortBusy { .. } => true
+        .NotStarted(reason) => reason.contains("couldn't bind")
+        _ => false
+    }
+}
+
+/// Once the service is stopped, every look at the clock is an hour later. So no time limit in
+/// `translate` keeps anyone waiting, whether for the model to load or for an answer.
+priv layer Hurry(move halting: std.sync.Shared<std.sync.Atomic<bool>>): std.sys.Clock needs { std.sys.Clock } {
+    let looks: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn now() -> u64 {
+        let hours = if halting.with({ flag => flag.load(.SeqCst) }) { looks.fetch_add(1, .SeqCst) + 1 } else { 0 }
+        std.sys.Clock.now() + hours * 3_600_000_000_000
+    }
+    ..
+}
+
+/// One answer. When the server died or answered with an error (Metal out of memory leaves it
+/// unusable while it still runs), it is started again and asked once more. After a timeout the
+/// phrase is too old to be worth asking again, but the next one gets a new server.
+pub fn Server.ask(mut s: Server, wires: Wires, messages: [core.Message]) -> Option<str>
+needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } {
+    let broke = try { return .Some(s.ask_once(wires, messages)?) } catch {
+        translate.Error.CutOff => return .None
+        e => e
+    }
+    s.replace_running(.None)
+    if broke is .TimedOut { fail broke }
+    try { .Some(s.ask_once(wires, messages)?) } catch {
+        translate.Error.CutOff => .None
+        e => {
+            s.replace_running(.None)
+            fail e
+        }
+    }
+}
+
+pub fn Server.stop(move s: Server) needs { std.sys.Process } {
+    let Server { running, .. } = move s
+    match move running {
+        .Some(t) => t.stop()
+        .None => {}
+    }
+}
+
+priv fn Server.ask_once(mut s: Server, wires: Wires, messages: [core.Message]) -> str
+needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } {
+    let t = match move std.mem.replace(mut s.running, .None) {
+        .Some(t) => t
+        .None => {
+            s.restarts += 1
+            start_translator(s.program, s.model, wires)?
+        }
+    }
+    let answer = provide { Hurry(wires.halting.share()) } { try t.translate(messages) }
+    s.replace_running(.Some(t))
+    answer?
+}
+
+/// Stops the server there was, if any.
+priv fn Server.replace_running(mut s: Server, move next: Option<translate.Translator>) needs { std.sys.Process } {
+    match move std.mem.replace(mut s.running, move next) {
+        .Some(old) => old.stop()
+        .None => {}
+    }
+}

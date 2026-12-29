@@ -1,0 +1,77 @@
+namespace voice
+
+test "the silence after the last sound is cut to 0.12 s and the sound is whole" {
+    // A second of voice, a word ending that fades to 1/1000, then 0.7 s of Phonon's silence.
+    let x: Vec<f32> = []
+    for i in 0..24000 { x.push(0.3 * std.f32.sin(i.to_f32() * 0.05)) }
+    for i in 0..4800 {
+        let fade = std.f32.exp(-6.9 * i.to_f32() / 4800.0)
+        x.push(0.3 * fade * std.f32.sin(i.to_f32() * 1.5))
+    }
+    let sound = x.len()
+    for i in 0..16800 { x.push(if i % 2 == 0 { 0.0001 } else { -0.0001 }) }
+    let kept = spoken_len(x)
+    assert kept >= sound && kept <= sound + KEPT_SILENCE
+
+    assert spoken_len(x[..sound + 100]) == sound + 100
+    assert spoken_len(x[sound..]) == x.len() - sound
+    assert spoken_len([]) == 0
+}
+
+/// Loads the real Phonon bundle from the app's model folder, so it needs a Mac that has it. All in
+/// one test on purpose: `blood test` forks when a package has several native tests, and Core ML
+/// refuses to load in a forked process.
+@target(os: "macos")
+test "the real model speaks references, in the chosen voice, and explains every refusal" {
+    provide { std.sys.Host, Native } {
+        let model = "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Slovo/models/phonon-coreml/phonon-31m-en"
+        assert open_failure("/no/such/folder", DEFAULT_VOICE).contains("bundle.json")
+        assert open_failure(model, "Nobody").contains("Nobody")
+
+        let s = Speaker.open(model, DEFAULT_VOICE)?
+        defer s.close()
+        let spoken = s.speak("Read Colossians 3:16 and Romans 15:5.")?
+        for x in spoken.samples { assert std.f32.is_finite(x) }
+        let peak = loudest(spoken.samples)
+        assert peak > 0.1 && peak <= 1.0
+        // The last 0.1 s is silent, so no word ending was cut, and there is no more than that.
+        let n = spoken.samples.len()
+        assert loudest(spoken.samples[n - 2400..]) < 0.01
+        assert loudest(spoken.samples[n - 4800..]) > 0.001
+        assert spoken.first_audio_ms > 0.0 && spoken.first_audio_ms <= spoken.total_ms
+
+        // The numbers take time to say, so they were not skipped.
+        let names = s.speak("Read Colossians and Romans.")?
+        assert spoken.samples.len() > names.samples.len() + SAMPLE_RATE.to_u64()
+
+        // A refusal leaves no trace: the next phrase is the same as before it, sample for sample.
+        assert refusal(mut s, "").contains("empty")
+        assert refusal(mut s, "Amen\0").contains("NUL")
+        assert s.speak("Read Colossians 3:16 and Romans 15:5.")?.samples == spoken.samples
+
+        let other = Speaker.open(model, "Hadley")?
+        defer other.close()
+        assert other.speak("Read Colossians and Romans.")?.samples != names.samples
+    }
+}
+
+priv fn loudest(x: [f32]) -> f32 {
+    let peak: f32 = 0.0
+    for v in x { peak = std.f32.max(peak, v.abs()) }
+    peak
+}
+
+priv fn refusal(mut s: Speaker, text: str) -> str needs { Native } {
+    match try s.speak(text) {
+        .Ok(_) => ""
+        .Err(e) => e.reason.clone()
+    }
+}
+
+priv fn open_failure(dir: str, voice: str) -> str needs { Native } {
+    try {
+        let s = Speaker.open(dir, voice)?
+        s.close()
+        ""
+    } catch { Error { reason } => reason }
+}

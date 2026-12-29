@@ -1,0 +1,71 @@
+namespace core
+
+priv fn split(now: str, later: str) -> Split { Split { now: now.clone(), later: later.clone() } }
+
+// The Russian here is what the recognizer wrote for a real sermon.
+test "loose words at a cut wait for the next phrase" {
+    assert hold_back("Интересно, брат сказал уже передо мной о том, что") == split("Интересно, брат сказал уже передо мной", "о том, что")
+    assert hold_back("Посмотрите, это то, что хочет Бог, то есть о том, чтобы мы") == split("Посмотрите, это то, что хочет Бог", "то есть о том, чтобы мы")
+    assert hold_back("И видел одну картину, как.") == split("И видел одну картину", "как")
+}
+
+test "a short clause that was cut waits for its other half" {
+    assert hold_back("По учению Христа Иисуса, дабы вы единодушно едиными устами") == split("По учению Христа Иисуса", "дабы вы единодушно едиными устами")
+    assert hold_back("Ещё нормальная была погода, когда ехал назад") == split("Ещё нормальная была погода", "когда ехал назад")
+    // What the clause leaned on goes with it.
+    assert hold_back("Не любить мира и того, что в мире") == split("Не любить мира", "и того, что в мире")
+    assert hold_back("Но это интересно о том, что Бог") == split("Но это интересно", "о том, что Бог")
+    // A long clause goes out, but for the word that the cut may have broken.
+    assert hold_back("Да, то есть чтобы это всё дальше и дальше распро") == split("Да, то есть чтобы это всё дальше и дальше", "распро")
+}
+
+test "an answer at a cut waits instead of getting lost" {
+    assert hold_back("Он сказал ему, да") == split("Он сказал ему", "да")
+}
+
+test "one or two unfinished words wait altogether" {
+    assert hold_back("Я однажды") == split("", "Я однажды")
+    assert hold_back("И он.") == split("", "И он")
+    assert hold_back("А...") == split("", "А")
+    assert hold_back("Когда человек...") == split("", "Когда человек")
+}
+
+test "a finished sentence goes out whole" {
+    for text in ["Аминь.", "Это Он.", "Придите ко Мне.", "Благодарите Бога за всё.", "Я верю, что Бог есть.", "Всё замёрзло на мне.", "Он сказал: \"Пойду.\"", "Что такое хор?", "Когда?", "Песен.", "Уже мороз, замерзает всё.", ""] {
+        assert hold_back(text) == split(text, "")
+    }
+    assert hold_back("Как это работает? И") == split("Как это работает?", "И")
+}
+
+test "no word is lost or added" (seed: u64, mut t: std.Tape) {
+    let pool = ["и", "что,", "Бог", "он", "сказал.", "есть", "—", "нам", "как.", "свят,"]
+    let tokens: Vec<str> = []
+    for _ in 0..t.pick(9) { tokens.push(pool[t.pick(pool.len())].clone()) }
+    let text = std.text.join(tokens, " ")
+    let s = hold_back(text)
+    assert words("${s.now} ${s.later}") == words(text)
+}
+
+test "thinking aloud is left out" {
+    assert without_fillers("Ну, это как табу") == "это как табу"
+    assert without_fillers("Как сенсор, да, то есть улавливает") == "Как сенсор, улавливает"
+    assert without_fillers("Они должны были петь это, да, каждый день") == "Они должны были петь это, каждый день"
+    assert without_fillers("— это называется хором — да?") == "это называется хором — да?"
+    assert without_fillers("да, то есть реклама опасна") == "реклама опасна"
+    assert without_fillers("Но, но интересно, ты, ты идёшь, оно, оно влияет") == "Но интересно, ты идёшь, оно влияет"
+}
+
+test "what carries meaning stays" {
+    for text in [
+        "Свят, свят, свят Господь Саваоф!",
+        "Истинно, истинно говорю вам",
+        "Да будет воля Твоя",
+        "Это называется хором, да?",
+        "Но да будет слово ваше: да, да; нет, нет",
+        "Он сказал, да",
+        "Это всё, все пришли",
+        "Спасётся, но так, как бы из огня.",
+    ] {
+        assert without_fillers(text) == text
+    }
+}

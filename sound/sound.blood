@@ -1,0 +1,230 @@
+/// Microphones, loudspeakers and recordings.
+namespace sound
+
+/// The rate of everything a microphone or a recording gives, in Hz.
+pub const HEARD_RATE: u32 = 16000
+/// The rate of everything a loudspeaker takes, in Hz.
+pub const PLAYED_RATE: u32 = 24000
+
+/// Why a device or a recording cannot be used, in words for the person at the desk.
+@derive(Show)
+pub struct Error {
+    pub reason: str
+}
+
+/// A place sound comes from or goes to. `id` stays the same after a restart, so it can be kept in
+/// the settings. On a Mac, a USB device without a serial number gets another one in another socket.
+@derive(Eq, Show)
+pub struct Device {
+    pub id: str
+    pub name: str
+    pub channels: u64
+    pub is_default: bool
+}
+
+/// Whether this app may use the microphone.
+@derive(Copy, Eq, Show)
+pub enum Access {
+    Allowed
+    Denied
+    /// The person has not been asked yet: call `ask_for_microphone`.
+    NotAsked
+}
+
+/// One open channel of an input device.
+pub linear struct Microphone {
+    priv handle: std.ffi.MutPtr<u8>
+}
+
+/// One open output device. It plays silence whenever nothing is waiting.
+pub linear struct Loudspeaker {
+    priv handle: std.ffi.MutPtr<u8>
+}
+
+/// The calls into `sound_shim.c`. Private, so other packages reach C only through this file.
+pub shareable extern service Native {
+    priv fn microphone_access() -> i32 = "sound_microphone_access"
+    priv fn ask_for_microphone() = "sound_ask_for_microphone"
+
+    priv fn list_open(inputs: bool) -> Option<std.ffi.MutPtr<u8>> = "sound_list_open"
+    priv fn list_next(list: std.ffi.MutPtr<u8>, mut id: [u8], mut name: [u8], mut channels: u32, mut is_default: bool) -> bool = "sound_list_next"
+    priv fn list_close(list: std.ffi.MutPtr<u8>) = "sound_list_close"
+
+    priv fn lost(line: std.ffi.MutPtr<u8>) -> bool = "sound_lost"
+    priv fn waiting(line: std.ffi.MutPtr<u8>) -> u64 = "sound_waiting"
+
+    priv fn microphone_open(how: u32, id: std.ffi.CStr, channel: u64, channels: u32, rate: u32, mut error: [u8]) -> Option<std.ffi.MutPtr<u8>> = "sound_microphone_open"
+    priv fn microphone_read(microphone: std.ffi.MutPtr<u8>, mut out: [f32]) = "sound_microphone_read"
+    priv fn microphone_dropped(microphone: std.ffi.MutPtr<u8>) -> u64 = "sound_microphone_dropped"
+    priv fn microphone_close(microphone: std.ffi.MutPtr<u8>) = "sound_microphone_close"
+
+    priv fn loudspeaker_open(how: u32, id: std.ffi.CStr, mut error: [u8]) -> Option<std.ffi.MutPtr<u8>> = "sound_loudspeaker_open"
+    priv fn loudspeaker_play(loudspeaker: std.ffi.MutPtr<u8>, samples: [f32]) -> bool = "sound_loudspeaker_play"
+    priv fn loudspeaker_mute(loudspeaker: std.ffi.MutPtr<u8>, muted: bool) = "sound_loudspeaker_mute"
+    priv fn loudspeaker_close(loudspeaker: std.ffi.MutPtr<u8>) = "sound_loudspeaker_close"
+
+    priv fn recording_open(path: std.ffi.CStr, mut error: [u8]) -> Option<std.ffi.MutPtr<u8>> = "sound_recording_open"
+    priv fn recording_read(recording: std.ffi.MutPtr<u8>, mut out: [f32]) -> u64 = "sound_recording_read"
+    priv fn recording_close(recording: std.ffi.MutPtr<u8>) = "sound_recording_close"
+}
+
+/// How `sound_shim.c` opens a device: this one is real, tests use the other two.
+priv const REAL: u32 = 0
+
+/// Whether this app may use the microphone. Never shows the question. Always `Allowed` except on a
+/// Mac.
+pub fn microphone_access() -> Access needs { Native } {
+    match Native.microphone_access() {
+        0 => .NotAsked
+        3 => .Allowed
+        _ => .Denied
+    }
+}
+
+/// Lets macOS ask the person. It asks only once ever, and this returns at once, so look at
+/// `microphone_access` for the answer.
+pub fn ask_for_microphone() needs { Native } { Native.ask_for_microphone() }
+
+/// Every connected device that sound can come from.
+pub fn inputs() -> Vec<Device> needs { Native } { devices(true) }
+
+/// Every connected device that sound can go to.
+pub fn outputs() -> Vec<Device> needs { Native } { devices(false) }
+
+priv fn devices(inputs: bool) -> Vec<Device> needs { Native } {
+    let found: Vec<Device> = []
+    let .Some(list) = Native.list_open(inputs) else { return found }
+    let id: Vec<u8> = Vec.filled(256, 0)
+    let name: Vec<u8> = Vec.filled(256, 0)
+    let channels: u32 = 0
+    let is_default = false
+    while Native.list_next(list, mut id.items.slice_mut(0, 256), mut name.items.slice_mut(0, 256), mut channels, mut is_default) {
+        found.push(Device { id: text_in(id), name: text_in(name), channels: channels.to_u64(), is_default })
+    }
+    Native.list_close(list)
+    found
+}
+
+/// Starts listening to one channel, counted from 1, of the device with this id; `""` is the system
+/// default. Fails instead of listening to nothing when macOS has not allowed the microphone.
+pub fn Microphone.open(device_id: str, channel: u64) -> Microphone needs { Native } fails { Error } {
+    match microphone_access() {
+        .Allowed => {}
+        .Denied => fail Error { reason: "The microphone is not allowed. Open System Settings, Privacy & Security, Microphone, and switch this app on." }
+        .NotAsked => fail Error { reason: "The microphone is not allowed yet. Answer the question from macOS first." }
+    }
+    open_microphone(REAL, device_id, channel, 0, 0)?
+}
+
+priv fn open_microphone(how: u32, device_id: str, channel: u64, channels: u32, rate: u32) -> Microphone needs { Native } fails { Error } {
+    let error: Vec<u8> = Vec.filled(256, 0)
+    provide { std.mem.Arena } {
+        let .Some(handle) = Native.microphone_open(how, c_text(device_id)?, channel, channels, rate, mut error.items.slice_mut(0, 256)) else {
+            fail Error { reason: text_in(error) }
+        }
+        Microphone { handle }
+    }
+}
+
+/// Adds everything that has arrived since the last call to the end of `into`, as 16 kHz mono.
+/// Never waits. Call it at least every 30 seconds: after that the oldest samples are dropped.
+pub fn Microphone.read(mut m: Microphone, mut into: Vec<f32>) needs { Native } {
+    let n = Native.waiting(m.handle)
+    if n == 0 { return }
+    let fresh: Vec<f32> = Vec.filled(n, 0.0)
+    Native.microphone_read(m.handle, mut fresh.items.slice_mut(0, n))
+    into.append_copy(fresh)
+}
+
+/// How much sound was dropped because nobody read it in time.
+pub fn Microphone.dropped_ms(m: Microphone) -> u64 needs { Native } {
+    Native.microphone_dropped(m.handle) * 1000 / HEARD_RATE.to_u64()
+}
+
+/// Whether the device was unplugged or has stopped, or the system default is now another one.
+/// It stays lost: close it and open it again.
+pub fn Microphone.lost(m: Microphone) -> bool needs { Native } { Native.lost(m.handle) }
+
+pub fn Microphone.close(move m: Microphone) needs { Native } {
+    let Microphone { handle } = move m
+    Native.microphone_close(handle)
+}
+
+/// Opens the device with this id, or the system default for `""`, which is then followed when the
+/// person picks another one.
+pub fn Loudspeaker.open(device_id: str) -> Loudspeaker needs { Native } fails { Error } {
+    open_loudspeaker(REAL, device_id)?
+}
+
+priv fn open_loudspeaker(how: u32, device_id: str) -> Loudspeaker needs { Native } fails { Error } {
+    let error: Vec<u8> = Vec.filled(256, 0)
+    provide { std.mem.Arena } {
+        let .Some(handle) = Native.loudspeaker_open(how, c_text(device_id)?, mut error.items.slice_mut(0, 256)) else {
+            fail Error { reason: text_in(error) }
+        }
+        Loudspeaker { handle }
+    }
+}
+
+/// Adds 24 kHz mono samples after what is already waiting, and returns at once. Fails, playing none
+/// of them, when more than two minutes would be waiting.
+pub fn Loudspeaker.play(mut l: Loudspeaker, samples: [f32]) needs { Native } fails { Error } {
+    if !Native.loudspeaker_play(l.handle, samples) {
+        fail Error { reason: "Too much English is waiting to be played." }
+    }
+}
+
+/// How long until the last sample given to `play` has been handed to the device.
+pub fn Loudspeaker.waiting_ms(l: Loudspeaker) -> u64 needs { Native } {
+    Native.waiting(l.handle) * 1000 / PLAYED_RATE.to_u64()
+}
+
+/// Fades to silence, or back, within 20 ms. What is waiting goes on passing unheard, so the English
+/// is not late when it comes back.
+pub fn Loudspeaker.set_muted(mut l: Loudspeaker, muted: bool) needs { Native } {
+    Native.loudspeaker_mute(l.handle, muted)
+}
+
+/// Whether the device was unplugged or has stopped. It stays lost: close it and open it again.
+pub fn Loudspeaker.lost(l: Loudspeaker) -> bool needs { Native } { Native.lost(l.handle) }
+
+/// Fades out what is playing and drops the rest.
+pub fn Loudspeaker.close(move l: Loudspeaker) needs { Native } {
+    let Loudspeaker { handle } = move l
+    Native.loudspeaker_close(handle)
+}
+
+/// Samples decoded at a time: about four seconds.
+priv const CHUNK: u64 = 65536
+
+/// A whole WAV, MP3 or FLAC file as 16 kHz mono; several channels are averaged.
+pub fn decode(path: str) -> Vec<f32> needs { Native } fails { Error } {
+    let error: Vec<u8> = Vec.filled(256, 0)
+    let recording = provide { std.mem.Arena } {
+        let .Some(opened) = Native.recording_open(c_text(path)?, mut error.items.slice_mut(0, 256)) else {
+            fail Error { reason: text_in(error) }
+        }
+        opened
+    }
+    let samples: Vec<f32> = []
+    let chunk: Vec<f32> = Vec.filled(CHUNK, 0.0)
+    while chunk.len() == CHUNK {
+        chunk.truncate(Native.recording_read(recording, mut chunk.items.slice_mut(0, CHUNK)))
+        samples.append_copy(chunk)
+    }
+    Native.recording_close(recording)
+    samples
+}
+
+priv fn c_text(text: str) -> std.ffi.CStr needs { std.mem.Arena } fails { Error } {
+    try { std.ffi.CStr.from_str(text)? } catch {
+        std.Malformed { .. } => fail Error { reason: "The name has a character that cannot be used." }
+    }
+}
+
+priv fn text_in(bytes: [u8]) -> str {
+    let end = for i in 0..bytes.len() {
+        if bytes[i] == 0 { break i }
+    } else { bytes.len() }
+    std.text.from_utf8_lossy(bytes[0..end])
+}

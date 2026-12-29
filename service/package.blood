@@ -1,0 +1,14 @@
+/// The live pipeline: a Russian sermon in, spoken English out, and events about both.
+Package {
+    name: "service"
+    deps: [
+        Dep { name: "core", caps: [] }
+        Dep { name: "speech", allow_ffi: true, caps: [] }
+        Dep { name: "voice", allow_ffi: true, caps: [] }
+        Dep { name: "sound", allow_ffi: true, caps: [] }
+        Dep { name: "translate", caps: [.Net, .Process, .Clock] }
+    ]
+    caps: [.Fs, .Net, .Process, .Clock, .Env, .Scheduler]
+    test_caps: [.Stdio]
+    ffi: Ffi { symbols: [] }
+}

@@ -1,0 +1,302 @@
+/// The five screens. They only say what goes where: `state_view` has the words and the rules, and
+/// `look` has the parts.
+namespace app
+
+priv const SCREENS: [(Screen, str, Icon); 5] = [
+    (.Live, "Live", .Live), (.Audio, "Audio", .Audio), (.Languages, "Languages", .Languages),
+    (.Vocabulary, "Vocabulary", .Vocabulary), (.History, "History", .History),
+]
+/// More would push the page off a small window. The most urgent come first, and the next one shows
+/// when one of them is gone.
+priv const MOST_STRIPS: u64 = 2
+priv const TIME_WIDTH: f32 = 52.0
+priv const DOT: f32 = 10.0
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    window(mut v) { mut v =>
+        frame(mut v,
+            |mut v| {
+                for (screen, name, icon) in SCREENS { nav_item(mut v, name, icon, s.screen == screen, .Show(screen)) }
+            },
+            |mut v| {
+                words(mut v, "state", s.sidebar_text(), .Note)
+                words(mut v, "private", "Nothing leaves this computer", .Note)
+            },
+            |mut v| match s.screen {
+                .Live => live_page(s, mut v)
+                .Audio => audio_page(s, mut v)
+                .Languages => languages_page(s, mut v)
+                .Vocabulary => vocabulary_page(s, mut v)
+                .History => if s.opened is .Some(o) { past_service(s, o, mut v) } else { history_page(s, mut v) }
+            })
+        if s.question() is .Some(q) { confirm(mut v, q.title, q.body, q.yes, .No, .Yes) }
+    }
+}
+
+priv fn strips(s: State, mut v: ui.View<Msg>) {
+    let all = s.strips()
+    for i in 0..std.num.min(all.len(), MOST_STRIPS) {
+        v.stack_ix(i, ui.Box {}) { mut v => notice(mut v, "strip", all[i].tone, all[i].what, all[i].advice, all[i].dismiss.clone()) }
+    }
+}
+
+priv fn live_page(s: State, mut v: ui.View<Msg>) {
+    page_header(mut v, "Live") { mut v =>
+        let (status, tone) = s.status()
+        v.row("status", ui.Box { w: .Hug, gap: SPACE_SMALL, align: .Center }) { mut v =>
+            v.rect("dot", ui.Box { w: .Fixed { pt: DOT }, h: .Fixed { pt: DOT }, style: v.style(ui.Style { radius: DOT / 2.0, bg: .Some(tone.ink()) }) })
+            v.decorative()
+            alarm(mut v, "text", status, .Status, tone)
+            v.describe_live_polite()
+        }
+        if s.is_stoppable() {
+            large_button(mut v, "stop", .Stop, s.button_text(), .Danger, .Stop)
+        } else if s.can_start() {
+            large_button(mut v, "start", .Play, s.button_text(), .Primary, .Start)
+        }
+    }
+    page_still(mut v) { mut v =>
+        strips(s, mut v)
+        card(mut v, "now") { mut v =>
+            row(mut v, "preacher", .Audio, "Preacher", "") { mut v =>
+                level_meter(mut v, "level", "Loudness of the preacher", s.sound().label(), s.peak(), s.sound().tone())
+            }
+            divider(mut v)
+            row(mut v, "delay", .History, "Delay", "") { mut v => short(mut v, "text", s.delay_text(), .Body) }
+            divider(mut v)
+            let (text, tone) = s.english_text()
+            alarm_row(mut v, "english", if tone is .Some(_) { .SpeakerOff } else { .Speaker }, "English sound", text, tone ?? .Info) { mut v =>
+                if s.settings.output.is_some() { large_switch(mut v, "on", "English sound", !s.muted, .Mute(!s.muted)) }
+            }
+            divider(mut v)
+            row(mut v, "time", .Live, "Time running", "") { mut v => short(mut v, "text", s.running_text(), .Body) }
+        }
+        v.spacer("gap", .Fill, .Fixed { pt: SPACE_MEDIUM })
+        filling_card(mut v, "said") { mut v =>
+            if s.transcript.is_empty() {
+                empty_state(mut v, .Languages, "No words yet", s.empty_text())
+            } else {
+                v.scroll("lines", ui.Box { w: .Fill, h: .Fill, gap: SPACE, pad: ui.Insets.all(SPACE) }) { mut v =>
+                    let from = s.first_shown()
+                    if from > 0 { words(mut v, "earlier", "Everything said before this is in History once the service has ended.", .Note) }
+                    lines(s.transcript, from, mut v)
+                }
+            }
+        }
+    }
+}
+
+/// The scrolling part of the Live screen, which `main` keeps at its end.
+pub fn transcript_id() -> ui.Id { on_page(["still", "column", "said", "lines"]) }
+
+/// Where on the screen a `Spot` is.
+pub fn Spot.id(spot: Spot) -> ui.Id {
+    let column = on_page(["body", "middle", "column"])
+    match spot {
+        .Russian { at } => editor_id(column.child("terms"), at).child("russian")
+        .English { at } => editor_id(column.child("terms"), at).child("english")
+        .Choice { menu, at } => {
+            let (card, row) = match menu {
+                .Input => ("input", "microphone")
+                .Channel => ("input", "channel")
+                .Output => ("output", "loudspeaker")
+                .Voice => ("languages", "voice")
+            }
+            inside(column, [card, row, "menu", "drop", "right", "menu", "option"]).index(at)
+        }
+    }
+}
+
+priv fn editor_id(terms: ui.Id, at: Option<u64>) -> ui.Id {
+    inside(if at is .Some(i) { terms.index(i) } else { terms }, ["editor", "fields"])
+}
+
+priv fn on_page(names: [str]) -> ui.Id { inside(inside(ui.key("window"), ["frame", "page", "panel"]), names) }
+
+/// `ui` names a part by the keys of everything around it.
+priv fn inside(id: ui.Id, names: [str]) -> ui.Id {
+    let found = id
+    for name in names { found = found.child(name) }
+    found
+}
+
+priv fn lines(said: [Line], from: u64, mut v: ui.View<Msg>) {
+    for i in from..said.len() {
+        v.row_ix(i, ui.Box { gap: SPACE_MEDIUM }) { mut v =>
+            v.row("time", ui.Box { w: .Fixed { pt: TIME_WIDTH } }) { mut v => words(mut v, "at", said[i].time_text(), .Note) }
+            v.col("words", ui.Box { gap: SPACE_TIGHT }) { mut v =>
+                words(mut v, "russian", said[i].russian, .Muted)
+                words(mut v, "english", said[i].english_text(), if said[i].spoken { .Large } else { .Note })
+            }
+        }
+    }
+}
+
+priv fn audio_page(s: State, mut v: ui.View<Msg>) {
+    page_header(mut v, "Audio") { mut _v => }
+    page_body(mut v) { mut v =>
+        strips(s, mut v)
+        locked(s, mut v)
+        card(mut v, "input") { mut v =>
+            row(mut v, "microphone", .Audio, "Microphone", "") { mut v => menu_of(s, .Input, "Microphone", mut v) }
+            divider(mut v)
+            row(mut v, "channel", .Live, "Channel", "Which socket of the mixer the preacher is on") { mut v =>
+                menu_of(s, .Channel, "Channel", mut v)
+            }
+            divider(mut v)
+            row(mut v, "recording", .Play, "Rehearse with a recording", s.recording_text()) { mut v =>
+                if s.can_change_sound() { button(mut v, "choose", "Choose a file…", .Plain, .PickRecording) }
+            }
+        }
+        section_title(mut v, "English sound")
+        card(mut v, "output") { mut v =>
+            row(mut v, "loudspeaker", .Speaker, "Play English through", "") { mut v => menu_of(s, .Output, "Play English through", mut v) }
+            divider(mut v)
+            row(mut v, "note", .Info, "Use headphones", LOUDSPEAKER_NOTE) { mut _v => }
+        }
+    }
+}
+
+priv fn languages_page(s: State, mut v: ui.View<Msg>) {
+    page_header(mut v, "Languages") { mut _v => }
+    page_body(mut v) { mut v =>
+        strips(s, mut v)
+        locked(s, mut v)
+        card(mut v, "languages") { mut v =>
+            row(mut v, "from", .Audio, "The preacher speaks", "") { mut v => short(mut v, "text", "Russian", .Body) }
+            divider(mut v)
+            row(mut v, "to", .Languages, "Listeners hear", "") { mut v => short(mut v, "text", "English", .Body) }
+            divider(mut v)
+            row(mut v, "voice", .Speaker, "English voice", "") { mut v => menu_of(s, .Voice, "English voice", mut v) }
+        }
+        section_title(mut v, "Translation")
+        card(mut v, "translation") { mut v =>
+            row(mut v, "model", .Vocabulary, "Translation model", "Found on this computer") { mut v => short(mut v, "text", s.translation_text(), .Body) }
+        }
+    }
+}
+
+/// Why the choices below cannot be opened.
+priv fn locked(s: State, mut v: ui.View<Msg>) {
+    if !s.locked_text().is_empty() { notice(mut v, "locked", .Info, s.locked_text(), "", .None) }
+}
+
+/// A menu, or only its choice where nothing can be changed.
+priv fn menu_of(s: State, menu: Menu, name: str, mut v: ui.View<Msg>) {
+    let choices = s.choices(menu)
+    let chosen: Option<u64> = .None
+    for i in 0..choices.len() {
+        if choices[i].chosen { chosen = .Some(i) }
+    }
+    if s.can_change_sound() && choices.len() > 1 {
+        let labels = [c.label.clone() for c in choices]
+        select(mut v, "menu", name, labels, chosen, if s.menu != .Some(menu) { .None } else if menu is .Output { .Some(.Up) } else { .Some(.Down) }, .ToggleMenu(menu), |i| choices[i].msg.clone())
+    } else {
+        let shown = fitting(mut v, if chosen is .Some(i) { choices[i].label } else { "Not used" })
+        short(mut v, "text", shown, .Body)
+    }
+}
+
+priv fn vocabulary_page(s: State, mut v: ui.View<Msg>) {
+    page_header(mut v, "Vocabulary") { mut v =>
+        button(mut v, "restore", "Restore the originals", .Plain, .RestoreTerms)
+        button(mut v, "add", "Add a word", .Primary, .AddTerm)
+    }
+    page_body(mut v) { mut v =>
+        strips(s, mut v)
+        v.row("note", ui.Box { pad: ui.Insets { left: SPACE, right: SPACE, bottom: SPACE_MEDIUM } }) { mut v =>
+            words(mut v, "text", "Church words that are always translated in the same way. $VOCABULARY_NOTE", .Note)
+        }
+        card(mut v, "terms") { mut v =>
+            if s.draft is .Some(d) && d.was.is_empty() {
+                editor(s, d, mut v)
+                divider(mut v)
+            }
+            for i in 0..s.settings.terms.len() {
+                if i > 0 { divider(mut v) }
+                let t = s.settings.terms[i]
+                v.stack_ix(i, ui.Box {}) { mut v =>
+                    if s.draft is .Some(d) && d.was == t.russian { editor(s, d, mut v) } else { term(t, mut v) }
+                }
+            }
+            if s.settings.terms.is_empty() && s.draft.is_none() { empty_state(mut v, .Vocabulary, "No words", "Add one, or restore the originals.") }
+        }
+    }
+}
+
+priv fn term(t: Entry, mut v: ui.View<Msg>) {
+    v.row("term", ui.Box { gap: SPACE_MEDIUM, align: .Center, pad: ui.Insets.xy(SPACE, SPACE_SMALL) }) { mut v =>
+        words(mut v, "russian", t.russian, .Body)
+        words(mut v, "english", t.english, .Muted)
+        icon_button(mut v, "edit", .Edit, "Edit ${t.russian}", .EditTerm(t.russian.clone()))
+        icon_button(mut v, "delete", .Trash, "Delete ${t.russian}", .DeleteTerm(t.russian.clone()))
+    }
+}
+
+/// Both words side by side where their row is, or on top for a new one.
+priv fn editor(s: State, d: Draft, mut v: ui.View<Msg>) {
+    v.col("editor", ui.Box { gap: SPACE_SMALL, pad: ui.Insets.xy(SPACE, SPACE_MEDIUM) }) { mut v =>
+        v.key(.Enter, ui.Mods {}, .SaveTerm)
+        v.key(.Escape, ui.Mods {}, .CancelTerm)
+        v.row("fields", ui.Box { gap: SPACE_MEDIUM, align: .Center }) { mut v =>
+            text_field(mut v, "russian", "Russian", d.russian, |move text| .TypeRussian(text))
+            text_field(mut v, "english", "English", d.english, |move text| .TypeEnglish(text))
+            button(mut v, "cancel", "Cancel", .Plain, .CancelTerm)
+            button(mut v, "save", "Save", .Primary, .SaveTerm)
+        }
+        let problem = s.draft_problem()
+        if !problem.is_empty() {
+            let red = v.style(ui.Style { color: .Some(DANGER), ..Voice.Note.style() })
+            v.text_box("problem", problem, .Fill, .Hug, red)
+            v.describe_live_polite()
+        }
+    }
+}
+
+priv fn history_page(s: State, mut v: ui.View<Msg>) {
+    page_header(mut v, "History") { mut _v => }
+    if s.past.is_empty() {
+        page_still(mut v) { mut v =>
+            strips(s, mut v)
+            empty_state(mut v, .History, "No services yet", NO_SERVICES)
+        }
+        return
+    }
+    page_body(mut v) { mut v =>
+        strips(s, mut v)
+        card(mut v, "services") { mut v =>
+            for i in 0..s.past.len() {
+                if i > 0 { divider(mut v) }
+                let p = s.past[i]
+                v.stack_ix(i, ui.Box {}) { mut v =>
+                    row(mut v, "service", .History, p.title(), p.detail()) { mut v =>
+                        button(mut v, "read", "Read", .Plain, .OpenService(p.folder.clone()))
+                        folder_buttons(p.folder, p.title(), mut v)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn past_service(s: State, o: Opened, mut v: ui.View<Msg>) {
+    page_header(mut v, title_of(o.folder)) { mut v =>
+        button(mut v, "back", "All services", .Plain, .CloseService)
+        folder_buttons(o.folder, title_of(o.folder), mut v)
+    }
+    page_still(mut v) { mut v =>
+        strips(s, mut v)
+        filling_card(mut v, "read") { mut v =>
+            if o.lines.is_empty() {
+                empty_state(mut v, .Languages, o.empty_text(), "")
+            } else {
+                v.scroll("lines", ui.Box { w: .Fill, h: .Fill, gap: SPACE, pad: ui.Insets.all(SPACE) }) { mut v => lines(o.lines, 0, mut v) }
+            }
+        }
+    }
+}
+
+priv fn folder_buttons(folder: str, title: str, mut v: ui.View<Msg>) {
+    icon_button(mut v, "show", .Folder, "Show the files of $title", .ShowService(folder.clone()))
+    icon_button(mut v, "delete", .Trash, "Delete $title", .DeleteService(folder.clone()))
+}

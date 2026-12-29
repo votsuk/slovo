@@ -1,0 +1,197 @@
+namespace core
+
+/// Fixed here, so that tuning the defaults changes no test.
+priv const RULES: CutRules = CutRules {
+    pause_ms: 500,
+    short_phrase_ms: 0,
+    long_phrase_ms: 6000,
+    long_phrase_pause_ms: 250,
+    max_ms: 12000,
+    look_back_ms: 6000,
+}
+
+/// Feeds `frames` frames of one probability and collects the cuts.
+priv fn feed(mut c: Cutter, mut cuts: Vec<Cut>, probability: f32, frames: u64) {
+    for _ in 0..frames {
+        if c.step(probability) is .Some(cut) {
+            cuts.push(cut)
+        }
+    }
+}
+
+test "a pause ends the phrase, with padding on both sides" {
+    let c = Cutter.new(RULES.clone())
+    let cuts: Vec<Cut> = []
+    feed(mut c, mut cuts, 0.0, 10)
+    feed(mut c, mut cuts, 0.9, 32)
+    feed(mut c, mut cuts, 0.0, 15)
+    assert cuts.is_empty()
+    feed(mut c, mut cuts, 0.0, 1)
+    assert cuts == [Cut { id: 1, start_ms: 220, end_ms: 1444 }]
+    assert c.finish() == .None
+}
+
+test "a preacher who stops after every word is not cut into words" {
+    let c = Cutter.new(CutRules { short_phrase_ms: 2500, short_phrase_pause_ms: 1000, ..RULES })
+    let cuts: Vec<Cut> = []
+    // Three words of 0.8 s with rests of 0.8 s: the third makes the phrase long enough.
+    for _ in 0..2 {
+        feed(mut c, mut cuts, 0.9, 25)
+        feed(mut c, mut cuts, 0.0, 25)
+    }
+    feed(mut c, mut cuts, 0.9, 25)
+    assert cuts.is_empty()
+    feed(mut c, mut cuts, 0.0, 16)
+    assert cuts == [Cut { id: 1, start_ms: 0, end_ms: 125 * 32 + 100 }]
+    // One word alone still ends, after the longer pause.
+    feed(mut c, mut cuts, 0.9, 25)
+    feed(mut c, mut cuts, 0.0, 31)
+    assert cuts.len() == 1
+    feed(mut c, mut cuts, 0.0, 1)
+    assert cuts.len() == 2
+}
+
+test "a phrase over six seconds ends at a shorter pause" {
+    let c = Cutter.new(RULES.clone())
+    let cuts: Vec<Cut> = []
+    feed(mut c, mut cuts, 0.9, 100)
+    feed(mut c, mut cuts, 0.0, 8)
+    assert cuts.is_empty()
+    feed(mut c, mut cuts, 0.9, 90)
+    feed(mut c, mut cuts, 0.0, 7)
+    assert cuts.is_empty()
+    feed(mut c, mut cuts, 0.0, 1)
+    assert cuts == [Cut { id: 1, start_ms: 0, end_ms: 198 * 32 + 100 }]
+}
+
+test "speech without a pause is cut at its quietest recent frame and loses nothing" {
+    let c = Cutter.new(RULES.clone())
+    let cuts: Vec<Cut> = []
+    feed(mut c, mut cuts, 0.4, 5)
+    feed(mut c, mut cuts, 0.9, 100)
+    // Quieter still, but too long ago to be a good place.
+    feed(mut c, mut cuts, 0.1, 1)
+    feed(mut c, mut cuts, 0.9, 220)
+    feed(mut c, mut cuts, 0.2, 1)
+    feed(mut c, mut cuts, 0.9, 80)
+    let start: u64 = 5 * 32 - 100
+    let middle: u64 = 326 * 32 + 16
+    assert cuts == [Cut { id: 1, start_ms: start, end_ms: middle }]
+    assert c.finish() == .Some(Cut { id: 2, start_ms: middle, end_ms: 407 * 32 })
+}
+
+test "speech with no dip at all still never exceeds the maximum" {
+    let c = Cutter.new(RULES.clone())
+    let cuts: Vec<Cut> = []
+    feed(mut c, mut cuts, 0.9, 1000)
+    assert cuts.len() == 2
+    assert cuts[0] == Cut { id: 1, start_ms: 0, end_ms: 375 * 32 - 16 }
+    assert cuts[1].start_ms == cuts[0].end_ms
+    assert cuts[1].end_ms - cuts[1].start_ms <= 12000
+}
+
+test "a short rest after a forced cut is kept" {
+    let c = Cutter.new(RULES.clone())
+    let cuts: Vec<Cut> = []
+    feed(mut c, mut cuts, 0.9, 372)
+    feed(mut c, mut cuts, 0.1, 1)
+    feed(mut c, mut cuts, 0.9, 3)
+    feed(mut c, mut cuts, 0.0, 20)
+    assert cuts.len() == 2
+    assert cuts[1].start_ms == cuts[0].end_ms
+    assert cuts[1].end_ms == 376 * 32 + 100
+}
+
+test "a cough is dropped and a short amen is kept" {
+    let c = Cutter.new(RULES.clone())
+    let cuts: Vec<Cut> = []
+    feed(mut c, mut cuts, 0.9, 7)
+    feed(mut c, mut cuts, 0.0, 20)
+    assert cuts.is_empty()
+    feed(mut c, mut cuts, 0.9, 8)
+    feed(mut c, mut cuts, 0.0, 20)
+    assert cuts == [Cut { id: 1, start_ms: 27 * 32 - 100, end_ms: 35 * 32 + 100 }]
+}
+
+test "a middling probability neither starts nor ends speech" {
+    let c = Cutter.new(RULES.clone())
+    let cuts: Vec<Cut> = []
+    feed(mut c, mut cuts, 0.45, 50)
+    assert c.finish() == .None
+    feed(mut c, mut cuts, 0.6, 10)
+    feed(mut c, mut cuts, 0.4, 50)
+    assert cuts.is_empty()
+    assert c.finish() == .Some(Cut { id: 1, start_ms: 1500, end_ms: 110 * 32 })
+}
+
+/// A recording made of stretches of speech, silence, murmur and noise.
+priv fn recording(mut t: std.Tape) -> Vec<f32> {
+    let frames: Vec<f32> = []
+    for _ in 0..t.uint_span(1, 25) {
+        let kind = t.pick(4)
+        let most: u64 = if kind == 0 { 500 } else { 40 }
+        for _ in 0..t.uint_span(1, most) {
+            let noise = t.pick(100).to_f32() / 100.0
+            frames.push(match kind {
+                0 => 0.5 + noise / 2.0,
+                1 => noise / 3.0,
+                2 => 0.3 + noise / 4.0,
+                _ => noise,
+            })
+        }
+    }
+    frames
+}
+
+@timeout(ms: 120000)
+test "cuts are ordered, disjoint, short enough and cover all sustained speech" (seed: u64, mut t: std.Tape) {
+    // Padding wider than half a pause would overlap if nothing held it back.
+    let rules = CutRules { padding_ms: if t.bool() { 100 } else { 400 } }
+    let frames = recording(mut t)
+    let c = Cutter.new(rules.clone())
+    let cuts: Vec<Cut> = []
+    let in_time = true
+    for i in 0..frames.len() {
+        if c.step(frames[i]) is .Some(cut) {
+            in_time = in_time && cut.end_ms <= (i + 1) * FRAME_MS
+            cuts.push(cut)
+        }
+    }
+    if c.finish() is .Some(cut) {
+        in_time = in_time && cut.end_ms <= frames.len() * FRAME_MS
+        cuts.push(cut)
+    }
+    assert in_time
+
+    let last_end: u64 = 0
+    for i in 0..cuts.len() {
+        assert cuts[i].id == i + 1
+        assert cuts[i].start_ms >= last_end
+        assert cuts[i].end_ms > cuts[i].start_ms
+        assert cuts[i].end_ms - cuts[i].start_ms <= rules.max_ms
+        last_end = cuts[i].end_ms
+    }
+
+    let run: u64 = 0
+    for i in 0..=frames.len() {
+        if i < frames.len() && frames[i] >= rules.voice_on {
+            run += 1
+        } else {
+            if run * FRAME_MS >= rules.min_speech_ms {
+                assert covered(cuts, (i - run) * FRAME_MS, i * FRAME_MS)
+            }
+            run = 0
+        }
+    }
+}
+
+/// Whether the cuts hold every millisecond from `from` to `to`.
+priv fn covered(cuts: [Cut], from: u64, to: u64) -> bool {
+    let at = from
+    for cut in cuts {
+        if cut.start_ms <= at && cut.end_ms > at {
+            at = cut.end_ms
+        }
+    }
+    at >= to
+}

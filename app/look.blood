@@ -1,0 +1,132 @@
+/// The look of the window: colours, sizes and type. Values come from Hex's dark theme, so the
+/// parts in `look_layout` and `look_controls` read as one family with it.
+namespace app
+
+/// Behind everything, and the sidebar itself: the page sits on it as a raised panel.
+pub const SIDEBAR: ui.Color = ui.Color.from_rgb(0x080808u32, 1.0)
+/// The panel a screen is drawn on.
+pub const BACKGROUND: ui.Color = ui.Color.from_rgb(0x161616u32, 1.0)
+pub const CARD: ui.Color = ui.Color.from_rgb(0x1c1c1cu32, 1.0)
+/// Edges of cards and the lines between rows.
+pub const BORDER: ui.Color = ui.Color.from_rgb(0x2e2e2eu32, 1.0)
+/// The edge of the panel and the long lines of the header and the sidebar.
+pub const FRAME: ui.Color = ui.Color.from_rgb(0x282828u32, 1.0)
+/// A menu, dialog or plain button: one step above a card.
+pub const RAISED: ui.Color = ui.Color.from_rgb(0x282828u32, 1.0)
+/// Edges of what is raised or typed in, and a menu row under the pointer.
+pub const EDGE: ui.Color = ui.Color.from_rgb(0x3a3a3au32, 1.0)
+/// The screen that is open in the sidebar, or under the pointer there.
+pub const SELECTED: ui.Color = ui.Color.from_rgb(0x212121u32, 1.0)
+
+pub const TEXT: ui.Color = ui.Color.from_rgb(0xfafafau32, 1.0)
+pub const MUTED: ui.Color = ui.Color.from_rgb(0xaeaeaeu32, 1.0)
+/// Icons only: too dim for words.
+pub const DIM: ui.Color = ui.Color.from_rgb(0x808080u32, 1.0)
+
+/// Fill of a primary button.
+pub const ACCENT: ui.Color = ui.Color.from_rgb(0x3b5cf6u32, 1.0)
+/// The accent as an icon on a dark ground, where `ACCENT` is too dim.
+pub const ACCENT_INK: ui.Color = ui.Color.from_rgb(0xa2bcffu32, 1.0)
+pub const GOOD: ui.Color = ui.Color.from_rgb(0x6bd586u32, 1.0)
+pub const WARNING: ui.Color = ui.Color.from_rgb(0xf2cf76u32, 1.0)
+pub const DANGER: ui.Color = ui.Color.from_rgb(0xf17471u32, 1.0)
+
+pub const RADIUS_SMALL: f32 = 4.0
+pub const RADIUS_CONTROL: f32 = 6.0
+pub const RADIUS_CARD: f32 = 8.0
+pub const RADIUS_PANEL: f32 = 10.0
+
+pub const SPACE_TIGHT: f32 = 4.0
+pub const SPACE_SMALL: f32 = 8.0
+pub const SPACE_MEDIUM: f32 = 12.0
+pub const SPACE: f32 = 16.0
+pub const SPACE_LARGE: f32 = 24.0
+
+pub const SIZE_STATUS: f32 = 20.0
+pub const SIZE_TITLE: f32 = 18.0
+pub const SIZE_LARGE: f32 = 14.0
+pub const SIZE_BODY: f32 = 13.0
+pub const SIZE_NOTE: f32 = 12.0
+
+pub const FACE_PLAIN: u8 = 16u8
+pub const FACE_MEDIUM: u8 = 17u8
+pub const FACE_STRONG: u8 = 18u8
+
+pub const FONT_FILES: [(u8, str); 3] = [
+    (FACE_PLAIN, "Inter-Regular.ttf"), (FACE_MEDIUM, "Inter-Medium.ttf"), (FACE_STRONG, "Inter-SemiBold.ttf"),
+]
+
+/// Inter, which the window ships in `folder`. A missing file leaves the system font in its place.
+pub fn fonts(folder: str) -> ui.app.FontSet {
+    let set = ui.app.FontSet.new()
+    for (face, file) in FONT_FILES { set.add(face, "${folder}/${file}") }
+    move set
+}
+
+/// What a line of text is for, which decides its size, weight and colour.
+@derive(Copy, Eq)
+pub enum Voice {
+    /// To be read from a few steps away.
+    Status
+    /// The name of the screen, or the loudness in a word.
+    Title
+    /// The English a listener hears.
+    Large
+    /// A row's title, or a value.
+    Body
+    /// Said beside the main thing: a second line, a section title, the Russian.
+    Muted
+    Note
+}
+
+fn Voice.style(voice: Voice) -> ui.Style {
+    let (size, face, ink) = match voice {
+        .Status => (SIZE_STATUS, FACE_STRONG, TEXT)
+        .Title => (SIZE_TITLE, FACE_STRONG, TEXT)
+        .Large => (SIZE_LARGE, FACE_MEDIUM, TEXT)
+        .Body => (SIZE_BODY, FACE_MEDIUM, TEXT)
+        .Muted => (SIZE_BODY, FACE_PLAIN, MUTED)
+        .Note => (SIZE_NOTE, FACE_PLAIN, MUTED)
+    }
+    ui.Style { font: ui.Font.sized(size, face), color: .Some(ink) }
+}
+
+/// Text that wraps in the width it is given.
+pub fn words<Msg>(mut v: ui.View<Msg>, key: str, text: str, voice: Voice) {
+    v.text_box(key, text, .Fill, .Hug, v.style(voice.style()))
+}
+
+/// Text only as wide as itself, for a value beside something else.
+pub fn short<Msg>(mut v: ui.View<Msg>, key: str, text: str, voice: Voice) {
+    v.text_box(key, text, .Hug, .Hug, v.style(voice.style()))
+}
+
+/// `short` in the colour of what it says. Where nothing is wrong it is as usual.
+pub fn alarm<Msg>(mut v: ui.View<Msg>, key: str, text: str, voice: Voice, tone: Tone) {
+    let ink = if tone is .Warning | .Danger { Option.Some(tone.ink()) } else { voice.style().color }
+    v.text_box(key, text, .Hug, .Hug, v.style(ui.Style { color: ink, ..voice.style() }))
+}
+
+/// What a colour is saying.
+@derive(Copy, Eq)
+pub enum Tone { Info, Good, Warning, Danger }
+
+pub fn Tone.ink(tone: Tone) -> ui.Color {
+    match tone {
+        .Info => ACCENT_INK
+        .Good => GOOD
+        .Warning => WARNING
+        .Danger => DANGER
+    }
+}
+
+fn Tone.fill(tone: Tone) -> ui.Color {
+    ui.Color.from_rgb(match tone { .Info => 0x021945u32, .Good => 0x14361du32, .Warning => 0x4b4025u32, .Danger => 0x461516u32 }, 1.0)
+}
+
+fn Tone.edge(tone: Tone) -> ui.Color {
+    ui.Color.from_rgb(match tone { .Info => 0x2c47c8u32, .Good => 0x1d783cu32, .Warning => 0xac8833u32, .Danger => 0x97252bu32 }, 1.0)
+}
+
+/// One device pixel on a Retina screen; Windows screens are often not, and half a pixel fades out.
+fn hairline() -> f32 { if std.os.target_os() == 1u8 { 0.5 } else { 1.0 } }

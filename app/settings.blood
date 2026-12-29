@@ -1,0 +1,110 @@
+/// What the volunteer chose, kept between services.
+namespace app
+
+/// A sound device that was picked. The name is kept so that one that is unplugged can still be named.
+@derive(std.Json, Eq, Show)
+pub struct Chosen {
+    /// As in `sound.Device`; "" is the system default.
+    pub id: str = ""
+    pub name: str = ""
+}
+
+/// One church term. `core.Term` cannot be written to a file.
+@derive(std.Json, Eq, Show)
+pub struct Entry {
+    pub russian: str
+    pub english: str
+}
+
+/// `settings.json`. A rehearsal recording is left out on purpose: next Sunday must start with the
+/// microphone, whatever was tried during the week.
+@derive(std.Json, Eq, Show)
+pub struct Settings {
+    pub input: Chosen = Chosen {}
+    /// Counts from 1.
+    pub channel: u64 = 1
+    /// `.None` when nobody should hear English in the room.
+    pub output: Option<Chosen> = .Some(Chosen {})
+    pub voice: str = DEFAULT_VOICE
+    pub terms: Vec<Entry> = original_terms()
+}
+
+pub fn original_terms() -> Vec<Entry> {
+    [Entry { russian: t.russian.clone(), english: t.english.clone() } for t in core.church_terms()]
+}
+
+pub struct Loaded {
+    pub settings: Settings
+    /// Where a damaged file went; "" when nothing was wrong.
+    pub kept_as: str
+}
+
+/// The app's own folder, which holds the settings, the models and the past services.
+pub fn data_folder() -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows {
+        return "${std.sys.Env.var("APPDATA") ?? "."}/Slovo"
+    }
+    "${std.sys.Env.var("HOME") ?? "."}/Library/Application Support/Slovo"
+}
+
+/// Never fails: the service must be able to start whatever the file holds.
+pub fn load_settings(folder: str) -> Loaded needs { std.sys.Fs } {
+    let path = "$folder/settings.json"
+    let read: Result<Settings, bool> = try { .Ok(std.json.decode<Settings>(std.sys.Fs.read_text(path)?)?) } catch {
+        std.sys.IoError { kind, .. } if kind is .NotFound => .Err(false)
+        _ => .Err(true)
+    }
+    match move read {
+        .Ok(settings) => Loaded { settings: usable(move settings), kept_as: "" }
+        .Err(damaged) => Loaded { settings: Settings {}, kept_as: if damaged { keep_aside(folder, path) } else { "" } }
+    }
+}
+
+/// Replaces the file in one step, so a power cut leaves the old one or the new one.
+pub fn save_settings(folder: str, settings: Settings) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.write_text("$folder/settings.json", std.json.format_pretty(std.json.encode(settings)) ?? "")?
+}
+
+/// The window relies on channels from 1 and on terms that are complete and differ. A file edited
+/// by hand may break that.
+priv fn usable(move s: Settings) -> Settings {
+    s.channel = std.num.max(s.channel, 1)
+    let terms: Vec<Entry> = []
+    for t in s.terms {
+        if term_problem(terms, "", t.russian, t.english).is_empty() { terms.push(t.clone()) }
+    }
+    s.terms = terms
+    s
+}
+
+/// Moves a damaged file to a free name, since it may hold a vocabulary worth rescuing.
+priv fn keep_aside(folder: str, path: str) -> str needs { std.sys.Fs } {
+    let n: u64 = 1
+    while std.sys.Fs.exists("$folder/settings-damaged-$n.json") ?? false { n += 1 }
+    let name = "settings-damaged-$n.json"
+    try {
+        std.sys.Fs.rename(path, "$folder/$name")?
+        name
+    } catch { std.sys.IoError { .. } => "settings.json" }
+}
+
+/// Why this term cannot be kept, or "". `was` is the Russian of the entry being changed, "" for a
+/// new one.
+pub fn term_problem(terms: [Entry], was: str, russian: str, english: str) -> str {
+    let word = comparable(russian)
+    if word.is_empty() { return "Fill in the Russian word." }
+    if english.trim().is_empty() { return "Fill in the English translation." }
+    for t in terms {
+        if t.russian != was && comparable(t.russian) == word {
+            return "“${t.russian}” is already in the list. Edit that entry instead."
+        }
+    }
+    ""
+}
+
+/// Two spellings that the glossary would treat as one term.
+priv fn comparable(russian: str) -> str {
+    let words = [word.clone() for word in std.text.lower(russian).replace("ё", "е").split(" ") if !word.is_empty()]
+    std.text.join(words, " ")
+}

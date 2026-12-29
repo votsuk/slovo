@@ -1,0 +1,203 @@
+/// Glossary terms and how to find them in inflected Russian.
+namespace core
+
+/// A Russian term in its dictionary form (nominative singular; Bible books as printed, such as
+/// "Римлянам") and the English to use for it.
+@derive(Eq, Show)
+pub struct Term {
+    pub russian: str
+    pub english: str
+}
+
+/// The terms whose words all stand side by side, in order, somewhere in `russian_text`, whatever
+/// their case, number or gender. Results keep the glossary's order. Meant for nouns with their
+/// adjectives; a verb matches only as written.
+pub fn matching_terms(glossary: [Term], russian_text: str) -> Vec<Term> {
+    let spoken = glossary_words(russian_text)
+    [term.clone() for term in glossary if contains_term(spoken, glossary_words(term.russian))]
+}
+
+priv fn contains_term(spoken: [str], term: [str]) -> bool {
+    if term.is_empty() || term.len() > spoken.len() {
+        return false
+    }
+    for at in 0..=spoken.len() - term.len() {
+        let all = true
+        for i in 0..term.len() {
+            all = all && is_form_of(spoken[at + i], term[i])
+        }
+        if all {
+            return true
+        }
+    }
+    false
+}
+
+/// Recognition often drops one of two equal consonants ("Колосянам"), so both sides lose it. "И"
+/// may stand anywhere for emphasis ("повязкой и на лбу"), so it does not separate the words of a term.
+priv fn glossary_words(text: str) -> Vec<str> {
+    [single_consonants(word) for word in words(text) if word != "и"]
+}
+
+priv fn single_consonants(word: str) -> str {
+    let out: str = ""
+    let previous: std.text.Char = 0
+    for c in word.chars() {
+        if c != previous || is_vowel(c) {
+            std.text.push_scalar(mut out, c)
+        }
+        previous = c
+    }
+    out
+}
+
+priv fn is_vowel(c: u32) -> bool {
+    "аеиоуыэюя".contains(std.text.from_scalar(c))
+}
+
+priv const ADJECTIVE: str = " ый ий ой ая яя ое ее ые ие ого его ому ему ым им ом ем ую юю ою ею ей ых их ыми ими "
+priv const OF_GOD: str = " божий божия божие божии божью божья божье божьи божию божьего божия божьему божьим божьем божьей божьих божьими божиего божиему божиим божием божией божиих божиими "
+
+/// The ending of a dictionary form, and every ending its other forms may have in that place. The
+/// first row that fits decides. Whole endings rather than a cut-off stem keep "общее пение" away
+/// from "общем ликовании" and "воскресение" away from "воскресенье" (Sunday).
+priv const DECLENSIONS: [(str, str); 27] = [
+    ("божий", OF_GOD),
+    ("божия", OF_GOD),
+    ("божье", OF_GOD),
+    ("божие", OF_GOD),
+    ("божья", OF_GOD),
+    ("ый", ADJECTIVE),
+    ("ий", ADJECTIVE),
+    ("ой", ADJECTIVE),
+    ("ая", ADJECTIVE),
+    ("яя", ADJECTIVE),
+    ("ое", ADJECTIVE),
+    ("ее", ADJECTIVE),
+    ("ые", ADJECTIVE),
+    ("ие", " ие ия ию ием ии ий иям иями иях "),
+    ("ия", " ия ии ию ией иею ий иям иями иях "),
+    ("ам", " ам ами ах ы а е и ов ев  "),
+    ("ям", " ям ями ях и е я й ев "),
+    ("а", " а ы и е у ой ей ою ею ам ами ах  "),
+    ("я", " я и е ю ей ею ь й ям ями ях "),
+    ("о", " о а у ом е ам ами ах  "),
+    ("е", " е я ю ем и ей й ям ями ях а у ам ами ах  "),
+    ("й", " й я ю ем е и ев ям ями ях "),
+    ("ь", " ь и ью ей я ю ем е ям ями ях ам ами ах "),
+    ("ы", " ы "),
+    ("и", " и "),
+    ("у", " у "),
+    ("ю", " ю "),
+]
+priv const AFTER_CONSONANT: str = "  а у ом ем е ы и ов ев ам ами ах "
+
+priv fn is_form_of(word: str, dictionary: str) -> bool {
+    for (ending, others) in DECLENSIONS {
+        if dictionary.ends_with(ending) {
+            let before: view str = dictionary[..dictionary.len() - ending.len()]
+            let stem = before.to_owned()
+            return has_ending(word, stem, others)
+                || ending == "ь" && has_ending(word, without_fleeting_vowel(stem), others)
+        }
+    }
+    has_ending(word, dictionary, AFTER_CONSONANT)
+        || has_ending(word, without_fleeting_vowel(dictionary), AFTER_CONSONANT)
+}
+
+/// `endings` holds each ending between spaces; two spaces in a row stand for no ending.
+priv fn has_ending(word: str, stem: str, endings: str) -> bool {
+    word.starts_with(stem) && endings.contains(" ${word[stem.len()..]} ")
+}
+
+/// "церков" becomes "церкв" and "агнец" becomes "агнц", as in "церкви" and "агнца".
+priv fn without_fleeting_vowel(stem: str) -> str {
+    // Every Russian letter is two bytes.
+    if stem.len() < 6 {
+        return stem.clone()
+    }
+    let last = stem.len() - 2
+    let vowel: view str = stem[last - 2..last]
+    if vowel == "о" || vowel == "е" { "${stem[..last - 2]}${stem[last..]}" } else { stem.clone() }
+}
+
+/// A starting glossary for a Russian evangelical church. Words with an everyday second meaning
+/// are left out or given with the word that settles it, because a wrong hint is worse than none.
+pub fn church_terms() -> Vec<Term> {
+    [Term { russian: russian.clone(), english: english.clone() } for (russian, english) in CHURCH_TERMS]
+}
+
+priv const CHURCH_TERMS: [(str, str); 72] = [
+    ("общее пение", "congregational singing"),
+    ("прославление", "praise"),
+    ("поклонение", "worship"),
+    ("славословие", "hymns of praise"),
+    ("духовная песнь", "spiritual song"),
+    ("псалом", "psalm"),
+    ("Псалтырь", "Book of Psalms"),
+    ("хор", "choir"),
+    ("регент", "choir director"),
+    ("богослужение", "worship service"),
+    ("служение", "ministry"),
+    ("служитель", "minister"),
+    ("пастырь", "pastor"),
+    ("пресвитер", "elder"),
+    ("дьякон", "deacon"),
+    ("проповедь", "sermon"),
+    ("проповедник", "preacher"),
+    ("община", "congregation"),
+    ("поместная церковь", "local church"),
+    ("молитвенное собрание", "prayer meeting"),
+    ("членское собрание", "members' meeting"),
+    ("вечеря Господня", "the Lord's Supper"),
+    ("причастие", "communion"),
+    ("хлебопреломление", "breaking of bread"),
+    ("крещение", "baptism"),
+    ("десятина", "tithe"),
+    ("пожертвование", "offering"),
+    ("благоговение", "reverence"),
+    ("благодать", "grace"),
+    ("покаяние", "repentance"),
+    ("рождение свыше", "new birth"),
+    ("оправдание верой", "justification by faith"),
+    ("освящение", "sanctification"),
+    ("искупление", "redemption"),
+    ("Искупитель", "Redeemer"),
+    ("спасение", "salvation"),
+    ("Спаситель", "Savior"),
+    ("ходатайство", "intercession"),
+    ("праведность", "righteousness"),
+    ("святость", "holiness"),
+    ("смирение", "humility"),
+    ("кротость", "meekness"),
+    ("назидание", "edification"),
+    ("увещевание", "exhortation"),
+    ("ученичество", "discipleship"),
+    ("благовестие", "evangelism"),
+    ("Великое поручение", "the Great Commission"),
+    ("духовный дар", "spiritual gift"),
+    ("духовное пробуждение", "spiritual revival"),
+    ("грехопадение", "the Fall"),
+    ("первородный грех", "original sin"),
+    ("идолопоклонство", "idolatry"),
+    ("распятие", "crucifixion"),
+    ("воскресение", "resurrection"),
+    ("второе пришествие", "the Second Coming"),
+    ("Святой Дух", "the Holy Spirit"),
+    ("Дух Святой", "the Holy Spirit"),
+    ("Слово Божье", "the Word of God"),
+    ("Царство Божье", "the Kingdom of God"),
+    ("Агнец Божий", "the Lamb of God"),
+    ("праздник жатвы", "Harvest Festival"),
+    ("группа прославления", "worship team"),
+    ("одержимый", "demon-possessed"),
+    ("повязка на лбу", "frontlets on the forehead"),
+    ("навяжи", "bind"),
+    ("АБЭКа", "the Abeka curriculum"),
+    ("хом скул", "homeschooling"),
+    ("Римлянам", "Romans"),
+    ("Коринфянам", "Corinthians"),
+    ("Ефесянам", "Ephesians"),
+    ("Филиппийцам", "Philippians"),
+    ("Колоссянам", "Colossians"),
+]

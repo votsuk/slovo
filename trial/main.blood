@@ -1,0 +1,58 @@
+/// The sermon test: `trial.main RECORDING OUTPUT_FOLDER TRANSLATION_MODEL.gguf [SECONDS]`.
+namespace trial
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, service.Engines } {
+        let args = std.os.args()
+        if args.len() < 3 || args.len() > 4 {
+            std.sys.Stdio.eprintln("usage: trial RECORDING OUTPUT_FOLDER TRANSLATION_MODEL.gguf [SECONDS]\nThe other models are looked for beside the translation model.")
+            return 2
+        }
+        let seconds: Option<u64> = .None
+        if args.len() == 4 {
+            seconds = .Some(std.num.parse_u64(args[3]) catch { std.Malformed { .. } | std.Overflow { .. } => return stopped("not a number of seconds: ${args[3]}") })
+        }
+        let setup = service.Setup {
+            source: .Recording(args[0].clone()),
+            output_id: .None,
+            results_folder: args[1].clone(),
+            models_folder: std.path.parent(args[2]) ?? ".",
+            server_program: service.find_server() ?? "llama-server",
+            glossary: core.church_terms(),
+            voice: voice.DEFAULT_VOICE.clone(),
+            translation_model: std.path.file_name(args[2]) ?? "",
+            seconds,
+        }
+        let controls = service.Controls.new()
+        let events: std.sync.Channel<service.Event> = std.sync.Channel.new(64)
+        defer std.sync.Channel.release(move events)
+        let (_, reason) = all {
+            service.run(setup, controls, events),
+            narrate(events),
+        }
+        if reason != service.ENDED { return stopped(reason) }
+        let .Some(report) = service.Report.saved(args[1]) else { return stopped("the results are gone from ${args[1]}") }
+        std.sys.Stdio.write_out(report.text()) catch { std.sys.IoError { kind, .. } => return stopped("the summary cannot be printed: $kind") }
+        0
+    }
+}
+
+priv fn stopped(reason: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(reason)
+    1
+}
+
+/// Prints what is worth reading while it runs, and returns why the run stopped.
+priv fn narrate(events: std.sync.Channel<service.Event>) -> str needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("loading the models")
+    while (try events.recv()).ok() is .Some(event) {
+        match event {
+            .Listening => std.sys.Stdio.eprintln("listening")
+            .Trouble { message, .. } => std.sys.Stdio.eprintln(message)
+            .Stopped(reason) => return reason.clone()
+            .Solved(about) => std.sys.Stdio.eprintln("$about is all right again")
+            .Loading { .. } | .Level { .. } | .Phrase { .. } => {}
+        }
+    }
+    "the run ended without a reason"
+}

@@ -1,0 +1,47 @@
+/// What the translation model is asked.
+namespace core
+
+/// A phrase that has already been translated.
+@derive(Eq, Show)
+pub struct Pair {
+    pub russian: str
+    pub english: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum Role {
+    User
+    Assistant
+}
+
+/// One chat message.
+@derive(Eq, Show)
+pub struct Message {
+    pub role: Role
+    pub content: str
+}
+
+/// How many earlier translations the model sees: enough to settle a pronoun.
+pub const CONTEXT: u64 = 2
+
+/// The prompt for one phrase: the wording that made the fewest errors with Hy-MT3 7B on 99 phrases
+/// of real sermon. Only the last two of `previous` are used, and only their English. `judge` knows
+/// the labels in here.
+pub fn messages(russian_text: str, previous: [Pair], terms: [Term]) -> Vec<Message> {
+    let text = "[Background Information]\nA live Russian Christian sermon."
+    if !previous.is_empty() {
+        text.push(" The speaker has just said:")
+        for pair in previous[std.u64.saturating_sub(previous.len(), CONTEXT)..] {
+            text.push("\n${pair.english}")
+        }
+    }
+    if !terms.is_empty() {
+        text.push("\n\nReference the following translations:")
+        for term in terms {
+            text.push("\n${term.russian} translates to ${term.english}")
+        }
+    }
+    text.push("\n\nPlease translate the following text into English, taking the provided background information into consideration. Only output the translated result without any additional explanation.\n\n[Source Text]\n")
+    text.push(russian_text)
+    [Message { role: .User, content: text }]
+}

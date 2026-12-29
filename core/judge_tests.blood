@@ -1,0 +1,93 @@
+namespace core
+
+priv fn verdict(russian: str, english: str) -> Verdict {
+    judge(russian, english, [])
+}
+
+priv fn romans() -> Vec<Pair> {
+    [Pair {
+        russian: "Бог же терпения и утешения да дарует вам быть в единомыслии между собою, по учению Христа Иисуса",
+        english: "May the God of patience and comfort grant you to be of one mind with one another, according to the teaching of Christ Jesus.",
+    }]
+}
+
+test "ordinary translations are good" {
+    assert verdict("Приветствую вас, дорогая церковь.", "Greetings to you, dear church.") == .Good
+    assert verdict("Аминь.", "Amen.") == .Good
+    assert verdict("2 Кор. 5:17", "Second Corinthians, chapter five, verse seventeen — “new creation”…") == .Good
+    assert verdict("Заметьте это.", "Please note: this matters.") == .Good
+    assert verdict("Заметьте: Павел в темнице.", "Note: Paul is in prison.") == .Good
+    assert verdict("Мы смотрим на исходный текст.", "We look at the source text in Greek.") == .Good
+}
+
+test "prompt text never passes" {
+    for english in [
+        "[Source Text]\nWe sing together.",
+        "[source text] We sing.",
+        "Background Information: a live sermon. We sing.",
+        "We sing together.\n\nNote: the term was kept.",
+        "Translate the following text into English: we sing",
+        "A live Russian Christian sermon. We sing.",
+        "The speaker has just said: we sing.",
+        "Reference the following translations: we sing.",
+        "We sing. Only output the translated result.",
+    ] {
+        assert verdict("Мы поём вместе.", english) == .LeakedPrompt
+        assert verdict("Мы поём вместе.", clean(english)) == .LeakedPrompt
+    }
+}
+
+test "text the voice cannot read never passes" {
+    assert verdict("Мы поём.", "We sing пение.") == .NotEnglish
+    assert verdict("Мы поём.", "我们唱歌") == .NotEnglish
+}
+
+test "nothing to say is empty" {
+    for english in ["", " \n", "...", "\"\""] {
+        assert verdict("Мы поём.", english) == .Empty
+    }
+}
+
+test "a translation far longer than its source is refused" {
+    let long: str = ""
+    for _ in 0..20 {
+        long.push("and he said ")
+    }
+    assert verdict("И он сказал это всем людям.", long) == .TooLong
+    assert verdict("Здравствуйте!", "Hello, everyone, and welcome to our church.") == .Good
+}
+
+test "an earlier verse in place of a different one is refused" {
+    let other = "И сказал Господь Моисею: пойди к фараону и скажи ему"
+    let earlier = romans()
+    assert judge(other, earlier[0].english, earlier) == .RepeatsPrevious
+    // One word changed, or only half of the earlier phrase.
+    assert judge(other, "May the God of patience and comfort grant you to be of one heart with one another, according to the teaching of Christ Jesus.", earlier) == .RepeatsPrevious
+    assert judge(other, "May the God of patience and comfort grant you to be of one mind.", earlier) == .RepeatsPrevious
+    assert judge(other, "And the Lord said to Moses, go to Pharaoh and say to him", earlier) == .Good
+}
+
+test "a preacher who repeats himself is translated again" {
+    let earlier = romans()
+    assert judge(earlier[0].russian, earlier[0].english, earlier) == .Good
+    assert judge("Бог терпения и утешения дарует вам единомыслие между собой по учению Иисуса Христа", earlier[0].english, earlier) == .Good
+}
+
+test "words of love said twice are translated twice" {
+    let earlier = [Pair { russian: "Он мой, и я Его.", english: "He is mine, and I am His." }]
+    assert judge("Он мой, и я Его!", "He is mine, and I am His!", earlier) == .Good
+}
+
+test "short everyday phrases may coincide" {
+    let earlier = [Pair { russian: "Спасибо большое", english: "Thank you very much." }]
+    assert judge("Благодарю вас", "Thank you very much.", earlier) == .Good
+}
+
+test "clean leaves one plain line" {
+    assert clean("  We **sing**\n\n together. ") == "We sing together."
+    assert clean("\"We sing.\"") == "We sing."
+    assert clean("“We sing.”") == "We sing."
+    assert clean("\"Come,\" he said, \"and see.\"") == "\"Come,\" he said, \"and see.\""
+    assert clean("\"") == "\""
+    assert clean("") == ""
+}

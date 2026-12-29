@@ -1,0 +1,88 @@
+namespace app
+
+priv fn saved(at_ms: u64, russian: str, english: str, problem: str) -> str {
+    """
+    {"id":1,"russian":"$russian","english":"$english","verdict":"Verdict.Good","retried":false,"terms":["a = b"],"times":{"id":1,"spoken_start_ms":$at_ms,"spoken_end_ms":${at_ms + 4000},"heard_ms":0},"cut_ms":1,"rate":1.0,"problem":"$problem"}
+
+    """
+}
+
+priv fn write_service(folder: str, phrases: [u8], summary: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/services/$folder")?
+    std.sys.Fs.write_atomic("/services/$folder/phrases.jsonl", phrases)?
+    if !summary.is_empty() { std.sys.write_text("/services/$folder/summary.json", summary)? }
+}
+
+test "past services are listed newest first, also after a crash" {
+    provide { std.sys.MemFs } {
+        assert list_services("/services")?.is_empty()
+        let two = "${saved(0, "Мир вам.", "Peace to you.", "")}${saved(5000, "", "", "no words")}${saved(9000, "Аминь.", "Amen.", "")}"
+        write_service("2026-12-20 10-00-00", two, r#"{"recording_ms":3120000,"phrases":812,"spoken":800}"#)?
+        write_service("2026-12-27 10-00-05", two, "")?
+        write_service("2026-12-27 18-30-00", two, r#"{"recording_ms":31"#)?
+        write_service("2026-12-28 10-00-00", "", "")?
+        std.sys.Fs.make_dir_all("/services/2026-12-28 11-00-00")?
+        std.sys.write_text("/services/.DS_Store", "x")?
+        let past = list_services("/services")?
+        assert [p.folder.clone() for p in past] == ["2026-12-28 10-00-00", "2026-12-27 18-30-00", "2026-12-27 10-00-05", "2026-12-20 10-00-00"]
+        assert [p.phrases for p in past] == [0, 2, 2, 812]
+        assert [p.length_ms for p in past] == [0, 13_000, 13_000, 3_120_000]
+        assert past[3].title() == "Sunday, December 20, 2026, 10:00" && past[3].detail() == "52 min, 812 phrases"
+        assert past[0].detail() == "Under 1 min, 0 phrases"
+    }
+}
+
+test "a transcript hides refused English and survives a last line cut inside a letter" {
+    provide { std.sys.MemFs } {
+        let file = std.bytes.of_str("${saved(61_000, "Мир вам.", "Peace to you.", "")}${saved(65_000, "Стих.", "A wrong verse.", "refused: RepeatsPrevious")}${saved(70_000, "", "", "no words")}{\"id\":4,\"russian\":\"")
+        file.push(0xd0)
+        write_service("a", file, "")?
+        let lines = read_service("/services/a")?
+        assert lines.len() == 2
+        assert lines[0].time_text() == "1:01" && lines[0].russian == "Мир вам." && lines[0].english_text() == "Peace to you."
+        assert !lines[1].spoken && !lines[1].english_text().contains("verse")
+    }
+}
+
+test "folder names and titles agree, and a renamed folder keeps its name" {
+    let at = std.time.utc(std.time.parse_rfc3339("2026-01-04T09:05:07Z")?)
+    assert folder_name(at) == "2026-01-04 09-05-07"
+    assert title_of(folder_name(at)) == "Sunday, January 4, 2026, 09:05"
+    for name in ["Рождество 2026", "2026-13-40 99-00-00", "x", ""] {
+        assert title_of(name) == name
+    }
+}
+
+test "lengths and times read naturally" {
+    assert PastService { folder: "", length_ms: 5_460_000, phrases: 1 }.detail() == "1 h 31 min, 1 phrase"
+    assert clock_text(0) == "0:00" && clock_text(599_999) == "9:59" && clock_text(3_600_000) == "1:00:00" && clock_text(10_805_000) == "3:00:05"
+}
+
+test "a folder name cannot break out of the Windows command" {
+    let command = trash_command(.Windows, "C:\\it's $$HOME")
+    assert command[3].contains("DeleteDirectory('C:\\it''s $$HOME', 'OnlyErrorDialogs', 'SendToRecycleBin')")
+    assert trash_command(.MacOs, "/a b") == ["/usr/bin/trash", "-s", "/a b"]
+}
+
+@target(os: "macos")
+test "a service that is not there cannot be moved to the Trash" {
+    provide { std.sys.Host } {
+        let moved: Option<()> = try trash_service("/nowhere/2026-12-27 10-00-00")
+        assert moved.is_none()
+    }
+}
+
+test "missing files are named without their folders, and character voices are left out" {
+    provide { std.sys.MemFs } {
+        let bad = find_models("/models", ["/opt/llama-server", "/models/big.gguf"], "big.gguf")
+        assert bad.missing == ["llama-server", "big.gguf"] && bad.translation == "" && bad.voices == [DEFAULT_VOICE]
+        let voices = "/models/phonon-coreml/phonon-31m-en/voices"
+        std.sys.Fs.make_dir_all(voices)?
+        for voice in ["Reuben", "Hadley", "Grub the Ogre", "default", "Azgorath", "Alfie"] {
+            std.sys.write_text("$voices/$voice.safetensors", "")?
+        }
+        let all = find_models("/models", [], "big.gguf")
+        assert all.missing.is_empty() && all.translation == "big.gguf"
+        assert all.voices == ["default", "Alfie", "Hadley"] && voice_label(all.voices[0]) == "Reuben"
+    }
+}

@@ -1,0 +1,105 @@
+/// English speech from Phonon, and a way to play it slightly faster at the same pitch.
+namespace voice
+
+/// The rate of every sample this package returns, in Hz.
+pub const SAMPLE_RATE: u32 = 24000
+
+/// A steady, unhurried British man (`Reuben` in the Phonon catalog). Both the Mac bundle and the
+/// Windows checkpoint carry him under this name; any other voice needs its own file on Windows.
+pub const DEFAULT_VOICE: str = "default"
+
+/// Why Phonon could not load or speak, in its own words.
+@derive(Show)
+pub struct Error {
+    pub reason: str
+}
+
+/// One spoken phrase: 24 kHz mono samples in [-1, 1], with about 0.12 s of silence after the last
+/// sound. Both times run from the call to `speak`.
+pub struct Spoken {
+    pub samples: Vec<f32>
+    pub first_audio_ms: f64
+    pub total_ms: f64
+}
+
+/// A loaded Phonon model speaking in one voice. Loading is slow, so keep one for the whole sermon.
+pub linear struct Speaker {
+    priv handle: std.ffi.MutPtr<u8>
+}
+
+/// The calls into `voice_shim.c`. Private, so other packages reach C only through `Speaker`.
+pub shareable extern service Native {
+    priv fn open(dir: std.ffi.CStr, voice: std.ffi.CStr, mut error: [u8]) -> Option<std.ffi.MutPtr<u8>> = "sermon_voice_open"
+    priv fn speak(handle: std.ffi.MutPtr<u8>, text: std.ffi.CStr, mut first_audio_ms: f64, mut total_ms: f64, mut error: [u8]) -> i64 = "sermon_voice_speak"
+    priv fn take(handle: std.ffi.MutPtr<u8>, mut out: [f32]) = "sermon_voice_take"
+    priv fn close(handle: std.ffi.MutPtr<u8>) = "sermon_voice_close"
+}
+
+/// Loads the model in `model_dir` (a Core ML bundle on a Mac, a checkpoint folder on Windows) and
+/// picks `voice`, the name of a file in its `voices/`. On a Mac the first load ever also compiles
+/// the model into that folder, which must be writable.
+pub fn Speaker.open(model_dir: str, voice: str) -> Speaker needs { Native } fails { Error } {
+    let error: Vec<u8> = Vec.filled(512, 0)
+    provide { std.mem.Arena } {
+        let .Some(handle) = Native.open(c_text(model_dir)?, c_text(voice)?, mut error.items.slice_mut(0, 512)) else {
+            fail Error { reason: reason_in(error) }
+        }
+        Speaker { handle }
+    }
+}
+
+/// Speaks `text` and returns when all of it is ready. The same text always gives the same audio.
+pub fn Speaker.speak(mut s: Speaker, text: str) -> Spoken needs { Native } fails { Error } {
+    let error: Vec<u8> = Vec.filled(512, 0)
+    let first_audio_ms: f64 = 0.0
+    let total_ms: f64 = 0.0
+    let count = provide { std.mem.Arena } {
+        Native.speak(s.handle, c_text(text)?, mut first_audio_ms, mut total_ms, mut error.items.slice_mut(0, 512))
+    }
+    if count < 0 { fail Error { reason: reason_in(error) } }
+    let n = count.to_u64()
+    let samples: Vec<f32> = Vec.filled(n, 0.0)
+    if n > 0 { Native.take(s.handle, mut samples.items.slice_mut(0, n)) }
+    samples.truncate(spoken_len(samples))
+    Spoken { samples, first_audio_ms, total_ms }
+}
+
+/// 10 ms at 24 kHz.
+priv const WINDOW: u64 = 240
+priv const KEPT_SILENCE: u64 = 12 * WINDOW
+/// Mean square of -65 dB. Phonon's silence is about -80 dB; the end of a soft "s" or "f" is above
+/// -60 dB, and `KEPT_SILENCE` still follows it.
+priv const SILENCE: f32 = 3.2e-7
+
+/// How many samples to keep: Phonon ends every phrase with 0.6 to 0.8 s of silence, which would
+/// hold up the next phrase.
+priv fn spoken_len(samples: [f32]) -> u64 {
+    let end = samples.len()
+    while end > 0 {
+        let from = std.u64.saturating_sub(end, WINDOW)
+        let energy: f32 = 0.0
+        for x in samples[from..end] { energy += x * x }
+        if energy > SILENCE * (end - from).to_f32() { break }
+        end = from
+    }
+    if end == 0 { samples.len() } else { std.num.min(end + KEPT_SILENCE, samples.len()) }
+}
+
+/// Frees the model.
+pub fn Speaker.close(move s: Speaker) needs { Native } {
+    let Speaker { handle } = move s
+    Native.close(handle)
+}
+
+priv fn c_text(text: str) -> std.ffi.CStr needs { std.mem.Arena } fails { Error } {
+    try { std.ffi.CStr.from_str(text)? } catch {
+        std.Malformed { .. } => fail Error { reason: "text for Phonon has a NUL in it" }
+    }
+}
+
+priv fn reason_in(error: [u8]) -> str {
+    let end = for i in 0..error.len() {
+        if error[i] == 0 { break i }
+    } else { error.len() }
+    std.text.from_utf8_lossy(error[0..end])
+}

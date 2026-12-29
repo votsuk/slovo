@@ -1,0 +1,146 @@
+/// Past services, one folder each: `services/2026-12-27 10-00-00/`.
+namespace app
+
+pub struct PastService {
+    /// The folder's own name, not its path.
+    pub folder: str
+    pub length_ms: u64
+    pub phrases: u64
+}
+
+/// One phrase of a transcript, live or past.
+@derive(Eq, Show)
+pub struct Line {
+    pub at_ms: u64
+    pub russian: str
+    pub english: str
+    /// Whether the listeners heard it. English that was refused may be a wrong verse, so it is never shown.
+    pub spoken: bool
+}
+
+/// "2026-12-27 10-00-00": sorts by time, and Windows allows it.
+pub fn folder_name(at: std.time.DateTime) -> str { std.time.format_civil(at, "%Y-%m-%d %H-%M-%S") }
+
+/// "Sunday, December 27, 2026, 10:00". A folder that someone renamed keeps its name.
+pub fn title_of(folder: str) -> str {
+    let parts = folder.split(" ")
+    if parts.len() != 2 { return folder.clone() }
+    let at = std.time.parse_rfc3339("${parts[0]}T${parts[1].replace("-", ":")}Z") catch { std.Malformed { .. } => return folder.clone() }
+    let when = std.time.utc(at)
+    std.time.format_civil(when, "%A, %B ${when.date.day.to_u64()}, %Y, %H:%M")
+}
+
+pub fn PastService.title(p: PastService) -> str { title_of(p.folder) }
+
+/// "52 min, 812 phrases"
+pub fn PastService.detail(p: PastService) -> str {
+    let minutes = p.length_ms / 60_000
+    let length = if minutes == 0 { "Under 1 min" } else if minutes < 60 { "$minutes min" } else { "${minutes / 60} h ${minutes % 60} min" }
+    "$length, ${if p.phrases == 1 { "1 phrase" } else { "${p.phrases} phrases" }}"
+}
+
+/// "1:02:07", or "2:07" within the first hour.
+pub fn clock_text(ms: u64) -> str {
+    let seconds = ms / 1000
+    if seconds < 3600 { return "${seconds / 60}:${two_digits(seconds % 60)}" }
+    "${seconds / 3600}:${two_digits(seconds / 60 % 60)}:${two_digits(seconds % 60)}"
+}
+
+priv fn two_digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+pub fn Line.time_text(l: Line) -> str { clock_text(l.at_ms) }
+
+/// What to show under the Russian.
+pub fn Line.english_text(l: Line) -> str {
+    if l.spoken { l.english.clone() } else { "Not translated. Listeners heard nothing here." }
+}
+
+/// The part of `summary.json` that the list shows.
+@derive(std.Json, Copy)
+priv struct Totals {
+    recording_ms: u64
+    phrases: u64
+}
+
+/// The part of a line of `phrases.jsonl` that the window shows.
+@derive(std.Json)
+priv struct Saved {
+    russian: str
+    english: str
+    problem: str
+    times: SavedTimes
+}
+
+@derive(std.Json, Copy)
+priv struct SavedTimes {
+    spoken_start_ms: u64
+    spoken_end_ms: u64
+}
+
+/// The newest first. A service that wrote nothing is left out.
+pub fn list_services(services: str) -> Vec<PastService> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(services)? { return [] }
+    let found: Vec<PastService> = []
+    for entry in std.sys.Fs.list(services)? {
+        let path = "$services/${entry.name}"
+        if entry.kind is .Dir && (std.sys.Fs.exists("$path/phrases.jsonl") ?? false) {
+            let (length_ms, phrases) = totals(path)
+            found.push(PastService { folder: entry.name.clone(), length_ms, phrases })
+        }
+    }
+    found.sort_by { a, b => b.folder.cmp(a.folder) }
+    found
+}
+
+/// A service that crashed may have no summary, or half of one, so then its phrases are counted.
+priv fn totals(path: str) -> (u64, u64) needs { std.sys.Fs } {
+    try {
+        let t = std.json.decode<Totals>(std.sys.Fs.read_text("$path/summary.json")?)?
+        (t.recording_ms, t.phrases)
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => {
+            let saved = saved_phrases(path) ?? []
+            (if saved.is_empty() { 0 } else { saved[saved.len() - 1].times.spoken_end_ms }, saved.len())
+        }
+    }
+}
+
+/// The transcript of the service in the folder `path`.
+pub fn read_service(path: str) -> Vec<Line> needs { std.sys.Fs } fails { std.sys.IoError } {
+    [Line {
+        at_ms: s.times.spoken_start_ms,
+        russian: s.russian.clone(),
+        english: s.english.clone(),
+        spoken: s.problem.is_empty(),
+    } for s in saved_phrases(path)?]
+}
+
+/// Skips coughs and music, which have no words, and a last line that a crash cut off, even in the
+/// middle of a letter.
+priv fn saved_phrases(path: str) -> Vec<Saved> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = std.text.from_utf8_lossy(std.sys.Fs.read("$path/phrases.jsonl")?)
+    let saved: Vec<Saved> = []
+    for line in text.lines() {
+        if (try std.json.decode<Saved>(line)).ok() is .Some(s) && !s.russian.is_empty() { saved.push(s.clone()) }
+    }
+    saved
+}
+
+/// Moves a service to the Trash, or the Recycle Bin, from where it can be put back.
+pub fn trash_service(path: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = std.sys.Process.run(std.sys.argv_command(trash_command(std.os.target(), path)))?
+}
+
+/// Only the system itself knows how to put something in its trash.
+priv fn trash_command(os: std.os.Os, path: str) -> Vec<str> {
+    if os is .Windows {
+        let quoted = path.replace("'", "''")
+        return [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "$$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('$quoted', 'OnlyErrorDialogs', 'SendToRecycleBin')",
+        ]
+    }
+    ["/usr/bin/trash", "-s", path.clone()]
+}

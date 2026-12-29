@@ -1,0 +1,13 @@
+/// The sermon test: plays a recording at real speed through every engine and writes the results.
+Package {
+    name: "trial"
+    entry: "trial.main"
+    deps: [
+        Dep { name: "core", caps: [] }
+        Dep { name: "speech", allow_ffi: true, caps: [] }
+        Dep { name: "voice", allow_ffi: true, caps: [] }
+        Dep { name: "sound", allow_ffi: true, caps: [] }
+        Dep { name: "service", allow_ffi: true, caps: [.Fs, .Net, .Process, .Clock, .Env, .Scheduler] }
+    ]
+    caps: [.Fs, .Net, .Process, .Clock, .Stdio, .Env, .Scheduler]
+}

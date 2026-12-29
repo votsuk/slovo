@@ -1,0 +1,183 @@
+namespace app.look_tests
+
+@derive(Copy, Eq)
+priv enum Msg { Toggle, Pick { at: u64 }, Cancel, Act, Under }
+
+@derive(Copy)
+priv struct Desk { open: bool = false, asking: bool = false, picked: u64 = 0, acted: u64 = 0, under: u64 = 0 }
+
+priv fn draw(s: Desk, mut v: ui.View<Msg>) {
+    app.window(mut v) { mut v =>
+        app.frame(mut v, |mut v| app.nav_item(mut v, "Live", .Live, true, .Under), |mut _v| {}, |mut v| {
+            app.page_header(mut v, "Audio") { mut _v => }
+            app.page_body(mut v) { mut v =>
+                app.card(mut v, "card") { mut v =>
+                    app.row(mut v, "device", .Audio, "Microphone", "") { mut v =>
+                        app.select(mut v, "pick", "Microphone", ["Built in", "Mixer", "Headset"], .Some(s.picked), if s.open { .Some(.Down) } else { .None }, .Toggle, |at| .Pick { at })
+                    }
+                    app.divider(mut v)
+                    app.row(mut v, "sound", .Speaker, "English sound", "") { mut v => app.switch(mut v, "on", "English sound", true, .Under) }
+                }
+            }
+        })
+        if s.asking { app.confirm(mut v, "Delete it?", "It goes to the Trash.", "Delete", .Cancel, .Act) }
+    }
+}
+
+priv fn on(mut s: Desk, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Toggle => s.open = !s.open
+        .Pick { at } => { s.picked = at; s.open = false }
+        .Cancel => s.asking = false
+        .Act => { s.acted += 1; s.asking = false }
+        .Under => s.under += 1
+    }
+    move cmds
+}
+
+priv struct Bench { scene: ui.Scene<Msg>, shell: ui.FakeShell, desk: Desk }
+
+priv fn bench(desk: Desk) -> Bench {
+    let b = Bench { scene: ui.Scene.open<Msg>(256, app.MIN_WIDTH, app.MIN_HEIGHT), shell: ui.FakeShell {}, desk }
+    b.scene.prefer(.Instant)
+    b.step()
+    move b
+}
+
+priv fn Bench.step(mut b: Bench) { let _ = b.scene.step_with(b.desk, mut b.shell, ui.OutlineText {}, draw) }
+
+priv fn Bench.click(mut b: Bench, x: f32, y: f32) {
+    b.scene.input_with(mut b.desk, .Down { x, y }, draw, on)
+    b.scene.input_with(mut b.desk, .Up { x, y }, draw, on)
+    b.step()
+}
+
+priv fn Bench.key(mut b: Bench, key: ui.KeyIn) { b.scene.input_with(mut b.desk, .Key { key }, draw, on); b.step() }
+
+/// What a screen reader calls `spoken`.
+priv fn Bench.find(b: Bench, spoken: str) -> ui.Id needs { std.test.Asserts } {
+    for id in b.scene.slab.v.decl.id { if b.scene.a11y.speak(id) == spoken { return id } }
+    std.test.fail_msg("no ${spoken} in:\n${b.spoken()}")
+    ui.Id.none()
+}
+
+priv fn Bench.spoken(b: Bench) -> str {
+    std.text.join([b.scene.a11y.speak(id) for id in b.scene.slab.v.decl.id if b.scene.a11y.node(id) is .Some(_)], "\n")
+}
+
+priv fn Bench.press(mut b: Bench, spoken: str) needs { std.test.Asserts } {
+    let .Some(at) = b.scene.rect_of(b.find(spoken)) else { return }
+    b.click(at.x + at.w / 2.0, at.y + at.h / 2.0)
+}
+
+priv const SCENES: [app.look_gallery.Scene; 6] = [.Settings, .Live, .Parts, .Menu, .Asking, .Empty]
+
+priv fn shown(scene: app.look_gallery.Scene, w: f32, h: f32) -> ui.Scene<app.look_gallery.Msg> {
+    let s = ui.Scene.open<app.look_gallery.Msg>(256, w, h)
+    s.prefer(.Instant)
+    let shell = ui.FakeShell {}
+    let _ = s.step_with(scene, mut shell, ui.OutlineText {}, app.look_gallery.draw)
+    move s
+}
+
+test "everything that can be clicked has a name, the keyboard reaches it and shows a ring there" {
+    for scene in SCENES {
+        let s = shown(scene, 982.0, 1000.0)
+        let decl = s.slab.v.decl
+        let named: u64 = 0
+        for i in 0..decl.len() {
+            if decl.msg[i] is .None { continue }
+            let .Some(sem) = s.a11y.node(decl.id[i]) else { continue }
+            assert sem.label_len > 0
+            assert rings(s, decl.id[i])
+            named += 1
+        }
+        assert named >= (if scene is .Asking { 2u64 } else { 5u64 })
+    }
+}
+
+priv fn rings(s: ui.Scene<app.look_gallery.Msg>, id: ui.Id) -> bool {
+    for st in s.slab.shown.style { if st.focus_for == id { return true } }
+    false
+}
+
+test "nothing overlaps, spills or is too small to hit, from the smallest window to a full screen" {
+    for scene in SCENES {
+        for (w, h) in [(app.MIN_WIDTH, app.MIN_HEIGHT), (1920.0, 1080.0)] {
+            let found = ui.lint_layout(shown(scene, w, h), ui.LayoutLintConfig {})
+            for f in found { std.test.fail_msg("${f.rule.slug()} at ${f.rect.x},${f.rect.y} ${f.rect.w}x${f.rect.h}: ${f.detail}") }
+        }
+    }
+}
+
+test "words are readable on everything they are drawn on" {
+    let grounds = [app.SIDEBAR, app.BACKGROUND, app.CARD, app.RAISED, app.SELECTED, app.EDGE]
+    for ground in grounds { for ink in [app.TEXT, app.MUTED] { assert contrast(ink, ground) >= 4.5 } }
+    for tone in [app.Tone.Info, .Good, .Warning, .Danger] {
+        assert contrast(app.TEXT, tone.fill()) >= 4.5
+        assert contrast(tone.ink(), tone.fill()) >= 4.5
+    }
+    for kind in [app.ButtonKind.Plain, .Primary, .Danger] {
+        let (fill, _, ink) = kind.colors()
+        assert contrast(ink, fill) >= 4.5
+    }
+    assert contrast(app.DIM, app.CARD) >= 3.0
+}
+
+priv fn contrast(a: ui.Color, b: ui.Color) -> f64 {
+    color.contrast_ratio(color.Rgb.new(a.r, a.g, a.b), color.Rgb.new(b.r, b.g, b.b))
+}
+
+test "every icon draws inside its square" {
+    for one in app.ICONS {
+        let path = svg.path_buf_new(32)
+        let data = std.bytes.of_str(one.path())
+        svg.parse_path_d(data.view_of(), svg.Span { start: 0, end: data.len() }, mut path)
+        let box = svg.path_bbox(path)
+        assert box.valid
+        assert box.min_x >= 1.0 && box.min_y >= 1.0 && box.max_x <= 23.0 && box.max_y <= 23.0
+        assert box.max_x - box.min_x >= 4.0 && box.max_y - box.min_y >= 4.0
+    }
+}
+
+test "a menu opens without moving its row, picks what was clicked, and closes on Escape or a click elsewhere" {
+    let b = bench(Desk {})
+    let control = b.find("Microphone, button, Built in")
+    let closed = b.scene.rect_of(control)
+    b.press("Microphone, button, Built in")
+    assert b.desk.open
+    assert closed is .Some(_) && b.scene.rect_of(control) == closed
+    b.press("Headset, button")
+    assert b.desk.picked == 2 && !b.desk.open
+    b.desk.open = true; b.scene.invalidate(); b.step()
+    b.key(.Escape)
+    assert !b.desk.open
+    b.desk.open = true; b.scene.invalidate(); b.step()
+    b.click(500.0, 500.0)
+    assert !b.desk.open && b.desk.picked == 2
+}
+
+test "a question keeps clicks and keys off the window under it, and only its red button acts" {
+    let b = bench(Desk { asking: true })
+    b.click(100.0, 56.0)
+    assert !b.desk.asking && b.desk.under == 0 && b.desk.acted == 0
+    b.desk.asking = true; b.scene.invalidate(); b.step()
+    b.key(.Escape)
+    assert !b.desk.asking && b.desk.acted == 0
+    b.desk.asking = true; b.scene.invalidate(); b.step()
+    for _ in 0..5u64 {
+        b.key(.Tab)
+        let spoken = b.scene.a11y.speak(b.scene.focused())
+        assert spoken == "Close, button" || spoken == "Cancel, button" || spoken == "Delete, button"
+    }
+    b.press("Delete, button")
+    assert !b.desk.asking && b.desk.acted == 1 && b.desk.under == 0
+}
+
+test "the meter is empty in silence, full at the loudest, and quiet speech still shows" {
+    assert app.loudness(0.0) == 0.0 && app.loudness(std.f32.NAN) == 0.0
+    assert app.loudness(1.0) == 1.0 && app.loudness(4.0) == 1.0
+    let quiet = app.loudness(0.01)
+    let good = app.loudness(0.25)
+    assert quiet > 0.3 && quiet < 0.4 && good > 0.75 && good < 0.85
+}

@@ -1,0 +1,608 @@
+/// Everything the window knows, and what each click and each event of the service does to it.
+/// Nothing here draws, waits or touches a file, so every rule can be tested.
+namespace app
+
+@derive(Copy, Eq, Show)
+pub enum Screen {
+    Live
+    Audio
+    Languages
+    Vocabulary
+    History
+}
+
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    Ready
+    Loading
+    Live
+    Stopping
+}
+
+/// A question that must be answered before anything is lost.
+@derive(Eq, Show)
+pub enum Dialog {
+    Leave
+    RestoreTerms
+    DeleteService { folder: str }
+}
+
+/// The menus, of which one at most is open.
+@derive(Copy, Eq, Show)
+pub enum Menu {
+    Input
+    Channel
+    Output
+    Voice
+}
+
+/// Something `main` tried for an `Ask` and could not do.
+@derive(Copy, Eq, Show)
+pub enum Failure {
+    SaveSettings
+    ListServices
+    ReadService
+    ShowFolder
+    TrashService
+    PickRecording
+    /// The recording needs ffmpeg, which is not there.
+    FindConverter
+    ConvertRecording
+}
+
+pub enum Msg {
+    // From main.
+    /// The time, always, about 4 times a second or more often. Sent before the events that came with
+    /// it. `now_ms` never goes back; `clock` is the local time.
+    Tick { now_ms: u64, clock: std.time.DateTime }
+    Service { event: service.Event }
+    Devices { inputs: Vec<sound.Device>, outputs: Vec<sound.Device>, access: sound.Access = .Allowed }
+    ModelsFound { models: Models }
+    ServicesListed { services: Vec<PastService> }
+    ServiceRead { folder: str, lines: Vec<Line> }
+    ServiceTrashed { folder: str }
+    RecordingPicked { path: str }
+    /// `path` is what can be played of the recording `picked`.
+    RecordingConverted { picked: str, path: str }
+    Failed { what: Failure }
+    // Clicks.
+    Show { screen: Screen }
+    Start
+    Stop
+    Mute { muted: bool }
+    /// Takes away the message whose `Strip.what` this is.
+    Dismiss { what: str }
+    CloseWindow
+    Yes
+    No
+    /// Opens a menu, or closes it when it is open. Every choice closes it too.
+    ToggleMenu { menu: Menu }
+    UseInput { device: Chosen }
+    UseChannel { channel: u64 }
+    PickRecording
+    UseOutput { device: Option<Chosen> }
+    UseVoice { voice: str }
+    AddTerm
+    EditTerm { russian: str }
+    TypeRussian { text: str }
+    TypeEnglish { text: str }
+    SaveTerm
+    CancelTerm
+    DeleteTerm { russian: str }
+    RestoreTerms
+    OpenService { folder: str }
+    CloseService
+    ShowService { folder: str }
+    DeleteService { folder: str }
+}
+
+/// What `main` must do. Folders are names inside `services/`.
+pub enum Ask {
+    /// Answered with `Msg.Devices` and `Msg.ModelsFound`. Comes every few seconds while nothing
+    /// runs, so whatever kept Start from working goes away once it is put right.
+    LookAround
+    Start { folder: str, source: service.Source, output_id: Option<str>, glossary: Vec<core.Term>, voice: str, muted: bool }
+    Stop
+    Mute { muted: bool }
+    /// Write `State.settings`.
+    Save
+    /// Show the file dialog, then send `Msg.RecordingPicked` unless it was canceled.
+    PickRecording
+    /// Answered with `Msg.RecordingConverted`.
+    ConvertRecording { picked: str }
+    /// Answered with `Msg.ServicesListed`.
+    ListServices
+    /// Answered with `Msg.ServiceRead`.
+    ReadService { folder: str }
+    ShowFolder { folder: str }
+    /// Answered with `Msg.ServiceTrashed`.
+    TrashService { folder: str }
+    /// Put the keyboard there, which also brings it into view.
+    Focus { spot: Spot }
+    /// Close the window. Nothing is running any more.
+    Quit
+}
+
+/// Something on the screen that the next key is meant for.
+@derive(Copy, Eq, Show)
+pub enum Spot {
+    /// The fields of the vocabulary entry being written, in row `at` or on top for a new one.
+    Russian { at: Option<u64> }
+    English { at: Option<u64> }
+    /// Choice `at` of an open menu.
+    Choice { menu: Menu, at: u64 }
+}
+
+/// A vocabulary entry being written.
+pub struct Draft {
+    /// The Russian it had before; "" for a new entry.
+    pub was: str
+    pub russian: str
+    pub english: str
+    /// Someone pressed Save, so from now on say what is wrong.
+    priv tried: bool = false
+}
+
+pub struct Opened {
+    pub folder: str
+    pub lines: Vec<Line>
+    priv read: bool
+}
+
+/// Where a message at the top comes from, which decides when it goes away.
+@derive(Copy, Eq)
+priv enum Origin {
+    /// The running service. Gone when it is solved, or when the service ends.
+    Running
+    /// The end of a service. Gone when the next one starts.
+    Ended
+    /// The app itself. Stays until dismissed.
+    App
+}
+
+priv struct Problem {
+    origin: Origin
+    /// Only of the running service.
+    about: Option<service.About> = .None
+    tone: Tone = .Warning
+    what: str
+    advice: str = ""
+    at_ms: u64 = 0
+    dismissed: bool = false
+}
+
+/// A button whose second click within a moment is a double click, not a wish.
+@derive(Copy, Eq)
+priv enum Button {
+    StartStop
+    Mute
+    DeleteTerm
+}
+
+pub struct State {
+    pub screen: Screen = .Live
+    pub phase: Phase = .Ready
+    pub settings: Settings
+    /// A recording for a rehearsal, used in place of the microphone; "" when there is none.
+    pub recording: str = ""
+    /// The recording that is being converted; "" when none is.
+    pub converting: str = ""
+    pub muted: bool = false
+    /// The service that runs, or the last one until the next begins. The newest is last.
+    pub transcript: Vec<Line> = []
+    pub draft: Option<Draft> = .None
+    pub past: Vec<PastService> = []
+    pub opened: Option<Opened> = .None
+    pub dialog: Option<Dialog> = .None
+    pub menu: Option<Menu> = .None
+    priv now_ms: u64 = 0
+    priv clock: Option<std.time.DateTime> = .None
+    priv looked_ms: Option<u64> = .None
+    /// `.None` until `main` has looked.
+    priv models: Option<Models> = .None
+    priv inputs: Option<Vec<sound.Device>> = .None
+    priv outputs: Vec<sound.Device> = []
+    /// Whether macOS lets the app use the microphone.
+    priv access: sound.Access = .Allowed
+    priv problems: Vec<Problem> = []
+    priv pressed: Option<(Button, u64)> = .None
+    /// The folder of the service that runs.
+    priv running: str = ""
+    priv leaving: bool = false
+    priv loading: str = ""
+    priv began_ms: Option<u64> = .None
+    priv length_ms: u64 = 0
+    priv delays: Vec<u64> = []
+    priv ear: Ear = Ear {}
+}
+
+pub fn State.new(move loaded: Loaded) -> State {
+    let s = State { settings: loaded.settings.clone() }
+    if !loaded.kept_as.is_empty() {
+        s.report(Problem {
+            origin: .App,
+            what: "Your settings could not be read, so the original ones are in use.",
+            advice: "Check Audio and Vocabulary before you start. The old file is kept as ${loaded.kept_as}.",
+        })
+    }
+    s
+}
+
+priv const LOOK_EVERY_MS: u64 = 3000
+priv const DOUBLE_CLICK_MS: u64 = 600
+/// How many phrases the typical delay is taken from.
+priv const RECENT: u64 = 20
+
+/// Applies `msg` and says what `main` must do now. A click that makes no sense at the moment does
+/// nothing.
+pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
+    match move msg {
+        .Tick { now_ms, clock } => return s.tick(now_ms, clock)
+        .Service { event } => return s.hear_from_service(move event)
+        .Devices { inputs, outputs, access } => {
+            s.inputs = .Some(inputs)
+            s.outputs = outputs
+            s.access = access
+        }
+        .ModelsFound { models } => { s.models = .Some(models) }
+        .ServicesListed { services } => {
+            s.past = services
+            // The one that is being written now can be neither read nor deleted.
+            if s.phase != .Ready {
+                let running = s.running.clone()
+                s.past.retain { p => p.folder != running }
+            }
+        }
+        .ServiceRead { folder, lines } => {
+            if s.is_open(folder) { s.opened = .Some(Opened { folder, lines, read: true }) }
+        }
+        .ServiceTrashed { folder } => {
+            s.past.retain { p => p.folder != folder }
+            if s.is_open(folder) { s.opened = .None }
+        }
+        .RecordingPicked { path } => {
+            if s.can_change_sound() {
+                s.converting = ""
+                if can_play(path) { s.recording = path } else {
+                    s.converting = path.clone()
+                    return [.ConvertRecording(path)]
+                }
+            }
+        }
+        .RecordingConverted { picked, path } => {
+            // Something else may have been chosen meanwhile.
+            if picked == s.converting && s.can_change_sound() {
+                s.recording = path
+                s.converting = ""
+            }
+        }
+        .Failed { what } => {
+            if what is .ReadService { s.opened = .None }
+            if what is .FindConverter | .ConvertRecording { s.converting = "" }
+            s.report(failure(what))
+        }
+        .Show { screen } => {
+            s.screen = screen
+            s.opened = .None
+            s.menu = .None
+            if screen is .History { return [.ListServices] }
+        }
+        .Start => return s.start()
+        .Stop => {
+            if s.is_stoppable() && !s.is_double_click(.StartStop) { return s.stop() }
+        }
+        .Mute { muted } => {
+            if muted != s.muted && !s.is_double_click(.Mute) {
+                s.muted = muted
+                if s.phase != .Ready { return [.Mute(muted)] }
+            }
+        }
+        .Dismiss { what } => {
+            for p in mut s.problems {
+                if p.what == what { p.dismissed = true }
+            }
+        }
+        .CloseWindow => match s.phase {
+            .Ready => return s.quit()
+            .Stopping => { s.leaving = true }
+            _ => { s.dialog = .Some(.Leave) }
+        }
+        .Yes => return s.confirmed()
+        .No => { s.dialog = .None }
+        .ToggleMenu { menu } => {
+            s.menu = if s.menu == .Some(menu) || !s.can_change_sound() { .None } else { .Some(menu) }
+            if s.menu.is_some() {
+                let choices = s.choices(menu)
+                for i in 0..choices.len() {
+                    if choices[i].chosen { return [.Focus(.Choice { menu, at: i })] }
+                }
+            }
+        }
+        .UseInput { device } => {
+            s.menu = .None
+            if s.can_change_sound() {
+                s.recording = ""
+                s.converting = ""
+                if device != s.settings.input {
+                    s.settings.input = device
+                    s.settings.channel = 1
+                    return [.Save]
+                }
+            }
+        }
+        .UseChannel { channel } => {
+            s.menu = .None
+            if s.can_change_sound() && channel >= 1 && channel <= s.channels() && channel != s.settings.channel {
+                s.settings.channel = channel
+                return [.Save]
+            }
+        }
+        .PickRecording => {
+            if s.can_change_sound() { return [.PickRecording] }
+        }
+        .UseOutput { device } => {
+            s.menu = .None
+            if s.can_change_sound() && device != s.settings.output {
+                s.settings.output = device
+                return [.Save]
+            }
+        }
+        .UseVoice { voice } => {
+            s.menu = .None
+            if s.can_change_sound() && voice != s.settings.voice {
+                s.settings.voice = voice
+                return [.Save]
+            }
+        }
+        .OpenService { folder } => {
+            if s.has_past(folder) && !s.is_open(folder) {
+                s.opened = .Some(Opened { folder: folder.clone(), lines: [], read: false })
+                return [.ReadService(folder)]
+            }
+        }
+        .CloseService => { s.opened = .None }
+        .ShowService { folder } => {
+            if s.has_past(folder) { return [.ShowFolder(folder)] }
+        }
+        .DeleteService { folder } => {
+            if s.has_past(folder) { s.dialog = .Some(.DeleteService(folder)) }
+        }
+        term => return s.edit_terms(move term)
+    }
+    []
+}
+
+priv fn State.tick(mut s: State, now_ms: u64, clock: std.time.DateTime) -> Vec<Ask> {
+    s.now_ms = std.num.max(s.now_ms, now_ms)
+    s.clock = .Some(clock)
+    if s.began_ms is .Some(began) { s.length_ms = s.now_ms - began }
+    let due = if s.looked_ms is .Some(at) { s.now_ms - at >= LOOK_EVERY_MS } else { true }
+    if s.phase != .Ready || !due { return [] }
+    s.looked_ms = .Some(s.now_ms)
+    [.LookAround]
+}
+
+priv fn State.hear_from_service(mut s: State, move event: service.Event) -> Vec<Ask> {
+    if s.phase is .Ready { return [] }
+    match move event {
+        .Loading { what } => { s.loading = what }
+        .Listening => {
+            // Stop may have been pressed just before.
+            if s.phase is .Loading {
+                s.phase = .Live
+                s.began_ms = .Some(s.now_ms)
+                s.ear = new_ear(s.now_ms)
+            }
+        }
+        .Level { peak } => hear_level(mut s.ear, s.now_ms, peak)
+        .Phrase { at_ms, russian, english, delay_ms, problem, .. } => {
+            let spoken = problem.is_empty()
+            if spoken { s.got_through(at_ms, delay_ms) }
+            // Without words it was a cough or music.
+            if !russian.is_empty() { s.transcript.push(Line { at_ms, russian, english, spoken }) }
+        }
+        .Trouble { about, .. } => s.report(trouble(about))
+        .Solved { about } => s.problems.retain { p => p.about != .Some(about) }
+        .Stopped { reason } => return s.stopped(reason)
+    }
+    []
+}
+
+/// In plain words. The service's own message is for the sermon test.
+priv fn trouble(about: service.About) -> Problem {
+    let (tone, what, advice): (Tone, str, str) = match about {
+        .Loudspeaker => (.Danger, "Listeners hear nothing. The headphones or loudspeaker do not work.", "Plug them in again. The English returns by itself.")
+        .Microphone => (.Danger, "The preacher is not heard. The microphone does not work.", "Plug it in again. The translation goes on by itself.")
+        .Listening => (.Danger, "The preacher is not understood. Something in the translator broke.", "If this stays, press Stop, then Start.")
+        .Saving => (.Warning, "This service is not being saved. The translation goes on.", "Free some space on the disk. Saving goes on by itself.")
+        .Restart => (.Warning, "A part of the translator broke and was started again.", "A phrase may be missing. If it happens often, close other programs.")
+        .Behind => (.Warning, "The translation is too far behind, so some words were left out.", "Close other programs.")
+    }
+    Problem { origin: .Running, about: .Some(about), tone, what, advice }
+}
+
+/// A phrase that was spoken after something broke for a moment, and was heard in English, shows that
+/// it is over.
+priv fn State.got_through(mut s: State, at_ms: u64, delay_ms: u64) {
+    s.delays.push(delay_ms)
+    if s.delays.len() > RECENT { let _ = s.delays.try_remove(0) }
+    if s.began_ms is .Some(began) {
+        s.problems.retain { p => !(p.about is .Some(.Restart | .Behind)) || p.at_ms > began + at_ms }
+    }
+}
+
+priv fn State.stopped(mut s: State, reason: str) -> Vec<Ask> {
+    s.phase = .Ready
+    s.began_ms = .None
+    s.running = ""
+    // Start appears where Stop was, and a click that was meant for Stop may still be on its way.
+    s.pressed = .Some((.StartStop, s.now_ms))
+    // What kept it from starting should show at once.
+    s.looked_ms = .None
+    s.problems.retain { p => p.origin != .Running }
+    if s.dialog is .Some(.Leave) { s.dialog = .None }
+    if s.leaving { return [.Quit] }
+    if reason == service.ENDED {
+        s.report(Problem { origin: .Ended, tone: .Info, what: reason.clone() })
+    } else if !reason.is_empty() {
+        s.report(Problem {
+            origin: .Ended,
+            tone: .Danger,
+            what: "The translation stopped by itself.",
+            advice: "Press Start to try again.",
+        })
+    }
+    if s.screen is .History { [.ListServices] } else { [] }
+}
+
+priv fn State.start(mut s: State) -> Vec<Ask> {
+    if !s.can_start() || s.is_double_click(.StartStop) { return [] }
+    let .Some(clock) = s.clock else { return [] }
+    s.phase = .Loading
+    s.menu = .None
+    s.running = folder_name(clock)
+    s.loading = ""
+    s.length_ms = 0
+    s.transcript = []
+    s.delays = []
+    s.problems.retain { p => p.origin != .Ended }
+    let source: service.Source = if s.recording.is_empty() {
+        .Device { id: s.settings.input.id.clone(), channel: s.settings.channel }
+    } else {
+        .Recording(s.recording.clone())
+    }
+    let output_id: Option<str> = if s.settings.output is .Some(o) { .Some(o.id.clone()) } else { .None }
+    let glossary = [core.Term { russian: t.russian.clone(), english: t.english.clone() } for t in s.settings.terms]
+    [.Start { folder: s.running.clone(), source, output_id, glossary, voice: s.voice(), muted: s.muted }]
+}
+
+priv fn State.stop(mut s: State) -> Vec<Ask> {
+    s.phase = .Stopping
+    [.Stop]
+}
+
+/// Nothing may start after this.
+priv fn State.quit(mut s: State) -> Vec<Ask> {
+    s.leaving = true
+    [.Quit]
+}
+
+priv fn State.confirmed(mut s: State) -> Vec<Ask> {
+    match move std.mem.replace(mut s.dialog, .None) {
+        .Some(.Leave) => {
+            s.leaving = true
+            if s.is_stoppable() { s.stop() } else { [] }
+        }
+        .Some(.RestoreTerms) => {
+            s.draft = .None
+            s.settings.terms = original_terms()
+            [.Save]
+        }
+        .Some(.DeleteService { folder }) => [.TrashService(folder)]
+        .None => []
+    }
+}
+
+/// The clicks of the Vocabulary screen. They are legal during a service too, which goes on with the
+/// words it started with.
+priv fn State.edit_terms(mut s: State, move msg: Msg) -> Vec<Ask> {
+    match move msg {
+        .AddTerm => {
+            if !s.is_editing("") { s.draft = .Some(Draft { was: "", russian: "", english: "" }) }
+            return [.Focus(.Russian(.None))]
+        }
+        .EditTerm { russian } => {
+            if s.place_of(russian) is .Some(at) && !s.is_editing(russian) {
+                s.draft = .Some(Draft { was: russian.clone(), russian: russian.clone(), english: s.settings.terms[at].english.clone() })
+                return [.Focus(.Russian(.Some(at)))]
+            }
+        }
+        .TypeRussian { text } => {
+            if s.draft is .Some(d) { s.draft = .Some(Draft { russian: text, ..d.clone() }) }
+        }
+        .TypeEnglish { text } => {
+            if s.draft is .Some(d) { s.draft = .Some(Draft { english: text, ..d.clone() }) }
+        }
+        .SaveTerm => return s.save_term()
+        .CancelTerm => { s.draft = .None }
+        .DeleteTerm { russian } => {
+            // The next entry moves under the mouse, so a double click would delete that one too.
+            if !s.settings.terms.any({ t => t.russian == russian }) || s.is_double_click(.DeleteTerm) { return [] }
+            s.settings.terms.retain { t => t.russian != russian }
+            if s.is_editing(russian) { s.draft = .None }
+            return [.Save]
+        }
+        .RestoreTerms => { s.dialog = .Some(.RestoreTerms) }
+        _ => {}
+    }
+    []
+}
+
+priv fn State.save_term(mut s: State) -> Vec<Ask> {
+    let .Some(d) = s.draft.clone() else { return [] }
+    if !term_problem(s.settings.terms, d.was, d.russian, d.english).is_empty() {
+        let at = s.place_of(d.was)
+        let field: Spot = if !d.russian.trim().is_empty() && d.english.trim().is_empty() { .English(at) } else { .Russian(at) }
+        s.draft = .Some(Draft { tried: true, ..d })
+        return [.Focus(field)]
+    }
+    let entry = Entry { russian: d.russian.trim(), english: d.english.trim() }
+    s.draft = .None
+    for t in mut s.settings.terms {
+        if t.russian == d.was {
+            t = entry
+            return [.Save]
+        }
+    }
+    // First in the list, where the eye is.
+    s.settings.terms.insert(0, entry) ?? ()
+    [.Save]
+}
+
+/// Shows a message, once. One that was dismissed returns, except while the service keeps repeating it.
+priv fn State.report(mut s: State, move problem: Problem) {
+    problem.at_ms = s.now_ms
+    for p in mut s.problems {
+        if p.what == problem.what {
+            problem.dismissed = p.dismissed && p.origin is .Running
+            p = problem
+            return
+        }
+    }
+    s.problems.push(problem)
+}
+
+/// Also notes the click, so ask only about one that would do something.
+priv fn State.is_double_click(mut s: State, button: Button) -> bool {
+    if s.pressed is .Some((last, at)) && last == button && s.now_ms - at < DOUBLE_CLICK_MS { return true }
+    s.pressed = .Some((button, s.now_ms))
+    false
+}
+
+priv fn State.is_open(s: State, folder: str) -> bool { s.opened is .Some(o) && o.folder == folder }
+
+/// Which row a term is in.
+priv fn State.place_of(s: State, russian: str) -> Option<u64> {
+    for i in 0..s.settings.terms.len() {
+        if s.settings.terms[i].russian == russian { return .Some(i) }
+    }
+    .None
+}
+
+priv fn State.is_editing(s: State, was: str) -> bool { s.draft is .Some(d) && d.was == was }
+
+priv fn State.has_past(s: State, folder: str) -> bool { s.past.any { p => p.folder == folder } }
+
+priv fn failure(what: Failure) -> Problem {
+    let (happened, advice) = match what {
+        .SaveSettings => ("Your last change could not be saved.", "Check that the disk is not full, then make the change again.")
+        .ListServices => ("Past services could not be listed.", "Open History again to retry.")
+        .ReadService => ("This service could not be opened.", "Show its folder to look at the files.")
+        .ShowFolder => ("The folder could not be shown.", "Open History again to see whether the service is still there.")
+        .TrashService => ("The service could not be deleted.", "Close any program that is using its files, then try again.")
+        .PickRecording => ("The window for choosing a file could not be opened.", "Try again.")
+        .FindConverter => ("This kind of recording needs the program ffmpeg, which is not installed.", "Choose a WAV, MP3 or FLAC file instead.")
+        .ConvertRecording => ("No sound could be read from this recording.", "Choose another file.")
+    }
+    Problem { origin: .App, what: happened, advice }
+}

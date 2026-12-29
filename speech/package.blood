@@ -1,0 +1,27 @@
+/// `speech`: voice detection and Russian recognition through transcribe.cpp.
+///
+/// Run `vendor.sh` first: it copies the native libraries into `vendor/`.
+Package {
+    name: "speech"
+    caps: []
+    test_caps: [.Env, .Fs, .Stdio]
+    ffi: Ffi {
+        symbols: ["speech_open", "speech_voice", "speech_transcribe", "speech_words", "speech_close"]
+        common: Link {
+            c_sources: ["speech_shim.c"]
+            include_dirs: ["vendor/include"]
+        }
+        macos: Link {
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
+            libs: ["transcribe", "ggml", "ggml-cpu", "ggml-metal", "ggml-base", "c++"]
+            lib_dirs: ["vendor/lib"]
+            frameworks: ["Accelerate", "Foundation", "Metal", "MetalKit"]
+        }
+        // Untested: a CPU-only static build of transcribe.cpp.
+        windows: Link {
+            c_flags: ["-O2", "-DTRANSCRIBE_STATIC"]
+            libs: ["transcribe", "ggml", "ggml-cpu", "ggml-base"]
+            lib_dirs: ["vendor/lib"]
+        }
+    }
+}

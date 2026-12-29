@@ -1,0 +1,129 @@
+/// Making recognized speech fit to translate: nobody speaks in tidy sentences.
+namespace core
+
+/// Words that lean on what comes next, so a phrase cut after one is not finished.
+priv const JOINING: str = " и а но или что чтобы чтоб как когда если потому то не ни ну вот который которая которое которые том "
+priv const PREPOSITIONS: str = " в во на с со к ко о об от до из за по для у при через "
+/// These may end a finished sentence ("Это Он.", "Придите ко Мне."), so they lean only without a
+/// full stop, or after a joining word ("И он.").
+priv const PRONOUNS: str = " я ты он она оно мы вы они это этот эта эти его её ее их мне того тому тем "
+
+/// A phrase as it goes to the translator, and the words that wait for the next phrase.
+@derive(Eq, Show)
+pub struct Split {
+    pub now: str
+    pub later: str
+}
+
+/// A longer clause than this is translated unfinished: its listeners have waited enough.
+priv const LONGEST_HELD_CLAUSE: u64 = 6
+
+/// Moves what makes no sense yet from the end of `text` to the next phrase: loose words, and the
+/// short clause in which a sentence was cut (the recognizer then writes no full stop, or three). So
+/// "дабы вы единодушно, едиными устами | славили Бога" is not translated as two halves, of which the
+/// second would say that somebody else glorified God. Less than three words wait altogether.
+pub fn hold_back(text: str) -> Split {
+    let end = without_end_marks(text, "\"»")
+    if end.ends_with("?") || end.ends_with("!") {
+        return Split { now: text.clone(), later: "" }
+    }
+    let finished = end.ends_with(".") && !end.ends_with("..")
+    let tokens = [t.clone() for t in text.split(" ") if !t.is_empty()]
+    let keep = tokens.len()
+    keep = without_loose(tokens, keep, finished)
+    if !finished {
+        let clause = keep
+        while clause > 0 && !ends_clause(tokens[clause - 1]) { clause -= 1 }
+        if keep - clause > LONGEST_HELD_CLAUSE {
+            // Only its last word waits, which the cut may have broken in two.
+            keep = without_loose(tokens, keep - 1, finished)
+        } else if clause >= 3 {
+            keep = without_loose(tokens, clause, finished)
+        }
+        if keep < 3 { keep = 0 }
+    }
+    if keep == tokens.len() {
+        return Split { now: text.clone(), later: "" }
+    }
+    let now = std.text.join(tokens.slice(0, keep), " ")
+    let later = std.text.join(tokens.slice(keep, tokens.len()), " ")
+    Split {
+        now: without_end_marks(now, ",;:—- ").clone(),
+        later: without_end_marks(later, ".… ").clone(),
+    }
+}
+
+/// How many of the first `count` tokens are left without the loose ones at their end.
+priv fn without_loose(tokens: [str], count: u64, finished: bool) -> u64 {
+    let keep = count
+    while keep > 0 && is_loose(tokens, keep - 1, finished) { keep -= 1 }
+    keep
+}
+
+priv fn is_loose(tokens: [str], at: u64, finished: bool) -> bool {
+    let token = tokens[at]
+    // The question or sentence before the loose words is complete.
+    if token.ends_with("?") || token.ends_with("!") || at + 1 < tokens.len() && token.ends_with(".") {
+        return false
+    }
+    let word = only_word(token)
+    let before = if at > 0 { only_word(tokens[at - 1]) } else { "" }
+    is_one_of(word, JOINING)
+        || is_one_of(word, PREPOSITIONS)
+        || word == "есть" && before == "то"
+        || (is_one_of(word, PRONOUNS) || word == "да") && (!finished || is_one_of(before, JOINING))
+}
+
+priv fn ends_clause(token: str) -> bool { only_letters(token).len() < token.len() }
+
+/// `text` without what a speaker says while thinking: "ну", "да, то есть", a "да" thrown in between
+/// commas, and little words said twice. Longer words stay, because "свят, свят, свят" and "истинно,
+/// истинно" are Scripture, and so does "как бы", which there means "as if".
+pub fn without_fillers(text: str) -> str {
+    let kept: Vec<str> = []
+    let tokens = [t.clone() for t in text.split(" ") if !t.is_empty()]
+    let i: u64 = 0
+    while i < tokens.len() {
+        let token = tokens[i]
+        let word = only_word(token)
+        let last = if kept.is_empty() { "" } else { kept[kept.len() - 1].clone() }
+        let that_is = i + 2 < tokens.len() && tokens[i + 1] == "то" && only_word(tokens[i + 2]) == "есть"
+        let little = is_one_of(word, JOINING) || is_one_of(word, PREPOSITIONS) || is_one_of(word, PRONOUNS)
+        if kept.is_empty() && words(token).is_empty() {
+            // The dash that led here from the phrase before.
+        } else if word == "ну" && !token.ends_with("?") {
+            // "Ну," goes with its comma.
+        } else if word == "да" && token.ends_with(",") && that_is {
+            i += 2
+        } else if word == "да" && token.ends_with(",") && last.ends_with(",") {
+        } else if little && word == only_word(last) {
+            // The second one carries the punctuation that belongs to the sentence.
+            kept[kept.len() - 1] = "${only_letters(last)}${token[only_letters(token).len()..]}"
+        } else {
+            kept.push(token.clone())
+        }
+        i += 1
+    }
+    std.text.join(kept, " ")
+}
+
+/// The word in a token such as "что," in lowercase; empty for a dash.
+priv fn only_word(token: str) -> str {
+    let found = words(token)
+    if found.len() == 1 { found[0].clone() } else { "" }
+}
+
+/// `token` up to the punctuation after it.
+priv fn only_letters(token: str) -> str { without_end_marks(token, ",.;:…—- ") }
+
+priv fn is_one_of(word: str, list: str) -> bool { !word.is_empty() && list.contains(" $word ") }
+
+priv fn without_end_marks(text: str, marks: str) -> str {
+    let end = text.len()
+    while end > 0 {
+        let start = text.floor_char_boundary(end - 1)
+        if !marks.contains(text[start..end]) { break }
+        end = start
+    }
+    text[..end]
+}

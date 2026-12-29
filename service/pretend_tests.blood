@@ -1,0 +1,101 @@
+/// What several tests need: wires without a run, and devices that are not there.
+namespace service
+
+priv fn model_folder() -> str needs { std.sys.Env } {
+    "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Slovo/models"
+}
+
+/// A test that needs only one stage does the rest of the run itself.
+priv fn with_wires<R, E>(job: (Wires) -> R from { job } fails E) -> R fails E {
+    let news: std.sync.Channel<News> = std.sync.Channel.new(0)
+    defer std.sync.Channel.release(move news)
+    let go: std.sync.Channel<Began> = std.sync.Channel.new(0)
+    defer std.sync.Channel.release(move go)
+    let heard: std.sync.Channel<Phrase> = std.sync.Channel.new(WAITING)
+    defer std.sync.Channel.release(move heard)
+    let translated: std.sync.Channel<Phrase> = std.sync.Channel.new(WAITING)
+    defer std.sync.Channel.release(move translated)
+    let halting = std.sync.Shared.new_atomic(false)
+    defer std.sync.Shared.release_atomic(move halting)
+    let length_ms = std.sync.Shared.new_atomic<u64>(0)
+    defer std.sync.Shared.release_atomic(move length_ms)
+    job(Wires { news, go, heard, translated, length_ms, halting })?
+}
+
+priv fn setup_for(source: Source, results: str) -> Setup needs { std.sys.Env } {
+    Setup {
+        source: source.clone(),
+        output_id: .None,
+        results_folder: results.clone(),
+        models_folder: model_folder(),
+        server_program: "/opt/homebrew/bin/llama-server",
+        glossary: core.church_terms(),
+        voice: voice.DEFAULT_VOICE.clone(),
+        translation_model: "Hy-MT3-1.8B-Q4_K_M.gguf",
+    }
+}
+
+/// The hall as the pretend devices know it.
+priv struct Hall {
+    /// What the preacher says, 16 kHz mono, from the moment the microphone is first opened.
+    sermon: Vec<f32>
+    began_ns: u64
+    /// Samples of it that are over for the microphone.
+    said: u64
+    microphone_plugged: bool = true
+    /// Delivers nothing for a while without saying so, and all of it afterwards.
+    microphone_stalls: bool = false
+    loudspeaker_plugged: bool = true
+    muted: bool = false
+    /// When the loudspeaker has played all it was given.
+    playing_until_ns: u64 = 0
+    /// How many times it was asked to play, and how many of those while muted.
+    plays: u64 = 0
+    muted_plays: u64 = 0
+}
+
+priv const NS_PER_SAMPLE: u64 = 62_500
+
+priv fn hall(move sermon: Vec<f32>) -> std.sync.Shared<std.sync.Mutex<Hall>> {
+    std.sync.Shared.new_mutex(Hall { sermon, began_ns: 0, said: 0 })
+}
+
+priv layer PretendDevices(move hall: std.sync.Shared<std.sync.Mutex<Hall>>): Devices needs { std.sys.Clock } {
+    fn start_listening(id: str, channel: u64) fails { sound.Error } {
+        std.sync.Shared.with_mutex(hall, { mut h =>
+            if !h.microphone_plugged || channel != 1 { fail sound.Error { reason: "The sound device is not connected." } }
+            if h.began_ns == 0 { h.began_ns = std.sys.Clock.now() }
+            h.said = (std.sys.Clock.now() - h.began_ns) / NS_PER_SAMPLE
+        })
+    }
+    fn hear(mut into: Vec<f32>) -> bool {
+        std.sync.Shared.with_mutex(hall, { mut h =>
+            let now = (std.sys.Clock.now() - h.began_ns) / NS_PER_SAMPLE
+            if h.microphone_plugged && !h.microphone_stalls {
+                for at in h.said..now { into.push(if at < h.sermon.len() { h.sermon[at] } else { 0.0 }) }
+                h.said = now
+            }
+            h.microphone_plugged
+        })
+    }
+    fn stop_listening() {}
+    fn start_speaking(id: str) fails { sound.Error } {
+        std.sync.Shared.with_mutex(hall, { mut h =>
+            if !h.loudspeaker_plugged { fail sound.Error { reason: "The sound device is not connected." } }
+        })
+    }
+    fn is_speaking() -> bool { std.sync.Shared.with_mutex(hall, { mut h => h.loudspeaker_plugged }) }
+    fn play(samples: [f32]) fails { sound.Error } {
+        let length_ns = samples.len() * 1_000_000_000 / 24_000
+        std.sync.Shared.with_mutex(hall, { mut h =>
+            h.playing_until_ns = std.num.max(h.playing_until_ns, std.sys.Clock.now()) + length_ns
+            h.plays += 1
+            if h.muted { h.muted_plays += 1 }
+        })
+    }
+    fn waiting_ms() -> u64 {
+        std.sync.Shared.with_mutex(hall, { mut h => std.u64.saturating_sub(h.playing_until_ns, std.sys.Clock.now()) / 1_000_000 })
+    }
+    fn set_muted(muted: bool) { std.sync.Shared.with_mutex(hall, { mut h => h.muted = muted }) }
+    fn stop_speaking() {}
+}

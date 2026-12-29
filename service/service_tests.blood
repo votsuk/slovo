@@ -1,0 +1,272 @@
+/// Whole runs with the real engines and the small translation model, on `.work/clip-60s.wav`. No
+/// device is touched. The runs share one test, because Core ML does not load in a second one.
+namespace service
+
+/// An event and when it came, in milliseconds since `run` was called.
+priv struct Seen {
+    event: Event
+    ms: u64
+}
+
+priv struct Watched {
+    seen: Vec<Seen>
+    /// How long after `stop` the last event came.
+    stopping_ms: u64
+}
+
+/// Runs a service as a window would, and stops it `stop_ms` after the call. `each` is called at least
+/// ten times a second with the time since `Listening`, and may stop it earlier.
+priv fn watch(setup: Setup, stop_ms: u64, each: (u64, Controls) -> () from { each }) -> Watched
+needs { speech.Native, voice.Native, sound.Native, Devices, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let controls = Controls.new()
+    let events: std.sync.Channel<Event> = std.sync.Channel.new(64)
+    defer std.sync.Channel.release(move events)
+    let seen: Vec<Seen> = []
+    let began = Began.now()
+    let stopped_ms: u64 = 0
+    scope {
+        let running = fork { run(setup, controls, events) }
+        let listening_ms: Option<u64> = .None
+        while seen.is_empty() || !(seen[seen.len() - 1].event is .Stopped(_)) {
+            if began.ms() >= stop_ms { controls.stop() }
+            if listening_ms is .Some(ms) { each(began.ms() - ms, controls) }
+            if controls.is_stopping() && stopped_ms == 0 { stopped_ms = began.ms() }
+            let .Some(event) = events.recv_timeout(20_000_000).ok() else { continue }
+            if event is .Listening { listening_ms = .Some(began.ms()) }
+            seen.push(Seen { event, ms: began.ms() })
+        }
+        running.join_ok()
+    }
+    let end_ms = seen[seen.len() - 1].ms
+    Watched { seen, stopping_ms: end_ms - std.num.min(stopped_ms, end_ms) }
+}
+
+/// Runs `command` on the servers that this process has started.
+priv fn on_servers(command: str) -> bool needs { std.sys.Process } {
+    let sh = std.sys.command("/bin/sh")
+    for a in ["-c", "$command -P $$PPID llama-server"] { std.sys.arg(mut sh, a) }
+    let done: Option<std.sys.Output> = try std.sys.Process.run(sh)
+    done.is_some()
+}
+
+/// Every trouble, and `About` for one that is over.
+priv fn troubles(w: Watched) -> Vec<str> {
+    let told: Vec<str> = []
+    for s in w.seen {
+        if s.event is .Trouble { message, .. } { told.push(message.clone()) }
+        if s.event is .Solved(about) { told.push("$about") }
+    }
+    told
+}
+
+priv fn reason(w: Watched) -> str {
+    let last = w.seen[w.seen.len() - 1]
+    if last.event is .Stopped(reason) { reason.clone() } else { "not stopped" }
+}
+
+/// Three stages that have a lot to say, and a window that reads nothing until they are done.
+priv fn slow_window(controls: Controls, wires: Wires, events: std.sync.Channel<Event>) -> str needs { std.sys.Clock } {
+    let parts: Vec<Part> = [.Hearing, .Translation, .Voice]
+    for part in parts { let _ = wires.news.send(.Loaded(part)) }
+    let _ = try wires.go.recv()
+    for i in 0..500 {
+        wires.tell(.Level(0.5))
+        if i % 100 == 0 { wires.trouble(.Restart, "$i") }
+    }
+    controls.stop()
+    let began = Began.now()
+    // `supervise` takes in all of it, although nobody has read an event yet.
+    while (!wires.is_halting() || wires.news.len() > 0) && began.ms() < 2_000 { std.sys.Clock.sleep(std.time.millis(1)) }
+    let log = "halting: ${wires.is_halting()}"
+    for part in parts { wires.end(part, "broke because of the stop") }
+    while (try events.recv()).ok() is .Some(event) {
+        match event {
+            .Loading(what) => log.push("; loading $what")
+            .Listening => log.push("; listening")
+            .Level { .. } => log.push("; level")
+            .Trouble { message, .. } => log.push("; $message")
+            .Solved { .. } => log.push("; solved")
+            .Phrase { .. } => log.push("; phrase")
+            .Stopped(reason) => {
+                log.push("; stopped '$reason'")
+                break
+            }
+        }
+    }
+    log
+}
+
+test "a slow window loses levels only, and does not hold up a stop" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PretendDevices(hall([])) } {
+        let controls = Controls.new()
+        let events: std.sync.Channel<Event> = std.sync.Channel.new(2)
+        defer std.sync.Channel.release(move events)
+        let log = ""
+        with_wires<(), std.tasks.NoError> { wires =>
+            let (_, told) = all { supervise(controls, wires, events), slow_window(controls, wires, events) }
+            log = told
+        }
+        assert log == "halting: true; loading Russian recognition, translation, the English voice; loading translation, the English voice; loading the English voice; listening; 0; 100; 200; 300; 400; stopped ''"
+    }
+}
+
+/// Somebody stops while the hearing engine loads and the server is slow to go. Tells the events that
+/// came before the server was gone, and how long after that the last one took.
+priv fn stop_while_loading(controls: Controls, wires: Wires, events: std.sync.Channel<Event>) -> (u64, u64) needs { std.sys.Clock } {
+    controls.stop()
+    wires.end(.Voice, "")
+    std.sys.Clock.sleep(std.time.millis(200))
+    let early = events.len()
+    let began = Began.now()
+    wires.end(.Translation, "")
+    while (try events.recv()).ok() is .Some(event) {
+        if event is .Stopped(_) { break }
+    }
+    (early, began.ms())
+}
+
+test "a stop waits for the server to be gone, but not for an engine that loads" {
+    provide { std.sys.Host, std.tasks.PoolTasks, PretendDevices(hall([])) } {
+        let controls = Controls.new()
+        let events: std.sync.Channel<Event> = std.sync.Channel.new(8)
+        defer std.sync.Channel.release(move events)
+        let (early, took_ms) = with_wires<(u64, u64), std.tasks.NoError> { wires =>
+            let (_, told) = all { supervise(controls, wires, events), stop_while_loading(controls, wires, events) }
+            told
+        }
+        // Only `Loading`.
+        assert early == 1 && took_ms < 200
+    }
+}
+
+@target(os: "macos")
+@timeout(ms: 240000)
+test "a service goes through trouble and stops at once in every phase" {
+    let hall = hall([])
+    let desk = hall.share()
+    defer std.sync.Shared.release_mutex(move desk)
+    provide { std.sys.Host, std.tasks.PoolTasks, speech.Native, voice.Native, sound.Native, PretendDevices(move hall) } {
+        let dir = std.r#test.TempDir.with_prefix("service")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        check_runs(dir.path(), desk)?
+    }
+}
+
+priv fn check_runs(folder: str, desk: std.sync.Shared<std.sync.Mutex<Hall>>)
+needs { speech.Native, voice.Native, sound.Native, Devices, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks }
+fails { sound.Error, std.sys.IoError } {
+    let live = setup_for(.Device { id: "", channel: 1 }, "$folder/live")
+    live.output_id = .Some("")
+    // The sermon starts when the microphone opens, so it is as old as the run.
+    std.sync.Shared.with_mutex(desk, { mut h => h.sermon = sound.decode(CLIP)? })
+
+    let without = watch(Setup { translation_model: "none.gguf", ..live.clone() }, 5_000, { _, _ => })
+    assert without.seen.len() == 1 && reason(without) == "These files are missing: ${model_folder()}/none.gguf"
+    // One stage that fails ends the others while they load.
+    let notes = "$folder/notes.txt"
+    std.sys.write_text(notes, "Not a recording, only some words about one.")?
+    let rehearsal = live.clone()
+    rehearsal.source = .Recording(notes)
+    let broken = watch(rehearsal, 60_000, { _, _ => })
+    assert reason(broken).contains("not a WAV") && !on_servers("pgrep")
+
+    // Before anything has loaded, while it loads, and just after the start.
+    for stop_ms in [0u64, 300, 1_000, 6_000] {
+        let short = watch(live, stop_ms, { _, _ => })
+        assert reason(short) == "" && short.stopping_ms < 2_000
+        assert !on_servers("pgrep")
+    }
+
+    // A server that hangs in the middle of a phrase.
+    let hanging = false
+    let hung = watch(live, 60_000, { ms, controls =>
+        if ms >= 3_500 && !hanging { hanging = on_servers("pkill -STOP") }
+        if ms >= 6_000 { controls.stop() }
+    })
+    assert hanging && reason(hung) == "" && hung.stopping_ms < 2_000 && !on_servers("pgrep")
+
+    std.sync.Shared.with_mutex(desk, { mut h =>
+        h.began_ns = 0
+        h.plays = 0
+        h.muted_plays = 0
+    })
+    let killed = false
+    let muted_ms: Option<u64> = .None
+    let w = watch(live, 120_000, { ms, controls =>
+        if ms >= 56_000 { controls.stop() }
+        controls.set_muted(ms >= 10_000 && ms < 17_000)
+        if ms >= 31_000 && !killed { killed = on_servers("pkill -9") }
+        std.sync.Shared.with_mutex(desk, { mut h =>
+            if h.muted && muted_ms.is_none() { muted_ms = .Some(ms) }
+            h.microphone_plugged = !(ms >= 24_500 && ms < 27_000)
+            h.loudspeaker_plugged = !(ms >= 38_000 && ms < 41_500)
+        })
+    })
+    assert killed && reason(w) == "" && w.stopping_ms < 2_000 && !on_servers("pgrep")
+    assert (muted_ms ?? 0) >= 10_000 && (muted_ms ?? 0) < 10_300
+    let told = troubles(w)
+    assert told.len() == 5
+    for message in [
+        "The microphone does not work. It was unplugged or turned off.",
+        "${About.Microphone}",
+        "The loudspeaker does not work. It was unplugged or turned off.",
+        "${About.Loudspeaker}",
+        "The translation stopped working and was started again.",
+    ] { assert told.contains(message) }
+    check_events(w)
+    let report = Report.saved("$folder/live") ?? report([], 0)
+    let spoken = [s.ms for s in w.seen if s.event is .Phrase { problem, .. } && problem.is_empty()].len()
+    let (plays, muted_plays) = std.sync.Shared.with_mutex(desk, { mut h => (h.plays, h.muted_plays) })
+    assert report.spoken == spoken && plays == spoken && muted_plays >= 1 && muted_plays < plays
+    assert report.server_restarts == 1 && report.recording_ms > 50_000 && report.recording_ms < 58_000
+}
+
+/// The order of the events, and the times in them.
+priv fn check_events(w: Watched) {
+    let listening_ms: u64 = 0
+    let levels: u64 = 0
+    let last_id: u64 = 0
+    let last_problem = ""
+    let choir_ms: u64 = 0
+    for i in 0..w.seen.len() {
+        let ms = w.seen[i].ms
+        match w.seen[i].event {
+            .Loading { .. } => { assert listening_ms == 0 }
+            .Listening => {
+                assert listening_ms == 0
+                listening_ms = ms
+            }
+            .Level(peak) => {
+                assert listening_ms > 0 && peak >= 0.0 && peak <= 1.0
+                levels += 1
+            }
+            .Phrase { id, at_ms, russian, delay_ms, problem, .. } => {
+                assert id > last_id
+                last_id = id
+                last_problem = problem.clone()
+                // It is told before it is heard.
+                if problem.is_empty() { assert listening_ms + at_ms + delay_ms + 100 > ms }
+                if russian.contains("Что такое хор") { choir_ms = at_ms }
+            }
+            .Trouble { .. } | .Solved { .. } => {}
+            .Stopped { .. } => { assert i == w.seen.len() - 1 }
+        }
+    }
+    let seconds = (w.seen[w.seen.len() - 1].ms - listening_ms) / 1000
+    assert levels > 9 * seconds && levels < 11 * seconds
+    assert last_problem == STOPPED
+    // In the recording this begins at 40.57 seconds: the lost microphone did not move it.
+    assert choir_ms > 40_270 && choir_ms < 40_870
+}
+
+@target(os: "macos")
+test "the server is found without a PATH, and what is missing is named" {
+    provide { std.sys.Host } {
+        let program = provide { std.sys.Env.Test } { find_server() }
+        assert program == .Some("/opt/homebrew/bin/llama-server")
+        let setup = setup_for(.Recording("/no/such/sermon.mp3"), "")
+        assert missing_files(setup) == ["/no/such/sermon.mp3"]
+        setup.voice = "Nobody"
+        assert missing_files(setup).len() == 2
+    }
+}

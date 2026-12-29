@@ -1,0 +1,21 @@
+/// The window.
+Package {
+    name: "app"
+    entry: "app.main"
+    deps: [
+        Dep { name: "core", caps: [] }
+        Dep { name: "speech", allow_ffi: true, caps: [] }
+        Dep { name: "voice", allow_ffi: true, caps: [] }
+        Dep { name: "sound", allow_ffi: true, caps: [] }
+        Dep { name: "service", allow_ffi: true, caps: [.Fs, .Net, .Process, .Clock, .Env, .Scheduler] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "svg", source: .Blood }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood }, Dep { name: "color", source: .Blood }]
+    caps: [.Fs, .Net, .Process, .Clock, .Stdio, .Env, .Scheduler]
+    // Linked by `ui`; see `Bell`.
+    ffi: Ffi { symbols: ["blood_ui_post_event"] }
+}

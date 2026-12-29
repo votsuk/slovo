@@ -1,0 +1,7 @@
+/// The English translation model: a `llama-server` child process and its HTTP calls.
+Package {
+    name: "translate"
+    deps: [Dep { name: "core", caps: [] }]
+    caps: [.Net, .Process, .Clock]
+    test_caps: [.Env, .Stdio]
+}

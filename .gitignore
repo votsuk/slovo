@@ -1,0 +1,44 @@
+# Local dependencies, scratch work and Blood stores
+.deps/
+.work/
+
+# Native libraries, recreated by vendor.sh
+/speech/vendor/
+/voice/vendor/
+
+# Built programs
+*.app/
+/slovo
+/sermon-test
+
+# C build output
+*.o
+*.obj
+*.dylib
+*.so
+*.dll
+*.exe
+*.dSYM/
+
+# AI models
+*.gguf
+
+# Recordings and results (root only, so sound/testdata is kept)
+/*.wav
+/*.mp3
+/*.m4a
+/*.flac
+/results/
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+
+# Logs, macOS and editors
+*.log
+.DS_Store
+.vscode/
+.idea/

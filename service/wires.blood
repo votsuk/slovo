@@ -1,0 +1,95 @@
+/// What joins the stages: the phrase that travels through them, the channels it takes, and the clock.
+namespace service
+
+/// The run's clock: milliseconds since listening began.
+@derive(Copy)
+pub struct Began {
+    priv ns: u64
+}
+
+pub fn Began.now() -> Began needs { std.sys.Clock } { Began { ns: std.sys.Clock.now() } }
+
+pub fn Began.ms(b: Began) -> u64 needs { std.sys.Clock } { (std.sys.Clock.now() - b.ns) / 1_000_000 }
+
+/// The stages, by what they load.
+@derive(Copy, Eq)
+pub enum Part {
+    Hearing
+    Translation
+    Voice
+}
+
+/// What a stage tells `supervise`.
+pub enum News {
+    /// Its engine is loaded and warm.
+    Loaded { part: Part }
+    /// The stage is over; `reason` says what broke, if anything.
+    Ended { part: Part, reason: str }
+    Tell { event: Event }
+}
+
+/// A phrase on its way through the stages. Each stage fills in its own part; `problem` says why
+/// nobody will hear it, and later stages then only pass it on.
+pub struct Phrase {
+    pub times: core.Times
+    /// When the pause had lasted long enough to end the phrase.
+    pub cut_ms: u64
+    /// When the translator turned to it.
+    pub translating_ms: u64
+    pub russian: str
+    pub english: str = ""
+    pub verdict: core.Verdict = .Empty
+    pub retried: bool = false
+    pub refused: str = ""
+    /// The translation server broke on this phrase and was started again.
+    pub restarted: bool = false
+    pub terms: Vec<core.Term> = []
+    pub rate: f32 = 1.0
+    pub problem: str = ""
+}
+
+/// Coughs, music and the like: there was nothing to translate, so nothing went wrong.
+pub const NO_WORDS: str = "no words"
+pub const TOO_LATE: str = "too late"
+/// On its way when the service was stopped.
+pub const STOPPED: str = "stopped"
+
+/// Phrases that may wait between two stages: an hour and a half of sermon, though only as text. It is
+/// this large so that hearing never waits and never drops one; `core.is_too_late` clears a backlog.
+pub const WAITING: u64 = 1024
+
+/// Everything that joins the stages, borrowed from `run`, because only borrowed channels may go to
+/// several threads.
+@derive(Copy)
+pub struct Wires {
+    /// Without a limit, so that a slow window never holds up a stage.
+    pub news: view std.sync.Channel<News>
+    /// Brings the common clock to each stage once all are loaded.
+    pub go: view std.sync.Channel<Began>
+    pub heard: view std.sync.Channel<Phrase>
+    pub translated: view std.sync.Channel<Phrase>
+    /// How much was listened to, known once `heard` is closed.
+    pub length_ms: view std.sync.Shared<std.sync.Atomic<u64>>
+    /// Every stage is to finish now.
+    pub halting: view std.sync.Shared<std.sync.Atomic<bool>>
+}
+
+/// Also wakes the stages that wait for the start.
+pub fn Wires.halt(w: Wires) {
+    w.halting.with({ flag => flag.store(true, .SeqCst) })
+    std.sync.Channel.close(w.go)
+}
+
+pub fn Wires.is_halting(w: Wires) -> bool { w.halting.with({ flag => flag.load(.SeqCst) }) }
+
+pub fn Wires.tell(w: Wires, move event: Event) { let _ = w.news.send(.Tell(event)) }
+
+pub fn Wires.trouble(w: Wires, about: About, message: str) { w.tell(.Trouble { about, message: message.clone() }) }
+
+pub fn Wires.end(w: Wires, part: Part, reason: str) { let _ = w.news.send(.Ended { part, reason: reason.clone() }) }
+
+/// Reports that the stage has loaded and waits for the others. `.None`: there will be no start.
+pub fn Wires.wait_for_start(w: Wires, part: Part) -> Option<Began> {
+    let _ = w.news.send(.Loaded(part))
+    (try w.go.recv()).ok()
+}

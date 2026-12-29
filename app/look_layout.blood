@@ -1,0 +1,228 @@
+/// Where things sit: the window with its sidebar, a page, cards and rows, notices and the dialog.
+namespace app
+
+pub const SIDEBAR_WIDTH: f32 = 200.0
+pub const HEADER_HEIGHT: f32 = 56.0
+/// Below this the sidebar and a row's control no longer fit side by side.
+pub const MIN_WIDTH: f32 = 820.0
+pub const MIN_HEIGHT: f32 = 560.0
+
+priv const PANEL_MARGIN: f32 = 8.0
+priv const NAV_HEIGHT: f32 = 32.0
+/// Between the header's line and the first card.
+priv const PAGE_TOP: f32 = 10.0
+priv const ROW_HEIGHT: f32 = 44.0
+priv const TALL_ROW_HEIGHT: f32 = 60.0
+/// On a full screen a row wider than this parts its title from its control too far to read across.
+priv const COLUMN_WIDTH: f32 = 960.0
+priv const DIALOG_WIDTH: f32 = 460.0
+
+/// The whole window. Put one `frame` in it, then a `confirm` when one is open.
+pub fn window<Msg>(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    let ground = v.style(ui.Style { bg: .Some(SIDEBAR) })
+    v.stack("window", ui.Box { w: .Fill, h: .Fill, style: ground }, |mut v| body(mut v))
+}
+
+/// The sidebar with `nav` at its top and `footer` at its bottom, and `page` on the panel beside it.
+/// On a Mac the sidebar leaves room for the window's own red, yellow and green buttons.
+pub fn frame<Msg>(
+    mut v: ui.View<Msg>,
+    nav: |mut ui.View<Msg>| -> (),
+    footer: |mut ui.View<Msg>| -> (),
+    page: |mut ui.View<Msg>| -> (),
+) {
+    let top: f32 = if std.os.target_os() == 1u8 { 40.0 } else { 20.0 }
+    v.row("frame", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("sidebar", ui.Box { w: .Fixed { pt: SIDEBAR_WIDTH }, h: .Fill }) { mut v =>
+            v.col("nav", ui.Box { h: .Fill, gap: 2.0, pad: ui.Insets { left: SPACE_SMALL, top, right: SPACE_SMALL } }) { mut v =>
+                nav(mut v)
+            }
+            line(mut v, FRAME)
+            v.col("footer", ui.Box { gap: SPACE_SMALL, pad: ui.Insets.xy(SPACE, SPACE_MEDIUM) }) { mut v => footer(mut v) }
+        }
+        let margin = ui.Insets { left: 0.0, top: PANEL_MARGIN, right: PANEL_MARGIN, bottom: PANEL_MARGIN }
+        v.col("page", ui.Box { w: .Fill, h: .Fill, pad: margin }) { mut v =>
+            let panel = v.style(ui.Style {
+                bg: .Some(BACKGROUND), radius: RADIUS_PANEL, border_w: hairline(), border: .Some(FRAME), clip_children: true
+            })
+            v.col("panel", ui.Box { w: .Fill, h: .Fill, style: panel }) { mut v => page(mut v) }
+        }
+    }
+}
+
+/// One screen in the sidebar.
+pub fn nav_item<Msg>(mut v: ui.View<Msg>, name: str, icon: Icon, selected: bool, move msg: Msg) {
+    let st = v.style(ui.Style {
+        radius: RADIUS_CONTROL
+        bg: .Some(if selected { SELECTED } else { ui.Color.clear() })
+        hover_bg: .Some(SELECTED)
+        focus_for: v.scope_id().child(name)
+    })
+    let box = ui.Box { h: .Fixed { pt: NAV_HEIGHT }, gap: SPACE_SMALL, align: .Center, pad: ui.Insets.xy(SPACE_SMALL, 0.0), style: st }
+    v.row(name, box) { mut v =>
+        press(mut v, name, move msg)
+        v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        app.icon(mut v, "icon", icon, ICON_SIZE, if selected { ACCENT_INK } else { DIM })
+        let words = v.style(ui.Style { color: .Some(if selected { TEXT } else { MUTED }), ..Voice.Body.style() })
+        v.text_box("name", name, .Fill, .Hug, words)
+        v.decorative()
+    }
+}
+
+/// The screen's name, with room for its one large action on the right.
+pub fn page_header<Msg>(mut v: ui.View<Msg>, title: str, action: |mut ui.View<Msg>| -> ()) {
+    v.row("header", ui.Box { h: .Fixed { pt: HEADER_HEIGHT }, justify: .Center, pad: ui.Insets.xy(SPACE, 0.0) }) { mut v =>
+        v.row("line", ui.Box { h: .Fill, max_w: COLUMN_WIDTH, gap: SPACE, align: .Center }) { mut v =>
+            words(mut v, "title", title, .Title)
+            v.describe_heading()
+            action(mut v)
+        }
+    }
+    line(mut v, FRAME)
+}
+
+/// What is under the header. It scrolls when it is taller than the window.
+pub fn page_body<Msg>(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    v.scroll("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("middle", ui.Box { justify: .Center, pad: ui.Insets { left: SPACE, top: PAGE_TOP, right: SPACE, bottom: SPACE_LARGE } }) { mut v =>
+            v.col("column", ui.Box { max_w: COLUMN_WIDTH }) { mut v => body(mut v) }
+        }
+    }
+}
+
+/// Like `page_body`, for a page that stays put because a part of it scrolls by itself: the part
+/// that fills the height.
+pub fn page_still<Msg>(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    v.row("still", ui.Box { w: .Fill, h: .Fill, justify: .Center, pad: ui.Insets { left: SPACE, top: PAGE_TOP, right: SPACE, bottom: SPACE } }) { mut v =>
+        v.col("column", ui.Box { h: .Fill, max_w: COLUMN_WIDTH }) { mut v => body(mut v) }
+    }
+}
+
+/// Names the card under it and parts it from the card above.
+pub fn section_title<Msg>(mut v: ui.View<Msg>, title: str) {
+    v.row(title, ui.Box { pad: ui.Insets { left: SPACE, top: SPACE_LARGE + SPACE_TIGHT, right: SPACE, bottom: SPACE_SMALL } }) { mut v =>
+        let st = v.style(ui.Style { font: ui.Font.sized(SIZE_LARGE, FACE_MEDIUM), color: .Some(MUTED) })
+        v.text_box("title", title, .Fill, .Hug, st)
+        v.describe_heading()
+    }
+}
+
+/// A group of rows. Put a `divider` between them.
+pub fn card<Msg>(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { bg: .Some(CARD), radius: RADIUS_CARD, border_w: hairline(), border: .Some(BORDER) })
+    v.col(key, ui.Box { style: st }) { mut v => body(mut v) }
+}
+
+/// A card that takes the height that is left, for something that scrolls by itself.
+pub fn filling_card<Msg>(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { bg: .Some(CARD), radius: RADIUS_CARD, border_w: hairline(), border: .Some(BORDER), clip_children: true })
+    v.col(key, ui.Box { h: .Fill, style: st }) { mut v => body(mut v) }
+}
+
+/// One thing: its icon and title, `second` under the title when it is not empty, and its control at
+/// the right.
+pub fn row<Msg>(mut v: ui.View<Msg>, key: str, icon: Icon, title: str, second: str, control: |mut ui.View<Msg>| -> ()) {
+    alarm_row(mut v, key, icon, title, second, .Info, control)
+}
+
+/// A `row` whose second line has the colour of what it says, when something is wrong.
+pub fn alarm_row<Msg>(mut v: ui.View<Msg>, key: str, icon: Icon, title: str, second: str, tone: Tone, control: |mut ui.View<Msg>| -> ()) {
+    let tall = second != ""
+    let box = ui.Box {
+        min_h: if tall { TALL_ROW_HEIGHT } else { ROW_HEIGHT }
+        gap: SPACE_MEDIUM, align: .Center
+        pad: ui.Insets.xy(SPACE, SPACE_SMALL)
+    }
+    v.row(key, box) { mut v =>
+        app.icon(mut v, "icon", icon, ICON_SIZE, DIM)
+        v.col("words", ui.Box { gap: 5.0 }) { mut v =>
+            words(mut v, "title", title, .Body)
+            if tall {
+                let ink = if tone is .Warning | .Danger { tone.ink() } else { MUTED }
+                v.text_box("second", second, .Fill, .Hug, v.style(ui.Style { color: .Some(ink), ..Voice.Note.style() }))
+            }
+        }
+        control(mut v)
+    }
+}
+
+/// The line between two rows of a card.
+pub fn divider<Msg>(mut v: ui.View<Msg>) { line(mut v, BORDER) }
+
+priv fn line<Msg>(mut v: ui.View<Msg>, color: ui.Color) {
+    let st = v.style(ui.Style { bg: .Some(color) })
+    v.zstack_box(ui.Box { h: .Fixed { pt: hairline() }, style: st }) { mut v => v.decorative() }
+}
+
+/// Something the volunteer should know, above the cards: what happened, then what to do about it.
+/// A screen reader says it when it appears. `dismiss` is for one that does not go away by itself.
+pub fn notice<Msg>(mut v: ui.View<Msg>, key: str, tone: Tone, what: str, advice: str, move dismiss: Option<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(tone.fill()), radius: RADIUS_CARD, border_w: hairline(), border: .Some(tone.edge()) })
+    v.col(key, ui.Box { pad: ui.Insets { bottom: SPACE_MEDIUM } }) { mut v =>
+        v.row("strip", ui.Box { gap: SPACE_MEDIUM, align: .Center, pad: ui.Insets.xy(SPACE, SPACE_MEDIUM), style: st }) { mut v =>
+            let sign: Icon = match tone { .Good => .Check, .Info => .Info, .Warning | .Danger => .Warning }
+            app.icon(mut v, "icon", sign, ICON_SIZE, tone.ink())
+            v.col("words", ui.Box { gap: SPACE_TIGHT }) { mut v =>
+                words(mut v, "what", what, .Body)
+                v.describe_live_polite()
+                if advice != "" {
+                    let quiet = v.style(ui.Style { color: .Some(TEXT.with_alpha(0.8)), ..Voice.Note.style() })
+                    v.text_box("advice", advice, .Fill, .Hug, quiet)
+                }
+            }
+            if move dismiss is .Some(msg) { icon_button(mut v, "dismiss", .Close, "Dismiss", move msg) }
+        }
+    }
+}
+
+/// Fills a screen, or what is left of it, that has nothing to show yet and says what will put
+/// something there.
+pub fn empty_state<Msg>(mut v: ui.View<Msg>, icon: Icon, title: str, advice: str) {
+    v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: SPACE_SMALL, justify: .Center, pad: ui.Insets.all(SPACE_LARGE * 2.0) }) { mut v =>
+        v.row("sign", ui.Box { justify: .Center }) { mut v => app.icon(mut v, "icon", icon, SPACE_LARGE, DIM) }
+        centered(mut v, "title", title, .Body)
+        centered(mut v, "advice", advice, .Note)
+    }
+}
+
+priv fn centered<Msg>(mut v: ui.View<Msg>, key: str, text: str, voice: Voice) {
+    let st = v.style(ui.Style { text_align: .Some(.Center), ..voice.style() })
+    v.text_box(key, text, .Fill, .Hug, st)
+}
+
+/// Asks before something that cannot be taken back. Escape, the dimmed window and "Cancel" all send
+/// `cancel`; only the red button, which should name what it does, sends `act`.
+pub fn confirm<Msg: std.Clone>(mut v: ui.View<Msg>, title: str, question: str, act_label: str, move cancel: Msg, move act: Msg) {
+    // `ui` blends in linear light, where this much black looks like the 60% Hex dims by.
+    let scrim = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0u32, 0.85)) })
+    v.stack("confirm", ui.Box { w: .Fill, h: .Fill, style: scrim }) { mut v =>
+        // Whatever can be clicked is a stop for the keyboard too, so the panel wears the ring of this one.
+        let outside = v.scope_id().child("outside")
+        v.rect("outside", ui.Box { w: .Fill, h: .Fill })
+        press(mut v, "Close", cancel.clone())
+        v.col("middle", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
+            v.row("line", ui.Box { justify: .Center }) { mut v =>
+                let st = v.style(ui.Style {
+                    overlay: true, bg: .Some(CARD), radius: RADIUS_PANEL, border_w: hairline(), border: .Some(BORDER)
+                    shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4, focus_for: outside
+                })
+                let box = ui.Box { w: .Fixed { pt: DIALOG_WIDTH }, gap: SPACE, pad: ui.Insets { left: 20.0, top: 20.0, right: 20.0, bottom: SPACE }, style: st }
+                v.col("panel", box) { mut v =>
+                    v.describe_dialog()
+                    v.describe_label(title)
+                    v.key(.Escape, ui.Mods {}, cancel.clone())
+                    v.col("words", ui.Box { gap: SPACE_SMALL }) { mut v =>
+                        let strong = v.style(ui.Style { font: ui.Font.sized(SIZE_LARGE, FACE_STRONG), color: .Some(TEXT) })
+                        v.text_box("title", title, .Fill, .Hug, strong)
+                        v.describe_heading()
+                        words(mut v, "question", question, .Muted)
+                    }
+                    v.row("buttons", ui.Box { gap: SPACE_SMALL, justify: .End }) { mut v =>
+                        button(mut v, "cancel", "Cancel", .Plain, move cancel)
+                        button(mut v, "act", act_label, .Danger, move act)
+                    }
+                }
+            }
+        }
+    }
+}

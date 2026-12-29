@@ -1,0 +1,58 @@
+namespace voice
+
+/// 15 ms at 24 kHz: the length of each crossfade, and how far the output moves per step.
+priv const HOP: u64 = 360
+/// 10 ms: how far a splice may move from its ideal place to line up with the voice. Both sides
+/// together span one full period of a 50 Hz voice.
+priv const REACH: u64 = 240
+
+/// The same speech, `rate` times as fast at the same pitch, from 24 kHz samples. `rate` is held
+/// between 1.0 (unchanged samples) and 1.2, so a bad figure cannot garble or stop a live sermon.
+///
+/// This is WSOLA: short pieces of the recording are crossfaded where their waveforms agree best,
+/// so nothing is resampled. Against `audio.phase_vocoder_stretch` it kept the peaks of the voice,
+/// which the vocoder smears.
+pub fn faster(samples: [f32], rate: f32) -> Vec<f32> {
+    if !(rate > 1.0) || samples.len() == 0 { return samples.to_vec() }
+    let speed = std.f64.min(rate.to_f64(), 1.2)
+    let out_len = std.f64.round(samples.len().to_f64() / speed).to_u64()
+    let x = samples.to_vec()
+    for _ in 0..(2 * HOP + 2 * REACH) { x.push(0.0) }
+    let out: Vec<f32> = Vec.with_capacity(out_len)
+    // Where the piece being played would carry on if nothing were cut.
+    let next: u64 = 0
+    while out.len() < out_len {
+        let ideal = (out.len().to_f64() * speed).to_u64()
+        let from = best_match(x, next, ideal)
+        for i in 0..std.num.min(HOP, out_len - out.len()) {
+            let mix = 0.5 - 0.5 * std.f32.cos(3.1415927 * i.to_f32() / HOP.to_f32())
+            out.push(x[next + i] * (1.0 - mix) + x[from + i] * mix)
+        }
+        next = from + HOP
+    }
+    out
+}
+
+/// The start within `REACH` of `ideal` whose next `HOP` samples look most like those at `next`.
+/// `next` itself wins whenever it is close enough, so untouched stretches stay bit for bit.
+priv fn best_match(x: [f32], next: u64, ideal: u64) -> u64 {
+    let first = if ideal > REACH { ideal - REACH } else { 0 }
+    let last = ideal + REACH
+    if next >= first && next <= last { return next }
+    let best = ideal
+    let best_score: f32 = 0.0
+    for start in first..=last {
+        let product: f32 = 0.0
+        let energy: f32 = 1.0e-9
+        for i in 0..HOP {
+            product += x[next + i] * x[start + i]
+            energy += x[start + i] * x[start + i]
+        }
+        let score = product / std.f32.sqrt(energy)
+        if score > best_score {
+            best_score = score
+            best = start
+        }
+    }
+    best
+}

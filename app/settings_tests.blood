@@ -1,0 +1,76 @@
+namespace app
+
+test "settings come back as they were saved" {
+    provide { std.sys.MemFs } {
+        let s = Settings {
+            input: Chosen { id: "usb-1", name: "Mixer" },
+            channel: 3,
+            output: .None,
+            voice: "Hadley",
+            terms: [Entry { russian: "хор", english: "“choir”\n" }],
+        }
+        save_settings("/data/Slovo", s)?
+        let back = load_settings("/data/Slovo")
+        assert back.settings == s && back.kept_as == ""
+    }
+}
+
+test "the first start uses the defaults and is not a damaged file" {
+    provide { std.sys.MemFs } {
+        let l = load_settings("/data")
+        assert l.kept_as == "" && l.settings == Settings {}
+        assert l.settings.terms.len() == core.church_terms().len() && l.settings.channel == 1
+    }
+}
+
+test "unknown fields are ignored and missing ones get their default" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/data")?
+        std.sys.write_text("/data/settings.json", r#"{"voice":"Hadley","theme":{"dark":true},"input":{"id":"a"}}"#)?
+        let l = load_settings("/data")
+        assert l.kept_as == "" && l.settings.voice == "Hadley" && l.settings.input == Chosen { id: "a" }
+        assert l.settings.output == .Some(Chosen {}) && l.settings.terms == original_terms()
+    }
+}
+
+test "every damaged file is kept, and the next save does not touch it" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/data")?
+        let damaged: Vec<Vec<u8>> = [std.bytes.of_str(r#"{"voice":"Had"#), std.bytes.of_str(r#"{"channel":"two"}"#), [0xff, 0xfe], []]
+        for i in 0..damaged.len() {
+            std.sys.Fs.write("/data/settings.json", damaged[i])?
+            let l = load_settings("/data")
+            assert l.settings == Settings {}
+            assert l.kept_as == "settings-damaged-${i + 1}.json"
+            save_settings("/data", l.settings)?
+            assert std.sys.Fs.read("/data/${l.kept_as}")? == damaged[i]
+            assert load_settings("/data").kept_as == ""
+        }
+    }
+}
+
+test "a file edited by hand cannot bring in a term twice, half a term, or channel 0" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/data")?
+        std.sys.write_text("/data/settings.json", r#"{"channel":0,"terms":[{"russian":"Хор","english":"choir"},{"russian":"хор","english":"chorus"},{"russian":" ","english":"x"},{"russian":"пение","english":""}]}"#)?
+        let s = load_settings("/data").settings
+        assert s.channel == 1 && s.terms == [Entry { russian: "Хор", english: "choir" }]
+    }
+}
+
+test "the original terms pass their own rules" {
+    let terms = original_terms()
+    for t in terms { assert term_problem(terms, t.russian, t.russian, t.english) == "" }
+}
+
+test "a term needs both sides and may not be there already" {
+    let terms = [Entry { russian: "Вечеря Господня", english: "the Lord's Supper" }, Entry { russian: "ещё", english: "more" }]
+    assert term_problem(terms, "", "  ", "x") == "Fill in the Russian word."
+    assert term_problem(terms, "", "хор", " \t") == "Fill in the English translation."
+    assert term_problem(terms, "", " вечеря  господня ", "x") == "“Вечеря Господня” is already in the list. Edit that entry instead."
+    assert term_problem(terms, "", "Еще", "x").contains("already")
+    assert term_problem(terms, "", "вечеря", "supper") == ""
+    // An entry may keep its own word, but not take another's.
+    assert term_problem(terms, "ещё", "еще", "more") == ""
+    assert term_problem(terms, "ещё", "вечеря господня", "more").contains("already")
+}

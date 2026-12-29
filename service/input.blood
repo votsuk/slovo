@@ -1,0 +1,124 @@
+/// The preacher's sound: how it comes in, and how much of it is kept.
+namespace service
+
+/// What the recognizer hears.
+pub const HEARING_RATE: u64 = 16000
+priv const PER_MS: u64 = HEARING_RATE / 1000
+
+/// The preacher's sound, one frame at a time and never ahead of the clock.
+pub struct Input {
+    priv source: Source
+    /// 16 bits per sample: a whole service is 160 MB, and twice that as it was decoded.
+    priv recording: Vec<i16>
+    /// What a device has delivered. The first `used` samples were handed out.
+    priv arrived: Vec<f32>
+    priv used: u64
+    /// Where the next frame begins, in samples since the start.
+    priv position: u64
+    priv plug: Plug
+    /// How far a device's sound had run ahead of the clock.
+    priv ahead_ms: i64
+}
+
+pub fn Input.open(setup: Setup) -> Input needs { sound.Native } fails { sound.Error } {
+    let recording: Vec<i16> = match setup.source {
+        .Recording(path) => [(x * 32768.0).to_i16() for x in sound.decode(path)?]
+        .Device { .. } => []
+    }
+    if setup.seconds is .Some(seconds) { recording.truncate(seconds * HEARING_RATE) }
+    Input { source: setup.source.clone(), recording, arrived: [], used: 0, position: 0, plug: Plug.new(.Microphone), ahead_ms: 0 }
+}
+
+/// How much was handed out.
+pub fn Input.position_ms(i: Input) -> u64 { i.position / PER_MS }
+
+/// Waits for the next frame. `.None` at the end of the recording or when the service is stopped.
+/// `in_phrase`: somebody is speaking, and a correction of the clock would be heard as a pause.
+pub fn Input.next(mut i: Input, began: Began, wires: Wires, in_phrase: bool) -> Option<Vec<f32>>
+needs { Devices, std.sys.Clock } {
+    let frame: Vec<f32> = []
+    match i.source.clone() {
+        .Recording { .. } => {
+            let end = i.position + speech.FRAME
+            if end > i.recording.len() { return .None }
+            // A microphone hands over a frame once its last sample was spoken.
+            let ready_ms = end / PER_MS
+            let now_ms = began.ms()
+            if now_ms < ready_ms { std.sys.Clock.sleep(std.time.millis((ready_ms - now_ms).to_i64())) }
+            if wires.is_halting() { return .None }
+            for at in i.position..end { frame.push(i.recording[at].to_f32() / 32768.0) }
+        }
+        .Device { id, channel } => {
+            while i.arrived.len() < i.used + speech.FRAME && !wires.is_halting() {
+                i.collect(id, channel, began, wires, in_phrase)
+                if i.arrived.len() < speech.FRAME { std.sys.Clock.sleep(std.time.millis(10)) }
+            }
+            if wires.is_halting() { return .None }
+            frame = i.arrived.slice(i.used, i.used + speech.FRAME)
+            i.used += speech.FRAME
+        }
+    }
+    i.position += speech.FRAME
+    .Some(frame)
+}
+
+/// Sound this much behind the clock is missing: the device is gone, stalled, or lost some.
+priv const MISSING_MS: i64 = 500
+/// Between phrases a smaller difference is put right too. A device's own clock drifts a second in
+/// three hours, and the delays would be wrong by as much.
+priv const DRIFT_MS: i64 = 200
+
+/// Takes what the device has delivered, and silence for what it has not, so that a pause in the
+/// microphone ends the phrase and leaves every later time right.
+priv fn Input.collect(mut i: Input, id: str, channel: u64, began: Began, wires: Wires, in_phrase: bool) needs { Devices, std.sys.Clock } {
+    i.arrived = i.arrived.slice(std.num.min(i.used, i.arrived.len()), i.arrived.len())
+    i.used = 0
+    // What arrives after this moment counts for the next time.
+    let now_ms = began.ms()
+    let works = i.plug.in_use() && Devices.hear(mut i.arrived)
+    i.plug.look(began, wires, works, { =>
+        Devices.stop_listening()
+        try Devices.start_listening(id, channel)
+    })
+    let behind_ms = now_ms.to_i64() - ((i.position + i.arrived.len()) / PER_MS).to_i64()
+    if behind_ms > (if in_phrase { MISSING_MS } else { DRIFT_MS }) {
+        for _ in 0..behind_ms.to_u64() * PER_MS { i.arrived.push(0.0) }
+        behind_ms = 0
+    }
+    i.ahead_ms = -behind_ms
+}
+
+/// Leaves out the frame just taken if the sound runs ahead of the clock.
+pub fn Input.skipped(mut i: Input) -> bool {
+    if i.ahead_ms <= DRIFT_MS { return false }
+    i.ahead_ms -= core.FRAME_MS.to_i64()
+    i.position -= speech.FRAME
+    true
+}
+
+/// Recognition looks back over two phrases of at most 8 seconds.
+priv const KEPT: u64 = 60 * HEARING_RATE
+
+/// The last minute of sound.
+pub struct Memory {
+    /// Sample `n` since the start is at `n % KEPT`.
+    priv samples: Vec<f32>
+    priv end: u64
+}
+
+pub fn Memory.new() -> Memory { Memory { samples: Vec.filled(KEPT, 0.0), end: 0 } }
+
+pub fn Memory.add(mut m: Memory, frame: [f32]) {
+    for x in frame {
+        m.samples[m.end % KEPT] = x
+        m.end += 1
+    }
+}
+
+/// The first moment that is still known.
+pub fn Memory.start_ms(m: Memory) -> u64 { (std.u64.saturating_sub(m.end, KEPT) + PER_MS - 1) / PER_MS }
+
+/// `from_ms` must not be before `start_ms`.
+pub fn Memory.slice(m: Memory, from_ms: u64, to_ms: u64) -> Vec<f32> {
+    [m.samples[at % KEPT] for at in from_ms * PER_MS..std.num.min(to_ms * PER_MS, m.end)]
+}

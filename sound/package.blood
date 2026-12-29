@@ -1,0 +1,27 @@
+/// `sound`: microphones, loudspeakers and recordings through miniaudio, behind `sound_shim.c`.
+///
+/// Run `./vendor.sh` once first: it copies `miniaudio.h` into `vendor/`.
+/// Consumers need `Dep { name: "sound", allow_ffi: true }` and `provide { sound.Native }` at a root.
+/// On a Mac the app bundle needs `NSMicrophoneUsageDescription`, and with the hardened runtime also
+/// the entitlement `com.apple.security.device.audio-input`.
+Package {
+    name: "sound"
+    caps: []
+    test_caps: [.Env, .Fs]
+    ffi: Ffi {
+        symbols: ["sound_*"]
+        common: Link {
+            c_sources: ["sound_shim.c"]
+            include_dirs: ["vendor"]
+        }
+        macos: Link {
+            c_sources: ["microphone_access.m"]
+            c_flags: ["-O2", "-Wall", "-Wextra"]
+            frameworks: ["AudioToolbox", "AVFoundation", "CoreAudio", "CoreFoundation", "Foundation"]
+        }
+        // Untested on Windows. miniaudio loads WASAPI itself while running, so nothing is linked.
+        windows: Link {
+            c_flags: ["-O2", "-Wall", "-Wextra"]
+        }
+    }
+}

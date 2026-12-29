@@ -1,0 +1,30 @@
+/// Text reduced to comparable words.
+namespace core
+
+/// The words of `text` in lowercase with `ё` as `е`. Punctuation separates words, except an
+/// apostrophe, which is dropped so that "don't" stays one word.
+priv fn words(text: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let word: str = ""
+    for c in std.text.lower(text).chars() {
+        if is_word_char(c) {
+            std.text.push_scalar(mut word, if c == 'ё' { 'е' } else { c })
+        } else if c != '\'' && c != RIGHT_QUOTE && !word.is_empty() {
+            found.push(std.mem.take(mut word))
+        }
+    }
+    if !word.is_empty() {
+        found.push(word)
+    }
+    found
+}
+
+priv const RIGHT_QUOTE: u32 = 0x2019
+
+priv fn is_word_char(c: u32) -> bool {
+    c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 0xE0 && c <= 0x24F || is_cyrillic(c)
+}
+
+priv fn is_cyrillic(c: u32) -> bool {
+    c >= 0x400 && c <= 0x52F
+}

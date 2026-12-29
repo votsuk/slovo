@@ -1,0 +1,109 @@
+namespace app
+
+priv struct Bench {
+    state: State
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+    sight: Sight = Sight {}
+    turn: u64 = 0
+}
+
+priv fn bench(move state: State) -> Bench {
+    let b = Bench { state, scene: ui.Scene.open<Msg>(256, MIN_WIDTH, MIN_HEIGHT) }
+    b.settle()
+    move b
+}
+
+/// As `run_window` does it: draw, then look whether the page has to follow.
+priv fn Bench.settle(mut b: Bench) {
+    for _ in 0..40 {
+        b.turn += 1
+        b.scene.input_with(mut b.state, .Tick { now_ns: b.turn * 16_000_000 }, draw, { mut _s, move _msg, move cmds => move cmds })
+        b.scene.invalidate()
+        let _ = b.scene.step_with(b.state, mut b.shell, ui.OutlineText {}, draw)
+        if b.sight.keep(mut b.scene, mut b.state) { b.scene.invalidate() }
+    }
+}
+
+/// How far the words can be scrolled; 0 when all of them fit.
+priv fn Bench.most(b: Bench) -> f32 { if b.scene.scroll_range_of(transcript_id()) is .Some(range) { range.most } else { 0.0 } }
+
+priv fn Bench.is_at_end(b: Bench) -> bool { b.most() > 0.0 && b.scene.scroll_of(transcript_id()) >= b.most() - 2.0 }
+
+priv fn Bench.say(mut b: Bench, count: u64) {
+    for _ in 0..count { b.state.transcript.push(Line { at_ms: b.state.transcript.len() * 5000, russian: "Он есть прежде всего", english: "He is before all things", spoken: true }) }
+    b.settle()
+}
+
+test "the newest words stay in view until someone scrolls up, and again once they come back" {
+    let b = bench(app.pictures.state(.Live, []))
+    b.say(30)
+    assert b.is_at_end()
+    b.say(1)
+    assert b.is_at_end()
+    let id = transcript_id()
+    assert b.scene.eph.scroll_by(id, -300.0, 100_000.0, b.scene.now_ns)
+    b.settle()
+    let reading = b.scene.scroll_of(id)
+    b.say(3)
+    assert !b.is_at_end() && b.scene.scroll_of(id) == reading
+    assert b.scene.eph.scroll_by(id, 100_000.0, b.most(), b.scene.now_ns)
+    b.settle()
+    b.say(1)
+    assert b.is_at_end()
+    // Past the length that is drawn, where the oldest lines go away.
+    b.say(400)
+    assert b.is_at_end() && b.state.first_shown() == 200
+}
+
+priv fn Bench.click(mut b: Bench, move msg: Msg) {
+    for ask in on(mut b.state, move msg) { if ask is .Focus(spot) { b.sight.wanted = spot.id() } }
+    b.settle()
+}
+
+/// What the keyboard is on, for a screen reader, and whether all of it can be seen.
+priv fn Bench.focused(b: Bench) -> (str, bool) {
+    let .Some(at) = b.scene.rect_of(b.scene.focused()) else { return ("", false) }
+    (b.scene.a11y.speak(b.scene.focused()), at.y >= HEADER_HEIGHT && at.y + at.h <= MIN_HEIGHT)
+}
+
+test "a new word can be typed at once, however far the list was scrolled" {
+    let b = bench(app.pictures.state(.Vocabulary, []))
+    let last = b.state.settings.terms.len() - 1
+    b.click(.EditTerm(b.state.settings.terms[last].russian.clone()))
+    let (field, seen) = b.focused()
+    assert field.contains("Russian") && seen && b.scene.focused() != Spot.Russian { at: .None }.id()
+    b.click(.AddTerm)
+    assert b.scene.focused() == Spot.Russian { at: .None }.id() && b.focused().1
+    // The field that is still empty is the one to fill in.
+    b.click(.TypeRussian("регент"))
+    b.click(.SaveTerm)
+    assert b.focused().0.contains("English") && b.focused().1
+}
+
+test "a menu opens at the choice that is in use" {
+    let b = bench(app.pictures.state(.Audio, []))
+    b.click(.ToggleMenu(.Channel))
+    let (choice, seen) = b.focused()
+    assert choice.contains("Channel 17") && seen
+}
+
+test "a name that is too long for its row is cut" {
+    let long = "Focusrite Scarlett 18i20 USB (3rd Generation) Analogue 1 + 2 Main Hall"
+    let shown: Vec<str> = []
+    let scene = ui.Scene.open<Msg>(64, MIN_WIDTH, MIN_HEIGHT)
+    let shell = ui.FakeShell {}
+    for _ in 0..4 { let _ = scene.step_with((), mut shell, ui.OutlineText {}, { _s, mut v => shown = [fitting(mut v, long), fitting(mut v, "Mixer")] }) }
+    assert shown[0].starts_with("Focusrite Scarlett") && shown[0].ends_with("…") && shown[1] == "Mixer"
+}
+
+test "Tab reaches the end of a list that is taller than the window" {
+    let b = bench(app.pictures.state(.Vocabulary, []))
+    let last = on_page(["body", "middle", "column", "terms"]).index(b.state.settings.terms.len() - 1).child("term").child("delete")
+    for _ in 0..b.state.settings.terms.len() * 2 + 20 {
+        b.scene.input_with(mut b.state, .Key { key: .Tab }, draw, { mut _s, move _msg, move cmds => move cmds })
+        b.settle()
+        if b.scene.focused() == last { break }
+    }
+    assert b.scene.focused() == last && b.focused().1
+}

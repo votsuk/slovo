@@ -1,0 +1,232 @@
+/// What a run leaves behind. Everything is on disk after each phrase, so a crash loses nothing.
+namespace service
+
+/// One line of `phrases.jsonl`.
+@derive(std.Json)
+priv struct Line {
+    id: u64
+    russian: str
+    english: str
+    verdict: str
+    retried: bool
+    refused_english: str
+    restarted: bool
+    terms: Vec<str>
+    times: core.Times
+    cut_ms: u64
+    translating_ms: u64
+    rate: f64
+    problem: str
+}
+
+/// Medians of what each step adds to the delay, in the order they happen.
+@derive(Copy, std.Json, Eq, Show)
+pub struct Steps {
+    /// How long the phrase itself lasts: it is translated as a whole.
+    pub speaking_ms: i64
+    /// Waiting for a pause long enough to be the end.
+    pub pause_ms: i64
+    pub recognition_ms: i64
+    pub wait_for_translator_ms: i64
+    pub translation_ms: i64
+    pub voice_ms: i64
+    pub wait_to_play_ms: i64
+}
+
+/// `summary.json`.
+@derive(std.Json, Eq, Show)
+pub struct Report {
+    pub recording_ms: u64
+    pub phrases: u64
+    pub spoken: u64
+    pub skipped: u64
+    pub without_words: u64
+    pub retried: u64
+    pub server_restarts: u64
+    pub delay_from_start: core.Delay
+    pub delay_from_end: core.Delay
+    pub median_steps: Steps
+    /// Share of the recording during which English is playing.
+    pub speaking_share: f64
+    /// The longest any phrase waited for its turn, at the translator and at the loudspeaker.
+    pub worst_wait_for_translator_ms: i64
+    pub worst_wait_to_play_ms: i64
+}
+
+pub linear struct Results {
+    priv folder: str
+    /// Empty until `open` worked, for example while the disk is full.
+    priv files: Vec<Files>
+    priv done: Vec<Phrase>
+}
+
+priv linear struct Files {
+    lines: std.os.Fd
+    transcript: std.os.Fd
+    english: EnglishTrack
+}
+
+pub fn Results.new(folder: str) -> Results { Results { folder: folder.clone(), files: [], done: [] } }
+
+/// Makes the files, with the words of every phrase so far. `add` does it too if this failed.
+pub fn Results.open(mut r: Results) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if r.files.is_empty() { r.files.push(open_files(r.folder, r.done)?) }
+}
+
+priv fn open_files(folder: str, done: [Phrase]) -> Files needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder)?
+    let lines = std.sys.Fs.open("$folder/phrases.jsonl", .Truncate)?
+    errdefer std.sys.Fs.close_quiet(move lines)
+    let transcript = std.sys.Fs.open("$folder/transcript.md", .Truncate)?
+    errdefer std.sys.Fs.close_quiet(move transcript)
+    std.sys.Fs.write_all(transcript, TRANSCRIPT_HEAD)?
+    for p in done {
+        std.sys.Fs.write_all(lines, json_line(p))?
+        std.sys.Fs.write_all(transcript, transcript_row(p))?
+    }
+    let english = EnglishTrack.create("$folder/english.wav")?
+    Files { lines, transcript, english }
+}
+
+pub fn Results.add(mut r: Results, move phrase: Phrase, sound: [f32]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    r.done.push(move phrase)
+    let p = r.done[r.done.len() - 1]
+    if r.files.is_empty() { r.files.push(open_files(r.folder, r.done)?) } else {
+        std.sys.Fs.write_all(r.files[0].lines, json_line(p))?
+        std.sys.Fs.write_all(r.files[0].transcript, transcript_row(p))?
+    }
+    if p.problem.is_empty() { r.files[0].english.place(p.times.play_start_ms, sound)? }
+    // Until the end, the share of time counts the part heard so far.
+    let _ = r.write_summary(p.times.spoken_end_ms)?
+}
+
+/// Completes the files, once it is known how long the service was.
+pub fn Results.finish(mut r: Results, length_ms: u64) -> Report needs { std.sys.Fs } fails { std.sys.IoError } {
+    r.open()?
+    r.files[0].english.pad(length_ms)?
+    r.write_summary(length_ms)?
+}
+
+pub fn Results.close(move r: Results) needs { std.sys.Fs } {
+    let Results { files, .. } = move r
+    files.drain_with({ move f =>
+        let Files { lines, transcript, english } = move f
+        std.sys.Fs.close_quiet(move lines)
+        std.sys.Fs.close_quiet(move transcript)
+        english.close()
+    })
+}
+
+priv fn Results.write_summary(r: Results, recording_ms: u64) -> Report needs { std.sys.Fs } fails { std.sys.IoError } {
+    let so_far = report(r.done, recording_ms)
+    std.sys.Fs.write_atomic("${r.folder}/summary.json", "${std.json.encode(so_far)}\n")?
+    so_far
+}
+
+priv fn json_line(p: Phrase) -> str {
+    let line = Line {
+        id: p.times.id,
+        russian: p.russian.clone(),
+        english: p.english.clone(),
+        verdict: "${p.verdict}",
+        retried: p.retried,
+        refused_english: p.refused.clone(),
+        restarted: p.restarted,
+        terms: ["${t.russian} = ${t.english}" for t in p.terms],
+        times: p.times,
+        cut_ms: p.cut_ms,
+        translating_ms: p.translating_ms,
+        rate: (p.rate.to_f64() * 1000.0).round() / 1000.0,
+        problem: p.problem.clone(),
+    }
+    "${std.json.encode(line)}\n"
+}
+
+priv const TRANSCRIPT_HEAD: str = "# Sermon test\n\nFor the reviewer: mark each phrase good, minor (awkward, or a detail is off) or serious (wrong meaning, wrong verse, wrong teaching). \"Silent\" means the listeners heard nothing.\n\n| Time | Russian, as recognized | English, as spoken | good / minor / serious |\n|---|---|---|---|\n"
+
+priv fn transcript_row(p: Phrase) -> str {
+    if p.problem == NO_WORDS { return "" }
+    let english = if p.problem.is_empty() { p.english.clone() } else { "*Silent (${p.problem})*" }
+    "| ${clock_time(p.times.spoken_start_ms)} | ${cell(p.russian)} | ${cell(english)} | |\n"
+}
+
+/// Text that cannot end a table cell early.
+priv fn cell(text: str) -> str { text.replace("|", "\\|").replace("\n", " ") }
+
+/// "83:07": minutes and seconds.
+priv fn clock_time(ms: u64) -> str {
+    let seconds = ms / 1000 % 60
+    let zero = if seconds < 10 { "0" } else { "" }
+    "${ms / 60_000}:$zero$seconds"
+}
+
+pub fn report(done: [Phrase], recording_ms: u64) -> Report {
+    let spoken = [p.times for p in done if p.problem.is_empty()]
+    let without_words: u64 = 0
+    let retried: u64 = 0
+    let server_restarts: u64 = 0
+    let playing_ms: u64 = 0
+    for p in done {
+        if p.problem == NO_WORDS { without_words += 1 }
+        if p.retried { retried += 1 }
+        if p.restarted { server_restarts += 1 }
+        playing_ms += p.times.play_end_ms - p.times.play_start_ms
+    }
+    let delays = core.summary(spoken)
+    let at_translator = [between(p.times.heard_ms, p.translating_ms) for p in done if p.translating_ms > 0]
+    let to_play = [between(t.voiced_ms, t.play_start_ms) for t in spoken]
+    Report {
+        recording_ms,
+        phrases: done.len() - without_words,
+        spoken: spoken.len(),
+        skipped: done.len() - without_words - spoken.len(),
+        without_words,
+        retried,
+        server_restarts,
+        delay_from_start: delays.from_start,
+        delay_from_end: delays.from_end,
+        median_steps: Steps {
+            speaking_ms: median([between(t.spoken_start_ms, t.spoken_end_ms) for t in spoken]),
+            pause_ms: median([between(p.times.spoken_end_ms, p.cut_ms) for p in done if p.problem.is_empty()]),
+            recognition_ms: median([between(p.cut_ms, p.times.heard_ms) for p in done if p.problem.is_empty()]),
+            wait_for_translator_ms: median(at_translator),
+            translation_ms: median([between(p.translating_ms, p.times.translated_ms) for p in done if p.problem.is_empty()]),
+            voice_ms: median([between(t.translated_ms, t.voiced_ms) for t in spoken]),
+            wait_to_play_ms: median(to_play),
+        },
+        speaking_share: if recording_ms == 0 { 0.0 } else { playing_ms.to_f64() / recording_ms.to_f64() },
+        worst_wait_for_translator_ms: core.percentile(at_translator, 100),
+        worst_wait_to_play_ms: core.percentile(to_play, 100),
+    }
+}
+
+priv fn between(from: u64, to: u64) -> i64 { to.to_i64() - from.to_i64() }
+
+priv fn median(values: [i64]) -> i64 { core.percentile(values, 50) }
+
+/// The summary of a service whose results are in `folder`. `.None` when there is none.
+pub fn Report.saved(folder: str) -> Option<Report> needs { std.sys.Fs } {
+    try { .Some(std.json.decode<Report>(std.sys.Fs.read_text("$folder/summary.json")?)?) } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => .None
+    }
+}
+
+/// The summary for a person.
+pub fn Report.text(r: Report) -> str {
+    let s = r.median_steps
+    """
+    ${r.phrases} phrases in ${clock_time(r.recording_ms)}: ${r.spoken} spoken, ${r.skipped} skipped, ${r.retried} retried, ${r.server_restarts} server restarts
+    Delay from the first word: ${delay_text(r.delay_from_start)}
+    Delay from the last word:  ${delay_text(r.delay_from_end)}
+    Median steps: speaking ${secs(s.speaking_ms)}, pause ${secs(s.pause_ms)}, recognition ${secs(s.recognition_ms)}, wait ${secs(s.wait_for_translator_ms)}, translation ${secs(s.translation_ms)}, voice ${secs(s.voice_ms)}, wait to play ${secs(s.wait_to_play_ms)}
+    English is speaking ${(r.speaking_share * 100.0).round().to_u64()}% of the time
+    Longest wait: ${secs(r.worst_wait_for_translator_ms)} for the translator, ${secs(r.worst_wait_to_play_ms)} to be played
+
+    """
+}
+
+priv fn delay_text(d: core.Delay) -> str {
+    "median ${secs(d.median_ms)}, p95 ${secs(d.p95_ms)}, worst ${secs(d.worst_ms)}, drift ${secs(d.drift_ms)}"
+}
+
+priv fn secs(ms: i64) -> str { "${(ms.to_f64() / 100.0).round() / 10.0} s" }

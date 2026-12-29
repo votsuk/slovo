@@ -1,0 +1,163 @@
+/// The first stage: takes the preacher's sound from a device or a recording, cuts it into phrases and
+/// writes them down in Russian. All times count from the start of listening.
+namespace service
+
+/// How long unfinished words wait for the rest of their sentence.
+priv const HELD_MS: u64 = 3000
+
+/// What `hear` remembers from one cut to the next.
+priv struct Heard {
+    sound: Memory
+    phrases: u64
+    /// Unfinished words of the last cut, which go with the next phrase (`core.hold_back`).
+    held: str
+    /// The words before this are on their way; held words begin here.
+    until_ms: u64
+    /// Recognition starts here, so that it hears a phrase together with the one before. A cut in
+    /// fluent speech otherwise turns "упускается" into "упус" and "кается".
+    context_ms: u64
+    last_cut: core.Cut
+}
+
+/// Frames behind one `Level`: 0.1 seconds.
+priv const LEVEL_FRAMES: u64 = 3
+
+/// Finds, cuts and writes down the phrases until the recording ends or the service is stopped.
+pub fn hear(setup: Setup, wires: Wires)
+needs { speech.Native, sound.Native, Devices, std.sys.Clock } fails { speech.Error, sound.Error } {
+    defer std.sync.Channel.close(wires.heard)
+    let models = setup.models_folder
+    let input = Input.open(setup)?
+    let listener = open_listener(models)?
+    defer listener.close()
+    let .Some(began) = wires.wait_for_start(.Hearing) else { return }
+    defer Devices.stop_listening()
+    let rules = core.CutRules {}
+    let quiet = rules.voice_off
+    let cutter = core.Cutter.new(move rules)
+    let heard = Heard {
+        sound: Memory.new(),
+        phrases: 0,
+        held: "",
+        until_ms: 0,
+        context_ms: 0,
+        last_cut: core.Cut { id: 0, start_ms: 0, end_ms: 0 },
+    }
+    let frames: u64 = 0
+    let peak: f32 = 0.0
+    let deaf = false
+    while input.next(began, wires, cutter.in_phrase()) is .Some(frame) {
+        if wires.heard.is_closed() { break }
+        for x in frame { peak = std.num.max(peak, std.f32.abs(x)) }
+        frames += 1
+        if frames % LEVEL_FRAMES == 0 {
+            wires.tell(.Level(peak))
+            peak = 0.0
+        }
+        let voice: Vec<f32> = try {
+            let v = with_listener<Vec<f32>>(mut listener, models, wires, { mut l => try l.voice(frame) })?
+            if deaf { wires.tell(.Solved(.Listening)) }
+            deaf = false
+            v
+        } catch {
+            speech.Error { message } => {
+                if !deaf { wires.trouble(.Listening, "The preacher cannot be heard, the listening engine fails: $message") }
+                deaf = true
+                [0.0f32]
+            }
+        }
+        if !cutter.in_phrase() && voice.all({ p => p < quiet }) && input.skipped() { continue }
+        heard.sound.add(frame)
+        for probability in voice {
+            if cutter.step(probability) is .Some(cut) { write_down(mut listener, models, began, cut, mut heard, wires) }
+        }
+        if !cutter.in_phrase() && input.position_ms() >= heard.last_cut.end_ms + HELD_MS { send_held(began, mut heard, wires) }
+    }
+    if cutter.finish() is .Some(cut) { write_down(mut listener, models, began, cut, mut heard, wires) }
+    send_held(began, mut heard, wires)
+    wires.length_ms.with({ length => length.store(input.position_ms(), .SeqCst) })
+}
+
+/// Also warms recognition.
+priv fn open_listener(models: str) -> speech.Listener needs { speech.Native } fails { speech.Error } {
+    speech.Listener.open("$models/$VOICE_DETECTION", "$models/$RECOGNITION")?
+}
+
+/// Does `job`, and once more with a new listener if it fails: after one failed command, Metal refuses
+/// every later one until the engine is made anew.
+priv fn with_listener<T>(
+    mut listener: speech.Listener,
+    models: str,
+    wires: Wires,
+    job: (mut speech.Listener) -> std.Result<T, speech.Error> from { job },
+) -> T needs { speech.Native } fails { speech.Error } {
+    let problem = match move job(mut listener) {
+        .Ok(done) => return done
+        .Err(e) => e.message.clone()
+    }
+    let fresh = open_listener(models)?
+    std.mem.replace(mut listener, move fresh).close()
+    let done = job(mut listener)?
+    wires.trouble(.Restart, "The listening engine failed and was started again: $problem")
+    done
+}
+
+priv fn write_down(mut listener: speech.Listener, models: str, began: Began, cut: core.Cut, mut heard: Heard, wires: Wires)
+needs { speech.Native, std.sys.Clock } {
+    let cut_ms = began.ms()
+    // After a rest the phrase before says little about this one, and nothing is held any more.
+    let from_ms = if cut.start_ms < heard.last_cut.end_ms + HELD_MS { heard.context_ms } else { cut.start_ms }
+    from_ms = std.num.max(from_ms, heard.sound.start_ms())
+    let start_ms = if heard.held.is_empty() { cut.start_ms } else { heard.until_ms }
+    heard.last_cut = cut
+    let sound = heard.sound.slice(from_ms, cut.end_ms)
+    let all = try { with_listener<Vec<speech.Word>>(mut listener, models, wires, { mut l => try l.transcribe(sound) })? } catch {
+        speech.Error { message } => {
+            send(began, mut heard, wires, start_ms, cut.end_ms, cut_ms, "", "recognition failed: $message")
+            return
+        }
+    }
+    // A word that was cut in two counts where most of it is.
+    let words = [w.clone() for w in all if from_ms + (w.start_ms + w.end_ms) / 2 >= heard.until_ms]
+    if words.is_empty() {
+        send(began, mut heard, wires, cut.start_ms, cut.end_ms, cut_ms, "", NO_WORDS)
+        return
+    }
+    let split = core.hold_back(std.text.join([w.text.clone() for w in words], " "))
+    let end_ms = cut.end_ms
+    heard.until_ms = cut.end_ms
+    if !split.later.is_empty() {
+        let first = words.len() - split.later.split(" ").len()
+        let before_ms = if first == 0 { words[0].start_ms } else { words[first - 1].end_ms }
+        heard.until_ms = from_ms + (before_ms + words[first].start_ms) / 2
+        end_ms = heard.until_ms
+    }
+    heard.held = split.later.clone()
+    heard.context_ms = std.num.min(cut.start_ms, heard.until_ms)
+    if !split.now.is_empty() { send(began, mut heard, wires, start_ms, end_ms, cut_ms, split.now, "") }
+}
+
+/// Nobody finished the sentence, so what there is of it goes out, except loose words at its end.
+priv fn send_held(began: Began, mut heard: Heard, wires: Wires) needs { std.sys.Clock } {
+    if heard.held.is_empty() { return }
+    let text = core.hold_back("${std.mem.take(mut heard.held)}.").now
+    if !text.is_empty() { send(began, mut heard, wires, heard.until_ms, heard.last_cut.end_ms, began.ms(), text, "") }
+}
+
+priv fn send(began: Began, mut heard: Heard, wires: Wires, start_ms: u64, end_ms: u64, cut_ms: u64, russian: str, problem: str)
+needs { std.sys.Clock } {
+    heard.phrases += 1
+    let times = core.Times {
+        id: heard.phrases,
+        spoken_start_ms: start_ms,
+        spoken_end_ms: end_ms,
+        heard_ms: began.ms(),
+        translated_ms: 0,
+        voiced_ms: 0,
+        play_start_ms: 0,
+        play_end_ms: 0,
+    }
+    if wires.heard.try_send(Phrase { times, cut_ms, translating_ms: 0, russian: russian.clone(), problem: problem.clone() }) is .Err(.Full { item }) {
+        wires.trouble(.Behind, "The translation is too far behind, and this was left out: ${item.russian}")
+    }
+}

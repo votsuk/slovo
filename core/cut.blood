@@ -1,0 +1,171 @@
+/// Where one spoken phrase ends and the next begins.
+namespace core
+
+/// Audio covered by one voice probability: 512 samples at 16 kHz.
+pub const FRAME_MS: u64 = 32
+
+/// One phrase of the recording. Ids count up from 1.
+@derive(Copy, Eq, Show)
+pub struct Cut {
+    pub id: u64
+    pub start_ms: u64
+    pub end_ms: u64
+}
+
+/// When to cut. A phrase plays only after it was spoken and translated, and a long one also holds
+/// up those behind it, so `max_ms` decides most of the listeners' delay. The defaults trade some
+/// whole sentences for that: a 12 second limit made the typical delay 3 seconds longer, and a 5
+/// second one cuts half of all phrases in the middle of fluent speech.
+pub struct CutRules {
+    /// Speech begins at this probability and ends only below `voice_off`, so a value hovering
+    /// around one threshold does not chop a word.
+    pub voice_on: f32 = 0.5
+    pub voice_off: f32 = 0.35
+    pub pause_ms: u64 = 500
+    /// A phrase with less speech than `short_phrase_ms` waits for the longer `short_phrase_pause_ms`:
+    /// a preacher may stop after every word ("Когда... человек... поёт").
+    pub short_phrase_ms: u64 = 2500
+    pub short_phrase_pause_ms: u64 = 1500
+    /// A phrase longer than `long_phrase_ms` is cut at the shorter `long_phrase_pause_ms`.
+    pub long_phrase_ms: u64 = 4000
+    pub long_phrase_pause_ms: u64 = 250
+    pub max_ms: u64 = 8000
+    /// How far back a forced cut looks for the quietest frame. Fluent speech can go several
+    /// seconds without a dip, and a shorter look back then cuts through words.
+    pub look_back_ms: u64 = 4000
+    /// Less speech than this between pauses is a cough or a click.
+    pub min_speech_ms: u64 = 250
+    pub padding_ms: u64 = 100
+}
+
+@derive(Copy)
+priv struct Frame {
+    probability: f32
+    voiced: bool
+}
+
+/// Turns voice probabilities into phrases. Times count from the first frame.
+pub struct Cutter {
+    priv rules: CutRules
+    priv now_ms: u64
+    priv voiced: bool
+    priv next_id: u64
+    priv last_end_ms: u64
+    /// Every frame since the first voiced one of the open phrase; empty between phrases.
+    priv frames: Vec<Frame>
+    priv start_ms: u64
+    priv speech_end_ms: u64
+    priv speech_ms: u64
+    /// The open phrase began at a forced cut, so even a short rest of it is part of a sentence.
+    priv continues: bool
+}
+
+pub fn Cutter.new(move rules: CutRules) -> Cutter {
+    Cutter {
+        rules,
+        now_ms: 0,
+        voiced: false,
+        next_id: 1,
+        last_end_ms: 0,
+        frames: [],
+        start_ms: 0,
+        speech_end_ms: 0,
+        speech_ms: 0,
+        continues: false,
+    }
+}
+
+/// Takes the next 32 ms frame and returns the phrase it completes, if any. A forced cut ends
+/// before the current frame, and the next phrase then starts exactly where it ended.
+pub fn Cutter.step(mut c: Cutter, probability: f32) -> Option<Cut> {
+    if probability >= c.rules.voice_on {
+        c.voiced = true
+    } else if probability < c.rules.voice_off {
+        c.voiced = false
+    }
+    if c.frames.is_empty() {
+        if !c.voiced {
+            c.now_ms += FRAME_MS
+            return .None
+        }
+        c.start_ms = std.num.max(c.last_end_ms, std.u64.saturating_sub(c.now_ms, c.rules.padding_ms))
+        c.speech_end_ms = c.now_ms
+    }
+    c.now_ms += FRAME_MS
+    let frame = Frame { probability, voiced: c.voiced }
+    add_frame(mut c, frame, c.now_ms)
+
+    let length = c.now_ms - c.start_ms
+    let pause = if length > c.rules.long_phrase_ms {
+        c.rules.long_phrase_pause_ms
+    } else if c.speech_end_ms - c.start_ms < c.rules.short_phrase_ms {
+        c.rules.short_phrase_pause_ms
+    } else {
+        c.rules.pause_ms
+    }
+    if c.now_ms - c.speech_end_ms >= pause {
+        return close_phrase(mut c)
+    }
+    if length + FRAME_MS > c.rules.max_ms {
+        return .Some(force_cut(mut c))
+    }
+    .None
+}
+
+/// Whether a phrase has begun and not ended.
+pub fn Cutter.in_phrase(c: Cutter) -> bool { !c.frames.is_empty() }
+
+/// Ends the recording: returns the phrase still open, if it holds speech.
+pub fn Cutter.finish(mut c: Cutter) -> Option<Cut> {
+    if c.frames.is_empty() { .None } else { close_phrase(mut c) }
+}
+
+priv fn add_frame(mut c: Cutter, frame: Frame, end_ms: u64) {
+    c.frames.push(frame)
+    if frame.voiced {
+        c.speech_ms += FRAME_MS
+        c.speech_end_ms = end_ms
+    }
+}
+
+priv fn close_phrase(mut c: Cutter) -> Option<Cut> {
+    let keep = c.speech_ms >= c.rules.min_speech_ms || c.continues && c.speech_ms > 0
+    let end = std.num.min(c.speech_end_ms + c.rules.padding_ms, c.now_ms)
+    c.frames.clear()
+    c.speech_ms = 0
+    c.continues = false
+    if keep { .Some(take_cut(mut c, end)) } else { .None }
+}
+
+/// Cuts in the middle of the quietest recent frame, the latest one if several are equal, and
+/// opens the next phrase with the frames after it.
+priv fn force_cut(mut c: Cutter) -> Cut {
+    let count = c.frames.len()
+    let first = std.u64.saturating_sub(count, c.rules.look_back_ms / FRAME_MS)
+    let quietest = first
+    for i in first..count {
+        if c.frames[i].probability <= c.frames[quietest].probability {
+            quietest = i
+        }
+    }
+    let frame_start = c.now_ms - (count - quietest) * FRAME_MS
+    let cut = take_cut(mut c, frame_start + FRAME_MS / 2)
+
+    let rest = c.frames.slice(quietest, count)
+    c.frames.clear()
+    c.start_ms = cut.end_ms
+    c.speech_end_ms = cut.end_ms
+    c.speech_ms = 0
+    c.continues = true
+    for i in 0..rest.len() {
+        add_frame(mut c, rest[i], frame_start + (i + 1) * FRAME_MS)
+    }
+    cut
+}
+
+priv fn take_cut(mut c: Cutter, end_ms: u64) -> Cut {
+    let cut = Cut { id: c.next_id, start_ms: c.start_ms, end_ms }
+    c.next_id += 1
+    c.last_end_ms = end_ms
+    cut
+}

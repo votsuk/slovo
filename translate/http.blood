@@ -1,0 +1,60 @@
+/// The little HTTP this package needs: one request per connection to a server on this machine.
+/// Blood's `http` package would also need Fs, Random and Scheduler rights.
+namespace translate
+
+priv struct Reply {
+    status: u64
+    body: str
+}
+
+priv fn port_answers(port: u16) -> bool needs { std.sys.Net } {
+    try {
+        let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(seconds(1)))?
+        std.sys.Net.close_quiet(move fd)
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Sends one request and reads until the server closes the connection. Fails `.TimedOut` after
+/// `limit_ms`; closing the connection then makes the server drop the work.
+priv fn http(port: u16, method: str, path: str, body: str, limit_ms: u64) -> Reply
+needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let end = std.sys.Clock.now() + limit_ms * 1_000_000
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(seconds(1)))?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, "$method $path HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n$body")?
+    std.sys.Net.set_nonblocking(fd, true)?
+    let reply = std.bytes.Bytes.new()
+    loop {
+        let got: Option<u64> = try { .Some(std.sys.Net.recv(fd, mut reply)?) } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => .None
+            _ => ?
+        }
+        if got is .Some(0) { break }
+        if got is .None {
+            if std.sys.Clock.now() >= end { fail std.sys.io(.TimedOut, path) }
+            std.sys.Clock.sleep(std.time.millis(2))
+        }
+    }
+    try { parse(reply.to_str()?)? } catch {
+        // The server died half way through its answer.
+        _ => fail std.sys.io(.UnexpectedEof, path)
+    }
+}
+
+/// Splits `HTTP/1.1 200 OK`, headers and body. A body shorter than promised is an error.
+priv fn parse(text: str) -> Reply fails { std.NotFound, std.Malformed, std.Overflow } {
+    let head_end = text.find("\r\n\r\n")?
+    let head = text[..head_end].clone()
+    let lines = head.split("\r\n")
+    let status = std.num.parse_u64(lines[0].split(" ").get(1)?)?
+    let body = text[head_end + 4..].clone()
+    for line in lines {
+        if std.text.ascii_lower_str(line).starts_with("content-length:") {
+            if std.num.parse_u64(line[15..].trim())? != body.len() { fail std.NotFound {} }
+        }
+    }
+    Reply { status, body }
+}
+
+priv fn seconds(n: i64) -> std.os.Timespec { std.os.Timespec { sec: n, nsec: 0 } }

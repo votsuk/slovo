@@ -1,0 +1,7 @@
+/// `core`: every decision the translator makes, as plain functions. It touches no clock, file,
+/// network or model, so each rule can be tested from numbers and text alone.
+Package {
+    name: "core"
+    src: "."
+    caps: []
+}

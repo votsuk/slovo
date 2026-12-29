@@ -1,0 +1,113 @@
+/// The one microphone and the one loudspeaker of a run.
+namespace service
+
+/// A service, so that tests can pull out the plug without having any device.
+pub shareable service Devices {
+    fn start_listening(id: str, channel: u64) fails { sound.Error };
+    /// Adds whatever has arrived, 16 kHz mono. False when the device is gone.
+    fn hear(mut into: Vec<f32>) -> bool;
+    fn stop_listening();
+    fn start_speaking(id: str) fails { sound.Error };
+    fn is_speaking() -> bool;
+    /// Adds 24 kHz mono to what is waiting to be played.
+    fn play(samples: [f32]) fails { sound.Error };
+    fn waiting_ms() -> u64;
+    fn set_muted(muted: bool);
+    fn stop_speaking();
+}
+
+/// Each list holds the open device or nothing. Opening and closing may take a second, so that happens
+/// outside the lock: `supervise` must get through at any moment to mute the loudspeaker.
+pub layer Devices.Real: Devices needs { sound.Native } {
+    let microphone: std.sync.Shared<std.sync.Mutex<Vec<sound.Microphone>>> = std.sync.Shared.new_mutex(Vec.new_linear<sound.Microphone>())
+    let loudspeaker: std.sync.Shared<std.sync.Mutex<Vec<sound.Loudspeaker>>> = std.sync.Shared.new_mutex(Vec.new_linear<sound.Loudspeaker>())
+    defer release_microphone(move microphone)
+    defer release_loudspeaker(move loudspeaker)
+
+    fn start_listening(id: str, channel: u64) fails { sound.Error } {
+        let fresh = sound.Microphone.open(id, channel)?
+        std.sync.Shared.with_mutex(microphone, { mut open => open.push_linear(move fresh) })
+    }
+    fn hear(mut into: Vec<f32>) -> bool {
+        std.sync.Shared.with_mutex(microphone, { mut open =>
+            if open.len() == 0 || open[0].lost() { false } else {
+                open[0].read(mut into)
+                true
+            }
+        })
+    }
+    fn stop_listening() {
+        while std.sync.Shared.with_mutex(microphone, { mut open => (try open.pop_linear()).ok() }) is .Some(m) { m.close() }
+    }
+    fn start_speaking(id: str) fails { sound.Error } {
+        let fresh = sound.Loudspeaker.open(id)?
+        std.sync.Shared.with_mutex(loudspeaker, { mut open => open.push_linear(move fresh) })
+    }
+    fn is_speaking() -> bool {
+        std.sync.Shared.with_mutex(loudspeaker, { mut open => open.len() > 0 && !open[0].lost() })
+    }
+    fn play(samples: [f32]) fails { sound.Error } {
+        std.sync.Shared.with_mutex(loudspeaker, { mut open => if open.len() > 0 { open[0].play(samples)? } })
+    }
+    fn waiting_ms() -> u64 {
+        std.sync.Shared.with_mutex(loudspeaker, { mut open => if open.len() > 0 { open[0].waiting_ms() } else { 0 } })
+    }
+    fn set_muted(muted: bool) {
+        std.sync.Shared.with_mutex(loudspeaker, { mut open => if open.len() > 0 { open[0].set_muted(muted) } })
+    }
+    fn stop_speaking() {
+        while std.sync.Shared.with_mutex(loudspeaker, { mut open => (try open.pop_linear()).ok() }) is .Some(l) { l.close() }
+    }
+}
+
+priv fn release_microphone(move shared: std.sync.Shared<std.sync.Mutex<Vec<sound.Microphone>>>) needs { sound.Native } {
+    std.sync.Shared.release_mutex_with(move shared, { move open => open.drain_with({ move m => m.close() }) })
+}
+
+priv fn release_loudspeaker(move shared: std.sync.Shared<std.sync.Mutex<Vec<sound.Loudspeaker>>>) needs { sound.Native } {
+    std.sync.Shared.release_mutex_with(move shared, { move open => open.drain_with({ move l => l.close() }) })
+}
+
+/// How often a missing device is looked for.
+priv const TRY_AGAIN_MS: u64 = 2000
+
+/// Keeps one device open. A device that is missing, also at the start, is trouble but no reason to
+/// end the service: it is opened when it comes back.
+@derive(Copy)
+pub struct Plug {
+    priv about: About
+    priv in_use: bool
+    priv missing: bool
+    priv try_again_ms: u64
+}
+
+pub fn Plug.new(about: About) -> Plug { Plug { about, in_use: false, missing: false, try_again_ms: 0 } }
+
+pub fn Plug.in_use(p: Plug) -> bool { p.in_use }
+
+/// `works` is whether the open device still does; `open` opens it anew.
+pub fn Plug.look(mut p: Plug, began: Began, wires: Wires, works: bool, open: () -> std.Result<(), sound.Error> from { open })
+needs { std.sys.Clock } {
+    if p.in_use && !works {
+        p.in_use = false
+        p.report_missing(wires, "It was unplugged or turned off.")
+    }
+    if p.in_use || began.ms() < p.try_again_ms { return }
+    match open() {
+        .Ok(_) => {
+            p.in_use = true
+            if p.missing { wires.tell(.Solved(p.about)) }
+            p.missing = false
+        }
+        .Err(e) => {
+            p.report_missing(wires, e.reason)
+            p.try_again_ms = began.ms() + TRY_AGAIN_MS
+        }
+    }
+}
+
+priv fn Plug.report_missing(mut p: Plug, wires: Wires, reason: str) {
+    let name = if p.about is .Microphone { "microphone" } else { "loudspeaker" }
+    if !p.missing { wires.trouble(p.about, "The $name does not work. $reason") }
+    p.missing = true
+}

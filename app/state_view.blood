@@ -1,0 +1,341 @@
+/// What the screens show, so that they hold no rules: every text, every choice, and what may be
+/// clicked now.
+namespace app
+
+/// One option of a menu, with the click that takes it.
+pub struct Choice {
+    pub label: str
+    pub chosen: bool
+    pub msg: Msg
+}
+
+/// A message above the card: what happened, then what to do. One that goes away by itself has no
+/// `dismiss`.
+pub struct Strip {
+    pub tone: Tone
+    pub what: str
+    pub advice: str
+    pub dismiss: Option<Msg> = .None
+}
+
+/// A dialog. The button named `yes` sends `Msg.Yes`, and Cancel sends `Msg.No`.
+@derive(Eq, Show)
+pub struct Question {
+    pub title: str
+    pub body: str
+    pub yes: str
+}
+
+pub const LOUDSPEAKER_NOTE: str = "A loudspeaker near the microphone will be heard by it and translated again. Let people listen with headphones."
+pub const VOCABULARY_NOTE: str = "Changes are used from the next start."
+/// Nothing else keeps a laptop awake once its lid is closed.
+pub const KEEP_OPEN: str = "Keep the lid open and the charger plugged in."
+pub const NO_SERVICES: str = "Each one is saved here when you press Start."
+
+/// Why Start cannot be pressed.
+priv fn State.blocker(s: State) -> Option<Strip> {
+    if !s.converting.is_empty() { return .Some(Strip { tone: .Info, what: "The recording is being prepared.", advice: "This takes a moment." }) }
+    let (what, advice) = s.hindrance()
+    if what.is_empty() { .None } else { .Some(Strip { tone: .Warning, what, advice }) }
+}
+
+priv fn State.hindrance(s: State) -> (str, str) {
+    if s.models is .Some(models) && s.inputs is .Some(inputs) {
+        if !models.missing.is_empty() {
+            return ("Some files of the translator are missing.", "Put them back, and this message goes away: ${std.text.join(models.missing, ", ")}")
+        }
+        if s.recording.is_empty() {
+            if s.access is .Denied { return ("This app may not use the microphone.", "Open System Settings, Privacy & Security, Microphone, and switch on Slovo.") }
+            let input = s.settings.input
+            if inputs.is_empty() { return ("No microphone was found.", "Plug one in.") }
+            if !is_connected(inputs, input) { return ("${input.name} is not connected.", "Plug it in, or choose another input in Audio.") }
+            if s.settings.channel > s.channels() { return ("${device_name(inputs, input)} has no channel ${s.settings.channel}.", "Choose another channel in Audio.") }
+        }
+        if s.settings.output is .Some(output) {
+            if s.outputs.is_empty() { return ("No headphones or loudspeaker were found.", "Plug some in, or choose no output in Audio.") }
+            if !is_connected(s.outputs, output) { return ("${output.name} is not connected.", "Plug it in, or choose another output in Audio.") }
+        }
+    }
+    ("", "")
+}
+
+/// Everything someone should know now, the most urgent first.
+pub fn State.strips(s: State) -> Vec<Strip> {
+    let strips: Vec<Strip> = []
+    if s.phase is .Ready && s.blocker() is .Some(b) { strips.push(b) }
+    if s.phase is .Loading {
+        let asking = s.access is .NotAsked && s.recording.is_empty() && s.loading.is_empty()
+        strips.push(Strip {
+            tone: .Info,
+            what: if s.loading.is_empty() { "Loading…" } else { "Loading ${s.loading}…" },
+            advice: if asking { "Click Allow when your Mac asks about the microphone." } else { "This can take a minute. Listeners hear nothing yet." },
+        })
+    }
+    s.add_problems(mut strips, { p => p.tone is .Danger })
+    let sound = s.sound()
+    if sound is .NoSound && !s.has_trouble(.Microphone) {
+        strips.push(Strip { tone: sound.tone(), what: "No sound is coming in.", advice: "Check that the microphone is switched on and its cable is plugged in." })
+    }
+    if sound is .Quiet {
+        strips.push(Strip { tone: sound.tone(), what: "The preacher is too quiet to be understood well.", advice: "Turn the microphone up, or move it closer." })
+    }
+    s.add_problems(mut strips, { p => !(p.tone is .Danger) && p.origin is .Running })
+    s.add_problems(mut strips, { p => !(p.tone is .Danger) && !(p.origin is .Running) })
+    strips
+}
+
+/// The newest first. What keeps the listeners from hearing cannot be dismissed: it goes away when it
+/// is put right.
+priv fn State.add_problems(s: State, mut strips: Vec<Strip>, wanted: (Problem) -> bool) {
+    for i in 0..s.problems.len() {
+        let p = s.problems[s.problems.len() - 1 - i]
+        if p.dismissed || !wanted(p) { continue }
+        let stays = p.tone is .Danger && p.origin is .Running
+        strips.push(Strip { tone: p.tone, what: p.what.clone(), advice: p.advice.clone(), dismiss: if stays { .None } else { .Some(.Dismiss(p.what.clone())) } })
+    }
+}
+
+priv fn State.has_trouble(s: State, about: service.About) -> bool { s.problems.any({ p => p.about == .Some(about) }) }
+
+// Live.
+
+pub fn State.can_start(s: State) -> bool {
+    s.phase is .Ready && !s.leaving && s.clock.is_some() && s.models.is_some() && s.inputs.is_some() && s.blocker().is_none()
+}
+
+pub fn State.is_stoppable(s: State) -> bool { s.phase is .Loading | .Live }
+
+/// The words on the large button. It sends `Msg.Stop` when `is_stoppable`, `Msg.Start` otherwise.
+pub fn State.button_text(s: State) -> str {
+    match s.phase {
+        .Ready => "Start"
+        .Loading | .Live => "Stop"
+        .Stopping => "Stopping…"
+    }
+}
+
+/// The one line that must be readable from a few steps away, so it says the worst there is.
+pub fn State.status(s: State) -> (str, Tone) {
+    match s.phase {
+        .Ready => if s.can_start() { ("Ready to start", .Good) } else if s.models.is_none() || s.inputs.is_none() || !s.converting.is_empty() { ("Getting ready…", .Info) } else { ("Not ready", .Warning) }
+        .Loading => ("Loading…", .Info)
+        .Live => {
+            if s.has_trouble(.Loudspeaker) { return ("No English sound", .Danger) }
+            if s.has_trouble(.Listening) || s.sound() is .NoSound { return ("Preacher not heard", .Danger) }
+            if s.is_silent() { return ("Sound is off", .Warning) }
+            (if s.recording.is_empty() { "Translating" } else { "Rehearsing" }, .Good)
+        }
+        .Stopping => ("Stopping…", .Info)
+    }
+}
+
+/// Somebody chose that nobody hears the English.
+pub fn State.is_silent(s: State) -> bool { s.muted || s.settings.output.is_none() }
+
+pub fn State.sound(s: State) -> Sound {
+    if !(s.phase is .Live) { .Off } else if s.has_trouble(.Microphone) { .NoSound } else { sound_of(s.ear, s.now_ms) }
+}
+
+/// The loudest sample of the last moment, 0 to 1, for `level_meter`.
+pub fn State.peak(s: State) -> f32 { if s.phase is .Live && !s.has_trouble(.Microphone) { s.ear.peak } else { 0.0 } }
+
+/// The median of the last phrases, from the first word to its English.
+pub fn State.delay_text(s: State) -> str {
+    if !(s.phase is .Live) { return "Not running" }
+    if s.delays.is_empty() { return "Waiting for the first phrase" }
+    let seconds = (core.percentile([d.to_i64() for d in s.delays], 50) + 500) / 1000
+    if seconds == 1 { "About 1 second" } else { "About $seconds seconds" }
+}
+
+pub fn State.running_text(s: State) -> str {
+    if s.phase is .Ready && s.length_ms > 0 { return "Stopped after ${clock_text(s.length_ms)}" }
+    if s.began_ms.is_none() { "Not running" } else { clock_text(s.length_ms) }
+}
+
+/// Beside the switch, which shows `!muted`. Without a tone nothing is wrong.
+pub fn State.english_text(s: State) -> (str, Option<Tone>) {
+    if s.has_trouble(.Loudspeaker) { return ("Not working. Listeners hear nothing.", .Some(.Danger)) }
+    let text = if s.settings.output.is_none() { "No output chosen in Audio" } else if s.muted { "Off. Listeners hear nothing." } else { "On" }
+    (text, if s.is_silent() { .Some(.Warning) } else { .None })
+}
+
+/// The Live screen shows the last lines only, 200 to 299 of them. It is drawn many times a second,
+/// and a thousand lines would take a quarter of a processor core from the translation. They go a
+/// hundred at a time, so that the words do not move under someone who scrolled up to read.
+pub fn State.first_shown(s: State) -> u64 {
+    let hundreds = s.transcript.len() / 100
+    if hundreds > 2 { (hundreds - 2) * 100 } else { 0 }
+}
+
+/// In place of an empty transcript.
+pub fn State.empty_text(s: State) -> str {
+    match s.phase {
+        .Ready => if s.can_start() { "Press Start when the service begins. $KEEP_OPEN" } else { "They appear here once a service runs." }
+        .Loading | .Live => "They appear here as the preacher speaks. $KEEP_OPEN"
+        .Stopping => "Nothing was said in this service."
+    }
+}
+
+/// At the foot of the sidebar, so that every screen shows whether a service runs.
+pub fn State.sidebar_text(s: State) -> str {
+    match s.phase {
+        .Ready => "Not running"
+        .Loading => "Loading…"
+        .Live => "Translating, ${s.running_text()}"
+        .Stopping => "Stopping…"
+    }
+}
+
+// Audio and Languages.
+
+/// The service keeps the sound and the voice it began with.
+pub fn State.can_change_sound(s: State) -> bool { s.phase is .Ready }
+
+/// Shown on Audio and Languages; "" when everything can be changed.
+pub fn State.locked_text(s: State) -> str { if s.can_change_sound() { "" } else { "Stop the translation to change this." } }
+
+pub fn State.choices(s: State, menu: Menu) -> Vec<Choice> {
+    match menu {
+        .Input => s.input_choices()
+        .Channel => s.channel_choices()
+        .Output => s.output_choices()
+        .Voice => s.voice_choices()
+    }
+}
+
+pub fn State.input_choices(s: State) -> Vec<Choice> {
+    let inputs: Vec<sound.Device> = s.inputs.clone() ?? []
+    let choices = device_choices(inputs, s.settings.input, { move d => .UseInput(d) })
+    if !s.recording.is_empty() {
+        for c in mut choices { c.chosen = false }
+    }
+    choices
+}
+
+pub fn State.output_choices(s: State) -> Vec<Choice> {
+    let choices = device_choices(s.outputs, s.settings.output.clone() ?? Chosen { id: NO_DEVICE }, { move d => .UseOutput(.Some(d)) })
+    choices.push(Choice { label: "No output", chosen: s.settings.output.is_none(), msg: .UseOutput(.None) })
+    choices
+}
+
+pub fn State.channel_choices(s: State) -> Vec<Choice> {
+    if !s.recording.is_empty() { return [] }
+    let chosen = s.settings.channel
+    let choices = [Choice { label: "Channel $n", chosen: n == chosen, msg: .UseChannel(n) } for n in 1..=s.channels()]
+    if chosen > s.channels() { choices.push(Choice { label: "Channel $chosen (not available)", chosen: true, msg: .UseChannel(chosen) }) }
+    choices
+}
+
+/// The file name of the rehearsal recording, or "".
+pub fn State.recording_name(s: State) -> str { file_name(if s.converting.is_empty() { s.recording } else { s.converting }) }
+
+/// What the recording is for, or which one is in use.
+pub fn State.recording_text(s: State) -> str {
+    if !s.converting.is_empty() { return "Preparing ${s.recording_name()}…" }
+    if s.recording.is_empty() { "Plays a file in place of the microphone" } else { "${s.recording_name()} plays in place of the microphone" }
+}
+
+/// Every kind of recording that may be picked. The first three are played as they are, and ffmpeg
+/// reads the others.
+pub const RECORDINGS: [str; 12] = ["wav", "mp3", "flac", "m4a", "aac", "ogg", "opus", "wma", "mp4", "mov", "mkv", "webm"]
+
+priv fn can_play(path: str) -> bool {
+    let name = std.text.lower(path)
+    for kind in RECORDINGS[0..3] {
+        if name.ends_with(".$kind") { return true }
+    }
+    false
+}
+
+pub fn State.voice_choices(s: State) -> Vec<Choice> {
+    [Choice { label: voice_label(v), chosen: v == s.voice(), msg: .UseVoice(v.clone()) } for v in s.voices()]
+}
+
+/// The translation model's file name without its ending.
+pub fn State.translation_text(s: State) -> str {
+    let name = if s.models is .Some(m) { m.translation.clone() } else { "" }
+    if name.is_empty() { "Not found" } else { name.replace(".gguf", "") }
+}
+
+priv fn State.voices(s: State) -> Vec<str> { if s.models is .Some(m) { m.voices.clone() } else { [DEFAULT_VOICE] } }
+
+/// The chosen voice, or the default when its file is gone.
+pub fn State.voice(s: State) -> str {
+    if s.voices().contains(s.settings.voice) { s.settings.voice.clone() } else { DEFAULT_VOICE }
+}
+
+/// How many channels the chosen input has; 1 when it is not connected.
+pub fn State.channels(s: State) -> u64 {
+    if s.inputs is .Some(inputs) {
+        for d in inputs {
+            if is_chosen(d, s.settings.input) { return std.num.max(d.channels, 1) }
+        }
+    }
+    1
+}
+
+/// An id that no device has.
+priv const NO_DEVICE: str = "\0"
+
+/// The system default first, and last a chosen device that is not connected.
+priv fn device_choices(devices: [sound.Device], chosen: Chosen, use_it: (move Chosen) -> Msg) -> Vec<Choice> {
+    let choices = [Choice { label: "System default", chosen: chosen.id.is_empty(), msg: use_it(Chosen {}) }]
+    for d in devices {
+        choices.push(Choice { label: d.name.clone(), chosen: d.id == chosen.id, msg: use_it(Chosen { id: d.id.clone(), name: d.name.clone() }) })
+    }
+    if chosen.id != NO_DEVICE && !chosen.id.is_empty() && !devices_have(devices, chosen.id) {
+        choices.push(Choice { label: "${chosen.name} (not connected)", chosen: true, msg: use_it(chosen.clone()) })
+    }
+    choices
+}
+
+priv fn devices_have(devices: [sound.Device], id: str) -> bool {
+    for d in devices {
+        if d.id == id { return true }
+    }
+    false
+}
+
+priv fn is_connected(devices: [sound.Device], chosen: Chosen) -> bool { chosen.id.is_empty() || devices_have(devices, chosen.id) }
+
+priv fn is_chosen(d: sound.Device, chosen: Chosen) -> bool { if chosen.id.is_empty() { d.is_default } else { d.id == chosen.id } }
+
+priv fn device_name(devices: [sound.Device], chosen: Chosen) -> str {
+    for d in devices {
+        if is_chosen(d, chosen) { return d.name.clone() }
+    }
+    chosen.name.clone()
+}
+
+// Vocabulary.
+
+/// What is wrong with the entry being written, once someone tried to save it; "" when nothing is.
+pub fn State.draft_problem(s: State) -> str {
+    if s.draft is .Some(d) && d.tried { term_problem(s.settings.terms, d.was, d.russian, d.english) } else { "" }
+}
+
+// History.
+
+/// In place of the lines of an opened service that has none.
+pub fn Opened.empty_text(o: Opened) -> str { if o.read { "Nothing was said in this service." } else { "Opening…" } }
+
+pub fn State.question(s: State) -> Option<Question> {
+    let .Some(dialog) = s.dialog else { return .None }
+    .Some(match dialog {
+        .Leave => Question {
+            title: "Stop the translation and close?",
+            body: "Listeners will hear no more English. What was said so far is saved.",
+            yes: "Stop and close",
+        }
+        .RestoreTerms => Question {
+            title: "Restore the original words?",
+            body: "Every word you added or changed will be lost.",
+            yes: "Restore",
+        }
+        .DeleteService { folder } => Question {
+            title: "Delete this service?",
+            body: "${title_of(folder)} will be moved to the ${if std.os.target() is .Windows { "Recycle Bin" } else { "Trash" }}.",
+            yes: "Delete",
+        }
+    })
+}

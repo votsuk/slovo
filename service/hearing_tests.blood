@@ -1,0 +1,84 @@
+/// Most of these hear real speech, so they need the installed models and `.work/clip-60s.wav`.
+namespace service
+
+priv const CLIP: str = ".work/clip-60s.wav"
+
+/// Everything `hear` sends. The clock starts when it has loaded.
+priv fn phrases_of(setup: Setup) -> Vec<Phrase>
+needs { speech.Native, sound.Native, Devices, std.sys.Clock, std.tasks.Tasks } {
+    let phrases: Vec<Phrase> = []
+    with_wires<(), std.tasks.NoError> { wires =>
+        let _ = all {
+            wires.end(.Hearing, try { hear(setup, wires)?; "" } catch {
+                speech.Error { message } => message
+                sound.Error { reason } => reason
+            }),
+            {
+                let _ = try wires.news.recv()
+                let _ = wires.go.send(Began.now())
+            },
+        }
+        while (try wires.heard.recv()).ok() is .Some(p) { phrases.push(p) }
+    }
+    phrases
+}
+
+@target(os: "macos")
+test "a listener that failed is replaced, and the phrase is heard by the new one" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Engines } {
+        let sound = sound.decode(CLIP)?.slice(0, 4 * HEARING_RATE)
+        let models = model_folder()
+        let l = open_listener(models)?
+        defer l.close()
+        with_wires<(), speech.Error>({ wires =>
+            let tries: u64 = 0
+            let words = with_listener<Vec<speech.Word>>(mut l, models, wires, { mut l =>
+                tries += 1
+                if tries == 1 { .Err(speech.Error { message: "a test" }) } else { try l.transcribe(sound) }
+            })?
+            assert tries == 2 && words[words.len() - 1].text == "церкви."
+            // Broken sound fails twice, and the listener still works afterwards.
+            let broken: Vec<f32> = Vec.filled(HEARING_RATE, std.f32.from_bits(0x7fc00000))
+            assert (try with_listener<Vec<speech.Word>>(mut l, models, wires, { mut l => try l.transcribe(broken) })).is_err()
+            assert l.transcribe(sound)?.len() == words.len()
+            // Told once: the second time nothing was repaired.
+            assert wires.news.len() == 1
+        })?
+    }
+}
+
+@target(os: "macos")
+@timeout(ms: 120000)
+test "a clause without its other half goes out after three seconds of silence" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Engines } {
+        // "По учению Христа Иисуса, дабы вы единодушно едиными устами", cut off there, then silence.
+        let clip = std.sys.Fs.read(CLIP)?
+        let header = clip.len() - sound.decode(CLIP)?.len() * 2
+        let file = clip.slice(0, header)
+        file.append_copy(clip.slice(header + 32 * 11_344, header + 32 * 16_080))
+        for _ in 0..32 * 5_000 { file.push(0) }
+        let dir = std.r#test.TempDir.with_prefix("service")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("cut.wav")?
+        std.sys.Fs.write(path, file)?
+        let phrases = phrases_of(setup_for(.Recording(path), ""))
+        assert phrases.len() == 2
+        assert phrases[0].russian.contains("Христа Иисуса") && !phrases[0].russian.contains("дабы")
+        assert phrases[1].russian.contains("дабы вы единодушно едиными устами")
+        assert [p.times.id for p in phrases] == [1, 2]
+        // The second is timed by its own words, not by the silence after them.
+        let t = phrases[1].times
+        assert t.spoken_start_ms == phrases[0].times.spoken_end_ms && t.spoken_end_ms < 5000
+        assert t.heard_ms >= t.spoken_end_ms + 2900 && t.heard_ms < t.spoken_end_ms + 4000
+    }
+}
+
+@target(os: "macos")
+@timeout(ms: 120000)
+test "no word is said twice where two phrases meet" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Engines } {
+        let phrases = phrases_of(Setup { seconds: .Some(30), ..setup_for(.Recording(CLIP), "") })
+        let text = std.text.lower(std.text.join([p.russian.clone() for p in phrases], " "))
+        for once in ["церкви", "единомыслии", "учению", "славили", "отца"] { assert text.split(once).len() == 2 }
+    }
+}

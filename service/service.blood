@@ -1,0 +1,216 @@
+/// One service from Start to Stop. Three stages run at once, each on its own thread with its own
+/// engine: `hear`, `translate_all` and `speak_all`. `supervise` stands between them and the window.
+namespace service
+
+pub enum Source {
+    /// `channel` counts from 1; an empty `id` is the system default.
+    Device { id: str, channel: u64 }
+    Recording { path: str }
+}
+
+pub struct Setup {
+    pub source: Source
+    /// `.None`: the English is only saved.
+    pub output_id: Option<str>
+    /// For this service alone.
+    pub results_folder: str
+    pub models_folder: str
+    /// A path: an app that was opened with a double click has a `PATH` without Homebrew.
+    pub server_program: str
+    pub glossary: Vec<core.Term>
+    pub voice: str
+    /// A file in `models_folder`. The small model gets Bible verses wrong, so it is never chosen here.
+    pub translation_model: str = "Hy-MT3-7B-Q4_K_M.gguf"
+    /// Plays only the beginning of a recording.
+    pub seconds: Option<u64> = .None
+}
+
+pub enum Event {
+    /// What is still loading, sent again whenever a part is done.
+    Loading { what: str }
+    Listening
+    /// The loudest sample of the last 0.1 seconds, from 0 to 1.
+    Level { peak: f32 }
+    /// `problem` says why nobody hears it. `at_ms` counts from `Listening`.
+    Phrase { id: u64, at_ms: u64, russian: str, english: str, delay_ms: u64, problem: str }
+    /// Something a person should know while the service goes on. `about` is enough to say it in plain
+    /// words; `message` has the details.
+    Trouble { about: About, message: str }
+    /// The trouble about this is over. Only the kinds that last have one.
+    Solved { about: About }
+    /// Always the last. `reason` is empty when somebody asked for it, and `ENDED` after a recording.
+    Stopped { reason: str }
+}
+
+@derive(Copy, Eq, Show)
+pub enum About {
+    // These last until they are `Solved`.
+    Microphone
+    Loudspeaker
+    /// The preacher is recorded but not understood.
+    Listening
+    /// The listeners hear everything all the same.
+    Saving
+    // These are over when they are told.
+    /// An engine broke and was started again.
+    Restart
+    /// A phrase was left out, because too many wait.
+    Behind
+}
+
+pub const ENDED: str = "The recording has ended."
+
+/// The buttons of a run, for any thread.
+pub struct Controls {
+    priv stopping: std.sync.Atomic<bool>
+    priv muted: std.sync.Atomic<bool>
+}
+
+pub fn Controls.new() -> Controls {
+    Controls { stopping: std.sync.Atomic.new(false), muted: std.sync.Atomic.new(false) }
+}
+
+/// Makes them ready for another run. Between `Stopped` and that run only: nothing reads them then.
+pub fn Controls.renew(c: Controls) { c.stopping.store(false, .SeqCst) }
+
+pub fn Controls.stop(c: Controls) { c.stopping.store(true, .SeqCst) }
+
+pub fn Controls.set_muted(c: Controls, muted: bool) { c.muted.store(muted, .SeqCst) }
+
+pub fn Controls.is_muted(c: Controls) -> bool { c.muted.load(.SeqCst) }
+
+pub fn Controls.is_stopping(c: Controls) -> bool { c.stopping.load(.SeqCst) }
+
+/// Everything native that `run` needs, for `provide` in `main` beside `std.sys.Host` and
+/// `std.tasks.PoolTasks`.
+pub bundle Engines = { speech.Native, voice.Native, sound.Native, Devices.Real }
+
+/// Runs the service until it is stopped or cannot go on. Give it a thread, and keep reading `events`
+/// until `Stopped`. That comes within two seconds of `stop`, with everything saved and the translation
+/// server gone. But an engine cannot be interrupted while it loads: `run` then returns a little later.
+pub fn run(setup: Setup, controls: Controls, events: std.sync.Channel<Event>)
+needs { speech.Native, voice.Native, sound.Native, Devices, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let missing = missing_files(setup)
+    if !missing.is_empty() {
+        let _ = events.send(.Stopped("These files are missing: ${std.text.join(missing, ", ")}"))
+        return
+    }
+    let news: std.sync.Channel<News> = std.sync.Channel.new(0)
+    defer std.sync.Channel.release(move news)
+    let go: std.sync.Channel<Began> = std.sync.Channel.new(0)
+    defer std.sync.Channel.release(move go)
+    let heard: std.sync.Channel<Phrase> = std.sync.Channel.new(WAITING)
+    defer std.sync.Channel.release(move heard)
+    let translated: std.sync.Channel<Phrase> = std.sync.Channel.new(WAITING)
+    defer std.sync.Channel.release(move translated)
+    let halting = std.sync.Shared.new_atomic(false)
+    defer std.sync.Shared.release_atomic(move halting)
+    let length_ms = std.sync.Shared.new_atomic<u64>(0)
+    defer std.sync.Shared.release_atomic(move length_ms)
+    let wires = Wires { news, go, heard, translated, length_ms, halting }
+    let _ = all {
+        supervise(controls, wires, events),
+        wires.end(.Hearing, try { hear(setup, wires)?; "" } catch {
+            speech.Error { message } => message
+            sound.Error { reason } => reason
+        }),
+        wires.end(.Translation, try { translate_all(setup, wires)?; "" } catch { e => explained(e) }),
+        wires.end(.Voice, try { speak_all(setup, controls, wires)?; "" } catch {
+            voice.Error { reason } => reason
+            // Writing to an open file fails without its path.
+            std.sys.IoError { path, kind } => "The results cannot be saved in ${if path.is_empty() { setup.results_folder } else { path }}: $kind"
+        }),
+    }
+}
+
+/// Starts the stages together, ends them all when one fails, and passes on what they say. It never
+/// waits for the reader of `events` before the end, so that a slow window cannot hold up a stop.
+priv fn supervise(controls: Controls, wires: Wires, events: std.sync.Channel<Event>) needs { Devices, std.sys.Clock } {
+    let loading: Vec<Part> = [.Hearing, .Translation, .Voice]
+    let running: Vec<Part> = [.Hearing, .Translation, .Voice]
+    let failure = ""
+    // Did not fit into `events` yet.
+    let unsent: std.VecDeque<Event> = std.VecDeque.new()
+    unsent.push_back(.Loading(names(loading)))
+    while !running.is_empty() {
+        if controls.is_stopping() { wires.halt() }
+        // An engine that is still loading holds nothing that matters. The server would.
+        if wires.is_halting() && running.all({ part => part != .Translation && loading.contains(part) }) { break }
+        Devices.set_muted(controls.is_muted() || wires.is_halting())
+        match wires.news.recv_timeout(20_000_000) {
+            .Ok(.Loaded(part)) => {
+                loading.retain({ other => other != part })
+                if loading.is_empty() {
+                    unsent.push_back(.Listening)
+                    let began = Began.now()
+                    for _ in running { let _ = wires.go.send(began) }
+                } else {
+                    unsent.push_back(.Loading(names(loading)))
+                }
+            }
+            .Ok(.Ended { part, reason }) => {
+                running.retain({ other => other != part })
+                // What breaks after a stop broke because of it.
+                if !reason.is_empty() && !wires.is_halting() {
+                    failure = reason.clone()
+                    wires.halt()
+                }
+            }
+            .Ok(.Tell(.Level(peak))) => { if unsent.is_empty() { let _ = events.try_send(.Level(peak)) } }
+            .Ok(.Tell(event)) => unsent.push_back(event.clone())
+            .Err(_) => {}
+        }
+        while unsent.pop_front() is .Some(event) {
+            if events.try_send(event) is .Err(.Full { item }) {
+                unsent.push_front(item.clone())
+                break
+            }
+        }
+    }
+    unsent.push_back(.Stopped(if wires.is_halting() { failure } else { ENDED }))
+    while unsent.pop_front() is .Some(event) { let _ = events.send(event) }
+}
+
+priv fn names(parts: [Part]) -> str {
+    std.text.join([match part {
+        .Hearing => "Russian recognition"
+        .Translation => "translation"
+        .Voice => "the English voice"
+    } for part in parts], ", ")
+}
+
+priv const VOICE_DETECTION: str = "silero-vad-v6.2-F32.gguf"
+priv const RECOGNITION: str = "gigaam-v4-e2e-rnnt-Q8_0.gguf"
+
+/// Phonon comes as another file for each system.
+priv fn phonon() -> str { if std.os.target() is .MacOs { "phonon-coreml/phonon-31m-en" } else { "phonon-31m-en" } }
+
+/// Files that a run would need and that are not there.
+pub fn missing_files(setup: Setup) -> Vec<str> needs { std.sys.Fs } {
+    let models = setup.models_folder
+    let wanted: Vec<str> = [
+        setup.server_program.clone(),
+        "$models/$VOICE_DETECTION",
+        "$models/$RECOGNITION",
+        "$models/${setup.translation_model}",
+        "$models/${phonon()}",
+    ]
+    // The Windows folder keeps its default voice elsewhere.
+    if std.os.target() is .MacOs { wanted.push("$models/${phonon()}/voices/${setup.voice}.safetensors") }
+    if setup.source is .Recording(path) { wanted.push(path.clone()) }
+    [path.clone() for path in wanted if !(std.sys.Fs.exists(path) ?? false)]
+}
+
+pub fn find_server() -> Option<str> needs { std.sys.Env, std.sys.Fs } { find_program("llama-server", std.sys.Env.var("PATH") ?? "") }
+
+/// Where a program is installed: in one of the folders of `path`, or where Homebrew puts it.
+pub fn find_program(called: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    let name = if std.os.target() is .Windows { "$called.exe" } else { called }
+    let folders = std.path.split_paths(path)
+    folders.append_move(["/opt/homebrew/bin", "/usr/local/bin"])
+    for folder in folders {
+        let program = std.path.join(folder, name)
+        if std.sys.Fs.exists(program) ?? false { return .Some(program) }
+    }
+    .None
+}

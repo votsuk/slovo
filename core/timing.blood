@@ -1,0 +1,99 @@
+/// When a phrase plays, and how late the listeners hear it.
+namespace core
+
+/// The fastest playback that still sounds natural.
+pub const MAX_RATE: f32 = 1.2
+
+@derive(Copy, Eq, Show)
+pub struct Slot {
+    pub start_ms: u64
+    pub rate: f32
+}
+
+/// When to play a phrase that is ready at `ready_ms`, after a queue that ends at `queue_end_ms`.
+/// The rate is just high enough to win back the wait within this phrase, up to `MAX_RATE`. It
+/// lasts `speech_ms / rate`, and that end is the next call's `queue_end_ms`.
+pub fn next_slot(ready_ms: u64, queue_end_ms: u64, speech_ms: u64) -> Slot {
+    let start_ms = std.num.max(ready_ms, queue_end_ms)
+    let backlog = start_ms - ready_ms
+    if backlog == 0 {
+        return Slot { start_ms, rate: 1.0 }
+    }
+    if backlog >= speech_ms {
+        return Slot { start_ms, rate: MAX_RATE }
+    }
+    let needed = speech_ms.to_f32() / (speech_ms - backlog).to_f32()
+    Slot { start_ms, rate: std.num.min(needed, MAX_RATE) }
+}
+
+/// After an outage the listeners need what is being said now, not all that they missed.
+priv const LATEST_MS: u64 = 20_000
+
+/// Whether a phrase that would play at `play_ms` is better left out.
+pub fn is_too_late(spoken_end_ms: u64, play_ms: u64) -> bool { play_ms > spoken_end_ms + LATEST_MS }
+
+/// The life of one phrase, all on the same clock.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Times {
+    pub id: u64
+    pub spoken_start_ms: u64
+    pub spoken_end_ms: u64
+    pub heard_ms: u64
+    pub translated_ms: u64
+    pub voiced_ms: u64
+    pub play_start_ms: u64
+    pub play_end_ms: u64
+}
+
+/// Delays in milliseconds. Each is one that really occurred, never an average of two.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Delay {
+    pub median_ms: i64
+    pub p95_ms: i64
+    pub worst_ms: i64
+    /// The median of the last quarter of the phrases minus that of the first quarter. Above zero,
+    /// the translation is falling behind.
+    pub drift_ms: i64
+}
+
+@derive(Eq, Show)
+pub struct Summary {
+    pub phrases: u64
+    /// From the first word of a phrase to the start of its translation: the listener's delay.
+    pub from_start: Delay
+    /// From the last word of a phrase to the start of its translation.
+    pub from_end: Delay
+}
+
+/// The delays of a run whose `times` are in spoken order. All zero when there are none.
+pub fn summary(times: [Times]) -> Summary {
+    Summary {
+        phrases: times.len(),
+        from_start: delay_of([t.play_start_ms.to_i64() - t.spoken_start_ms.to_i64() for t in times]),
+        from_end: delay_of([t.play_start_ms.to_i64() - t.spoken_end_ms.to_i64() for t in times]),
+    }
+}
+
+priv fn delay_of(delays: [i64]) -> Delay {
+    let count = delays.len()
+    if count == 0 {
+        return Delay { median_ms: 0, p95_ms: 0, worst_ms: 0, drift_ms: 0 }
+    }
+    let quarter = std.num.max(count / 4, 1)
+    Delay {
+        median_ms: percentile(delays, 50),
+        p95_ms: percentile(delays, 95),
+        worst_ms: percentile(delays, 100),
+        drift_ms: percentile(delays[count - quarter..], 50) - percentile(delays[..quarter], 50),
+    }
+}
+
+/// The smallest value that at least `percent` percent of the values do not exceed; 0 without values.
+pub fn percentile(values: [i64], percent: u64) -> i64 {
+    if values.is_empty() {
+        return 0
+    }
+    let sorted = [v for v in values]
+    sorted.sort()
+    sorted[(sorted.len() * percent + 99) / 100 - 1]
+}

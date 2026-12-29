@@ -1,0 +1,87 @@
+namespace core
+
+priv fn found(terms: [str], text: str) -> Vec<str> {
+    let glossary = [Term { russian: term.clone(), english: "x" } for term in terms]
+    [term.russian.clone() for term in matching_terms(glossary, text)]
+}
+
+priv fn finds(term: str, text: str) -> bool {
+    found([term.clone()], text).len() == 1
+}
+
+test "a term is found in every case and number" {
+    for text in ["Благодать вам", "без благодати", "спасены благодатью."] {
+        assert finds("благодать", text)
+    }
+    for text in ["в служении", "о служениях", "этим служением", "много служений"] {
+        assert finds("служение", text)
+    }
+    for text in ["наша поместная церковь", "в поместной церкви", "поместных церквей", "поместными церквями", "поместной церковью"] {
+        assert finds("поместная церковь", text)
+    }
+    for text in ["псалом", "псалма", "псалмы", "псалмами"] {
+        assert finds("псалом", text)
+    }
+    for text in ["Агнец Божий", "Агнца Божьего", "Агнцем Божиим"] {
+        assert finds("Агнец Божий", text)
+    }
+    for text in ["Дух Святой", "Духа Святого", "Духом Святым", "о Духе Святом"] {
+        assert finds("Дух Святой", text)
+    }
+    assert finds("десятина", "принесите десятины")
+    assert finds("община", "пять общин")
+}
+
+test "all words of a term must stand together and in order" {
+    assert finds("общее пение", "Мы любим ОБЩЕЕ пение!")
+    assert finds("общее пение", "занимаются там вот общим пением там")
+    assert finds("общее пение", "для общего пения")
+    assert !finds("общее пение", "при общем ликовании утренних звёзд")
+    assert !finds("общее пение", "общее дело и пение")
+    assert !finds("общее пение", "пение общее")
+    assert !finds("общее пение", "это было общее")
+}
+
+test "words that only begin alike are different words" {
+    assert !finds("благодать", "мы благодарны, благодарим, благодатный огонь")
+    assert !finds("служение", "служитель служит")
+    assert !finds("воскресение", "в это воскресенье")
+    assert !finds("освящение", "плохое освещение")
+    assert !finds("хор", "хорошо, хороший, хоровой")
+    assert !finds("Святой Дух", "святая духовность")
+    assert !finds("гимн", "гимназия")
+}
+
+test "ё, capitals and a lost double letter do not matter" {
+    assert finds("звёзды", "Звезды")
+    assert finds("Колоссянам", "послание к колосянам")
+    assert finds("колосянам", "К КОЛОССЯНАМ 3:16")
+}
+
+test "only the terms present come back, once each and in glossary order" {
+    assert found(["служение", "благодать", "хор"], "Хор — это служение. Хор! Наше служение") == ["служение", "хор"]
+    assert found(["хор"], "").is_empty()
+    assert found(["", "—"], "Хор — это").is_empty()
+}
+
+test "every church term matches itself, appears once and has clean English" {
+    let terms = church_terms()
+    let seen = Set.new<str>()
+    for term in terms {
+        assert finds(term.russian, term.russian)
+        assert seen.insert(term.russian.clone())
+        assert judge(term.russian, term.english, []) == .Good
+    }
+}
+
+test "the recording's own sentences pick the right church terms" {
+    let terms = church_terms()
+    let text = "Псалмами, славословием и духовными песнями, во благодати воспевая в сердцах ваших Господу"
+    assert [t.russian.clone() for t in matching_terms(terms, text)] == ["славословие", "духовная песнь", "псалом", "благодать"]
+    assert matching_terms(terms, "при общем ликовании утренних звёзд, когда все сыны Божии восклицали от радости").is_empty()
+}
+
+test "terms are found as the recognizer wrote them in a real sermon" {
+    assert [t.english.clone() for t in matching_terms(church_terms(), "да, то есть и повязкой, и на лбу и в сердце своём")] == ["frontlets on the forehead"]
+    assert [t.english.clone() for t in matching_terms(church_terms(), "Мы купили АБЭКу, и он сейчас на хом скул")] == ["the Abeka curriculum", "homeschooling"]
+}

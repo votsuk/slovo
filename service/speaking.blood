@@ -1,0 +1,115 @@
+/// The last stage: speaks each phrase, places it after the one before, and saves the results.
+namespace service
+
+/// Where the English of the next phrase can begin.
+priv struct Output {
+    id: Option<str>
+    plug: Plug
+    /// Without a loudspeaker, when the last phrase would have ended.
+    end_ms: u64
+}
+
+/// The loudspeaker knows best what is still waiting in it.
+priv fn Output.free_at(o: Output, now_ms: u64) -> u64 needs { Devices } {
+    if o.id.is_none() { std.num.max(now_ms, o.end_ms) } else { now_ms + Devices.waiting_ms() }
+}
+
+/// Whether the phrases can be heard, or need not be. Also brings back a lost loudspeaker.
+priv fn Output.works(mut o: Output, began: Began, controls: Controls, wires: Wires) -> bool needs { Devices, std.sys.Clock } {
+    let .Some(id) = o.id.clone() else { return true }
+    o.plug.look(began, wires, Devices.is_speaking(), { =>
+        Devices.stop_speaking()
+        let opened = try Devices.start_speaking(id)
+        // It must not say a word before `supervise` gets to it.
+        Devices.set_muted(controls.is_muted())
+        opened
+    })
+    o.plug.in_use()
+}
+
+/// How often the loudspeaker is looked after between phrases.
+priv const LOOK_NS: u64 = 200_000_000
+
+pub fn speak_all(setup: Setup, controls: Controls, wires: Wires)
+needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs } fails { voice.Error, std.sys.IoError } {
+    defer std.sync.Channel.close(wires.translated)
+    let speaker = voice.Speaker.open("${setup.models_folder}/${phonon()}", setup.voice)?
+    defer speaker.close()
+    let _ = speaker.speak("Grace and peace to you.")?
+    let .Some(began) = wires.wait_for_start(.Voice) else { return }
+    let results = Results.new(setup.results_folder)
+    defer results.close()
+    defer Devices.stop_speaking()
+    let output = Output { id: setup.output_id.clone(), plug: Plug.new(.Loudspeaker), end_ms: 0 }
+    // The listeners matter more than the log, so a full disk stops nothing.
+    let saving = true
+    note_saving(mut saving, try results.open(), wires)
+    loop {
+        let works = output.works(began, controls, wires)
+        let .Some(phrase) = wires.translated.recv_timeout(LOOK_NS).ok() else {
+            if wires.translated.is_closed() && wires.translated.len() == 0 { break }
+            continue
+        }
+        let samples: Vec<f32> = []
+        if phrase.problem.is_empty() {
+            if wires.is_halting() {
+                phrase.problem = STOPPED
+            } else if !works {
+                phrase.problem = "no loudspeaker"
+            } else if core.is_too_late(phrase.times.spoken_end_ms, output.free_at(began.ms())) {
+                phrase.problem = TOO_LATE
+            }
+        }
+        if phrase.problem.is_empty() {
+            match move try speaker.speak(phrase.english) {
+                .Ok(spoken) => { samples = spoken.samples.clone() }
+                .Err(e) => { phrase.problem = "speech failed: ${e.reason}" }
+            }
+        }
+        if phrase.problem.is_empty() {
+            phrase.times.voiced_ms = began.ms()
+            let slot = core.next_slot(phrase.times.voiced_ms, output.free_at(phrase.times.voiced_ms), playing_ms(samples))
+            if slot.rate > 1.0 { samples = voice.faster(samples, slot.rate) }
+            phrase.rate = slot.rate
+            // Speeding up takes a moment, and nothing can play before it exists.
+            let start_ms = output.free_at(began.ms())
+            try {
+                if output.id.is_some() { Devices.play(samples)? }
+                phrase.times.play_start_ms = start_ms
+                phrase.times.play_end_ms = start_ms + playing_ms(samples)
+                output.end_ms = phrase.times.play_end_ms
+            } catch {
+                sound.Error { reason } => { phrase.problem = "speech failed: $reason" }
+            }
+        }
+        if phrase.problem != NO_WORDS { wires.tell(phrase_event(phrase)) }
+        note_saving(mut saving, try results.add(move phrase, samples), wires)
+    }
+    // The last words are still in the loudspeaker.
+    while !wires.is_halting() && Devices.is_speaking() && Devices.waiting_ms() > 0 { std.sys.Clock.sleep(std.time.millis(20)) }
+    let _ = results.finish(wires.length_ms.with({ length => length.load(.SeqCst) }))?
+}
+
+priv fn note_saving(mut saving: bool, done: std.Result<(), std.sys.IoError>, wires: Wires) {
+    match done {
+        .Ok(_) => { if !saving { wires.tell(.Solved(.Saving)) } }
+        .Err(e) => { if saving { wires.trouble(.Saving, "The results cannot be saved: ${e.kind}. The service goes on.") } }
+    }
+    saving = done is .Ok(_)
+}
+
+priv fn phrase_event(p: Phrase) -> Event {
+    .Phrase {
+        id: p.times.id,
+        at_ms: p.times.spoken_start_ms,
+        russian: p.russian.clone(),
+        english: p.english.clone(),
+        delay_ms: std.u64.saturating_sub(p.times.play_start_ms, p.times.spoken_start_ms),
+        problem: p.problem.clone(),
+    }
+}
+
+priv fn playing_ms(samples: [f32]) -> u64 {
+    let rate = voice.SAMPLE_RATE.to_u64()
+    (samples.len() * 1000 + rate - 1) / rate
+}

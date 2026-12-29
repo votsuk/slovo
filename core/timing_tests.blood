@@ -1,0 +1,84 @@
+namespace core
+
+test "a phrase on time plays at once and at its own speed" {
+    assert next_slot(5000, 0, 3000) == Slot { start_ms: 5000, rate: 1.0 }
+    assert next_slot(5000, 5000, 3000) == Slot { start_ms: 5000, rate: 1.0 }
+}
+
+test "a late phrase speeds up just enough to win back the wait" {
+    let slot = next_slot(5000, 5300, 3300)
+    assert slot.start_ms == 5300
+    assert slot.rate > 1.0999 && slot.rate < 1.1001
+    assert next_slot(5000, 9000, 3000) == Slot { start_ms: 9000, rate: MAX_RATE }
+}
+
+test "phrases never overlap, start early or race, and more backlog is never slower" (seed: u64, mut t: std.Tape) {
+    let ready: u64 = 0
+    let queue_end: u64 = 0
+    for _ in 0..t.uint_span(1, 60) {
+        ready += t.pick(8000)
+        let speech = t.pick(12000)
+        let slot = next_slot(ready, queue_end, speech)
+        assert slot.start_ms == std.num.max(ready, queue_end)
+        assert slot.rate >= 1.0 && slot.rate <= MAX_RATE
+        assert slot.rate > 1.0 || queue_end <= ready || speech > 100 * (queue_end - ready)
+        let later = next_slot(ready, queue_end + t.pick(2000), speech)
+        assert later.rate >= slot.rate
+        // No jump: one more millisecond of backlog moves a real phrase's rate by almost nothing.
+        if speech >= 1000 {
+            assert next_slot(ready, queue_end + 1, speech).rate - slot.rate < 0.002
+        }
+        queue_end = slot.start_ms + (speech.to_f32() / slot.rate).to_u64()
+    }
+}
+
+/// A phrase of two seconds, heard after `delay_ms` from its first word.
+priv fn heard_after(id: u64, delay_ms: u64) -> Times {
+    let start = id * 4000
+    Times {
+        id,
+        spoken_start_ms: start,
+        spoken_end_ms: start + 2000,
+        heard_ms: start + 2600,
+        translated_ms: start + 2900,
+        voiced_ms: start + delay_ms,
+        play_start_ms: start + delay_ms,
+        play_end_ms: start + delay_ms + 2000,
+    }
+}
+
+test "the summary uses exact order statistics" {
+    // Delays 3010, 3020 .. 4000 in a scrambled order.
+    let result = summary([heard_after(i, 3010 + i * 37 % 100 * 10) for i in 0..100])
+    assert result.phrases == 100
+    assert result.from_start.median_ms == 3500
+    assert result.from_start.p95_ms == 3950
+    assert result.from_start.worst_ms == 4000
+    assert result.from_end.median_ms == 1500
+    assert result.from_end.worst_ms == 2000
+}
+
+test "drift is the last quarter against the first" {
+    let slower = summary([heard_after(i, if i < 6 { 3000 } else { 3000 + i * 100 }) for i in 0..8])
+    assert slower.from_start.drift_ms == 600
+    assert slower.from_end.drift_ms == 600
+    let faster = summary([heard_after(0, 5000), heard_after(1, 9000), heard_after(2, 4000)])
+    assert faster.from_start.drift_ms == -1000
+    // One bad phrase is not a drift.
+    assert summary([heard_after(i, if i == 11 { 30000 } else { 3000 }) for i in 0..12]).from_start.drift_ms == 0
+}
+
+test "short and empty runs still have a summary" {
+    assert summary([]).phrases == 0
+    assert summary([]).from_start.worst_ms == 0
+    let one = summary([heard_after(1, 1500)])
+    assert one.from_start == Delay { median_ms: 1500, p95_ms: 1500, worst_ms: 1500, drift_ms: 0 }
+    // Playing before the speaker finished is a negative delay, not a crash.
+    assert one.from_end.median_ms == -500
+}
+
+test "a phrase is left out once it is twenty seconds old" {
+    assert !is_too_late(5000, 4000)
+    assert !is_too_late(5000, 25_000)
+    assert is_too_late(5000, 25_001)
+}

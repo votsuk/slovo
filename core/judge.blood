@@ -1,0 +1,138 @@
+/// Whether a translation may be spoken.
+namespace core
+
+@derive(Copy, Eq, Show)
+pub enum Verdict {
+    Good
+    Empty
+    LeakedPrompt
+    RepeatsPrevious
+    TooLong
+    NotEnglish
+}
+
+/// Checks one translation. Text from before or after `clean` gets the same verdict.
+pub fn judge(russian_text: str, english_text: str, previous: [Pair]) -> Verdict {
+    if has_leaked_label(russian_text, english_text) {
+        return .LeakedPrompt
+    }
+    for c in english_text.chars() {
+        // Cyrillic, or Chinese and beyond: the voice can read neither.
+        if is_cyrillic(c) || c >= 0x2E80 {
+            return .NotEnglish
+        }
+    }
+    let russian = words(russian_text)
+    let english = words(english_text)
+    if english.is_empty() {
+        return .Empty
+    }
+    for pair in previous {
+        if repeats(english, words(pair.english)) && !same_source(russian, words(pair.russian)) {
+            return .RepeatsPrevious
+        }
+    }
+    // English needs about half as many words again for its articles; short phrases vary more.
+    if english.len() > 2 * russian.len() + 8 { .TooLong } else { .Good }
+}
+
+/// The translation as it should be spoken: one line, without emphasis marks or quotes put around
+/// the whole text.
+pub fn clean(english_text: str) -> str {
+    let line: str = ""
+    for c in english_text.replace("*", "").chars() {
+        let space = c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == 0xA0
+        if !space {
+            std.text.push_scalar(mut line, c)
+        } else if !line.is_empty() && !line.ends_with(" ") {
+            line.push(" ")
+        }
+    }
+    let text = line.trim()
+    for (open, close) in [("\"", "\""), ("“", "”")] {
+        if text.len() > open.len() + close.len() && text.starts_with(open) && text.ends_with(close) {
+            let inside = text[open.len()..text.len() - close.len()].trim()
+            if !inside.contains(open) && !inside.contains(close) {
+                return inside
+            }
+        }
+    }
+    text
+}
+
+/// The wording of `messages` that no sermon would contain. "Source text" is not here: the model
+/// always leaks it in its brackets, and a preacher may well speak of the source text.
+priv const LABELS: [str; 6] = [
+    "background information",
+    "a live russian christian sermon",
+    "the speaker has just said",
+    "reference the following",
+    "translate the following",
+    "translated result",
+]
+
+/// Recognized speech has no square brackets, so one in the translation came from the prompt.
+priv fn has_leaked_label(russian_text: str, english_text: str) -> bool {
+    if english_text.contains("[") && !russian_text.contains("[") {
+        return true
+    }
+    // A model adds its note after the translation; at the start it is the preacher's.
+    if (english_text.trim().find("Note:") ?? 0) > 0 {
+        return true
+    }
+    let lower = std.text.lower(english_text)
+    for label in LABELS {
+        if lower.contains(label) {
+            return true
+        }
+    }
+    false
+}
+
+/// Most neighbouring word pairs of `english` already stand in `earlier`. Under five words two
+/// different phrases can rightly end up the same ("Thank you very much").
+priv fn repeats(english: [str], earlier: [str]) -> bool {
+    if english.len() < 5 || earlier.len() < 2 {
+        return false
+    }
+    let known = Set.new<str>()
+    for i in 1..earlier.len() {
+        known.insert("${earlier[i - 1]} ${earlier[i]}")
+    }
+    let shared: u64 = 0
+    for i in 1..english.len() {
+        if known.contains("${english[i - 1]} ${english[i]}") {
+            shared += 1
+        }
+    }
+    shared * 10 >= (english.len() - 1) * 6
+}
+
+/// At least half of the telling words of `russian` were already in `earlier`. A preacher repeats
+/// a sentence with other endings and little words, so only the start of longer words counts.
+priv fn same_source(russian: [str], earlier: [str]) -> bool {
+    if russian == earlier {
+        return true
+    }
+    let known = Set.new<str>()
+    for word in earlier {
+        known.insert(word_start(word))
+    }
+    let telling: u64 = 0
+    let shared: u64 = 0
+    for word in russian {
+        // Every Russian letter is two bytes: skip words under four letters.
+        if word.len() >= 8 {
+            telling += 1
+            if known.contains(word_start(word)) {
+                shared += 1
+            }
+        }
+    }
+    telling > 0 && shared * 2 >= telling
+}
+
+priv fn word_start(word: str) -> str {
+    let start: view str = word[..word.floor_char_boundary(std.num.min(word.len(), 10))]
+    start.to_owned()
+}

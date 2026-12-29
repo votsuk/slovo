@@ -1,0 +1,77 @@
+/// Whether the preacher can be heard, judged from the loudness that the service reports.
+namespace app
+
+@derive(Copy, Eq, Show)
+pub enum Sound {
+    Off
+    /// Nobody has spoken for a while, or not yet. Nothing is wrong.
+    Waiting
+    Good
+    Quiet
+    NoSound
+}
+
+pub fn Sound.label(s: Sound) -> str {
+    match s {
+        .Off => "Not listening"
+        .Waiting => "Waiting for speech"
+        .Good => "Good"
+        .Quiet => "Quiet"
+        .NoSound => "No sound"
+    }
+}
+
+pub fn Sound.tone(s: Sound) -> Tone {
+    match s {
+        .Off | .Waiting => .Info
+        .Good => .Good
+        .Quiet => .Warning
+        .NoSound => .Danger
+    }
+}
+
+/// A preacher may well stay silent this long.
+priv const PAUSE_MS: u64 = 20_000
+/// -60 dB. A live microphone in a silent church is above it now and then; a loose cable never is.
+priv const SIGNAL: f32 = 0.001
+/// -54 dB. Louder than most rooms, so probably speech.
+priv const FAINT: f32 = 0.002
+/// -30 dB. Speech at a sensible level passes it several times in every sentence.
+priv const CLEAR: f32 = 0.03
+/// Five seconds of `Level` events.
+priv const ENOUGH: u64 = 50
+
+@derive(Copy)
+priv struct Ear {
+    peak: f32 = 0.0
+    signal_ms: u64 = 0
+    /// When speech was last clear, or listening began.
+    clear_ms: u64 = 0
+    was_clear: bool = false
+    /// Counts up with every faint sound and down with every silence, so that a few coughs in a long
+    /// prayer are not taken for a preacher who is too quiet.
+    faint: u64 = 0
+}
+
+priv fn new_ear(now_ms: u64) -> Ear { Ear { signal_ms: now_ms, clear_ms: now_ms } }
+
+priv fn hear_level(mut e: Ear, now_ms: u64, peak: f32) {
+    e.peak = peak
+    if peak >= SIGNAL { e.signal_ms = now_ms }
+    if peak >= CLEAR {
+        e.clear_ms = now_ms
+        e.was_clear = true
+        e.faint = 0
+    } else if peak >= FAINT {
+        e.faint = std.num.min(e.faint + 1, 2 * ENOUGH)
+    } else {
+        e.faint = std.u64.saturating_sub(e.faint, 1)
+    }
+}
+
+/// Also right when no `Level` comes any more, as after a microphone was unplugged.
+priv fn sound_of(e: Ear, now_ms: u64) -> Sound {
+    if now_ms - e.signal_ms >= PAUSE_MS { return .NoSound }
+    if now_ms - e.clear_ms < PAUSE_MS { return if e.was_clear { .Good } else { .Waiting } }
+    if e.faint >= ENOUGH { .Quiet } else { .Waiting }
+}

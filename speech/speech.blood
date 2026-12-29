@@ -1,0 +1,105 @@
+/// Hears a live sermon: says when someone is speaking and writes down the Russian words.
+namespace speech
+
+/// The native calls. Provide `speech.Native` once, at the program's root.
+pub shareable extern service Native {
+    priv fn open(
+        vad_model: std.ffi.CStr,
+        speech_model: std.ffi.CStr,
+        mut error: [u8],
+    ) -> Option<std.ffi.MutPtr<u8>> = "speech_open"
+
+    priv fn voice(handle: std.ffi.MutPtr<u8>, samples: [f32], mut out: [f32], mut error: [u8]) -> i64 = "speech_voice"
+
+    priv fn transcribe(handle: std.ffi.MutPtr<u8>, samples: [f32], mut error: [u8]) -> i64 = "speech_transcribe"
+
+    priv fn words(handle: std.ffi.MutPtr<u8>, mut out: [u8], mut times: [i64]) -> i64 = "speech_words"
+
+    priv fn close(handle: std.ffi.MutPtr<u8>) = "speech_close"
+}
+
+/// What the native engine said went wrong.
+@derive(Show)
+pub struct Error {
+    pub message: str
+}
+
+/// One recognized word with the punctuation after it. The times count from the start of the audio.
+@derive(Eq, Show)
+pub struct Word {
+    pub text: str
+    pub start_ms: u64
+    pub end_ms: u64
+}
+
+/// Samples behind each voice probability: 32 ms at 16 kHz.
+pub const FRAME: u64 = 512
+
+/// Both loaded models and the running state of voice detection. Use it from one thread at a time.
+pub linear struct Listener {
+    priv handle: std.ffi.MutPtr<u8>
+    priv last_ms: f64
+}
+
+/// Loads both models. Slow, so open one listener before the sermon and keep it.
+pub fn Listener.open(vad_model: str, speech_model: str) -> Listener needs { Native } fails { Error } {
+    let error: [u8; 512] = [0; 512]
+    provide { std.mem.Arena } {
+        let vad = std.ffi.CStr.from_str(vad_model) catch { _ => fail Error { message: "bad path: $vad_model" } }
+        let words = std.ffi.CStr.from_str(speech_model) catch { _ => fail Error { message: "bad path: $speech_model" } }
+        let .Some(handle) = Native.open(vad, words, mut error) else { fail engine_error(error) }
+        Listener { handle, last_ms: 0.0 }
+    }
+}
+
+/// Takes the next stretch of live 16 kHz mono audio, of any length, and returns one voice
+/// probability per completed frame of `FRAME` samples. An incomplete frame waits for the next call.
+pub fn Listener.voice(mut l: Listener, samples: [f32]) -> Vec<f32> needs { Native } fails { Error } {
+    let error: [u8; 512] = [0; 512]
+    let began = std.perf.now_ns()
+    let probabilities: Vec<f32> = Vec.filled(samples.len() / FRAME + 1, 0.0)
+    let count = Native.voice(l.handle, samples, mut probabilities, mut error)
+    l.last_ms = ms_since(began)
+    if count < 0 { fail engine_error(error) }
+    probabilities.truncate(count.to_u64())
+    probabilities
+}
+
+/// Writes down one phrase of 16 kHz mono audio. Meant for phrases up to 25 s, the model's own window.
+/// Audio without words gives none. Does not disturb voice detection.
+pub fn Listener.transcribe(mut l: Listener, samples: [f32]) -> Vec<Word> needs { Native } fails { Error } {
+    let error: [u8; 512] = [0; 512]
+    let began = std.perf.now_ns()
+    let length = Native.transcribe(l.handle, samples, mut error)
+    l.last_ms = ms_since(began)
+    if length < 0 { fail engine_error(error) }
+    let bytes: Vec<u8> = Vec.filled(length.to_u64(), 0)
+    // A word takes at least one byte and one space.
+    let times: Vec<i64> = Vec.filled(length.to_u64() + 1, 0)
+    let count = Native.words(l.handle, mut bytes, mut times).to_u64()
+    if count == 0 { return [] }
+    let text = std.text.from_utf8(bytes) catch { _ => fail Error { message: "recognition: text is not UTF-8" } }
+    let words: Vec<Word> = []
+    for word in text.split(" ") {
+        let i = words.len()
+        words.push(Word { text: word.clone(), start_ms: times[2 * i].to_u64(), end_ms: times[2 * i + 1].to_u64() })
+    }
+    words
+}
+
+/// How long the last `voice` or `transcribe` call took, in milliseconds.
+pub fn Listener.last_ms(l: Listener) -> f64 { l.last_ms }
+
+/// Frees both models.
+pub fn Listener.close(move l: Listener) needs { Native } {
+    let Listener { handle, .. } = move l
+    Native.close(handle)
+}
+
+priv fn ms_since(began: u64) -> f64 { (std.perf.now_ns() - began).to_f64() / 1000000.0 }
+
+priv fn engine_error(message: [u8]) -> Error {
+    let end: u64 = 0
+    while end < message.len() && message[end] != 0 { end += 1 }
+    Error { message: std.text.from_utf8_lossy(message[..end]) }
+}

@@ -1,0 +1,27 @@
+namespace core
+
+test "the whole prompt is the wording that won the comparison" {
+    let previous = [
+        Pair { russian: "Раз.", english: "One." },
+        Pair { russian: "Буду петь духом, буду петь и умом.", english: "I will begin to sing with the spirit, and I will begin to sing with the mind." },
+    ]
+    let terms = [
+        Term { russian: "общее пение", english: "congregational singing" },
+        Term { russian: "единодушно", english: "with one accord" },
+    ]
+    let chat = messages("Цель общего пения.", previous, terms)
+    assert chat.len() == 1
+    assert chat[0].role == .User
+    assert chat[0].content == "[Background Information]\nA live Russian Christian sermon. The speaker has just said:\nOne.\nI will begin to sing with the spirit, and I will begin to sing with the mind.\n\nReference the following translations:\nобщее пение translates to congregational singing\nединодушно translates to with one accord\n\nPlease translate the following text into English, taking the provided background information into consideration. Only output the translated result without any additional explanation.\n\n[Source Text]\nЦель общего пения."
+}
+
+test "without context or terms their blocks are gone" {
+    assert messages("Мы поём.", [], [])[0].content == "[Background Information]\nA live Russian Christian sermon.\n\nPlease translate the following text into English, taking the provided background information into consideration. Only output the translated result without any additional explanation.\n\n[Source Text]\nМы поём."
+}
+
+test "only the last two translations are context" {
+    let previous = [Pair { russian: "$n", english: "Number $n." } for n in 1..=3]
+    let text = messages("Мы поём.", previous, [])[0].content.clone()
+    assert !text.contains("Number 1.")
+    assert text.contains("just said:\nNumber 2.\nNumber 3.\n\nPlease")
+}

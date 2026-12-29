@@ -1,0 +1,84 @@
+# The window
+
+A volunteer runs this during a service. They must see at a glance that it works, and stop or mute the English in one click. It looks like Hex (dark, sidebar, grouped cards, one thing per row) and works the same on macOS and Windows.
+
+## Packages
+
+| Package | Folder | Holds |
+|---|---|---|
+| `sound` | `sound/` | Sound devices through miniaudio: list, capture one channel, play |
+| `service` | `service/` | The live pipeline, moved out of `trial`. Used by both `trial` and `app` |
+| `app` | `app/` | The window: `look` (colors, icons, parts), `state` (what is shown, what a click does), `screens`, `main` |
+
+`core`, `speech`, `voice` and `translate` stay as they are. `trial` keeps its command line and results and becomes a thin user of `service`.
+
+## Contracts
+
+Names and meaning are fixed. `needs`, `fails`, `mut` and `move` may be added as Blood requires.
+
+### sound
+
+    pub struct Device { id: str, name: str, channels: u64, is_default: bool }
+    inputs() -> Vec<Device>
+    outputs() -> Vec<Device>
+
+    Microphone.open(device_id: str, channel: u64) -> Microphone     // channel counts from 1; "" is the system default
+    Microphone.read(mut m, mut into: Vec<f32>)                      // whatever has arrived, 16 kHz mono, never blocks
+    Microphone.lost(m) -> bool                                      // unplugged or stopped
+    Microphone.close(move m)
+
+    Loudspeaker.open(device_id: str) -> Loudspeaker                 // 24 kHz mono in, played on every channel
+    Loudspeaker.play(mut l, samples: [f32])                         // appended to what is waiting
+    Loudspeaker.waiting_ms(l) -> u64
+    Loudspeaker.set_muted(mut l, muted: bool)                       // quiet at once, time still passes
+    Loudspeaker.lost(l) -> bool
+    Loudspeaker.close(move l)
+
+    decode(path: str) -> Vec<f32>                                   // WAV, MP3 or FLAC to 16 kHz mono
+
+### service
+
+    pub enum Source { Device { id: str, channel: u64 }, Recording { path: str } }
+    pub struct Setup { source, output_id: Option<str>, results_folder: str, models_folder: str, server_program: str, glossary: Vec<core.Term>, voice: str }
+    pub enum Event {
+        Loading { what: str }
+        Listening
+        Level { peak: f32 }               // about 10 times a second
+        Phrase { id, at_ms, russian, english, delay_ms, problem: str }
+        Trouble { about: About, message } // still running, but someone should know
+        Solved { about: About }           // a trouble that lasts is over
+        Stopped { reason: str }           // "" when asked to stop. Always the last event
+    }
+    pub enum About { Microphone, Loudspeaker, Listening, Saving, Restart, Behind }  // the first four last until Solved
+    pub struct Controls                    // shareable: stop(), set_muted(bool)
+    run(setup, controls, events: std.sync.Channel<Event>)   // blocks until stopped; the caller gives it a thread
+
+`run` never leaves a `llama-server` behind and never throws past `Stopped`. Results are saved for a live service exactly as they are for the sermon test. A lost device is `Trouble` and is opened again when it returns. A full disk is `Trouble` too, and the service goes on. If it was full from the start, every phrase is written once there is room; if it fills up later, the phrases said until there is room are missing from the files.
+
+### app
+
+    pub enum Screen { Live, Audio, Languages, Vocabulary, History }
+    State      // everything shown, no handles or threads
+    Msg        // every click and every service.Event
+    on(mut s: State, move msg: Msg) -> Vec<Ask>     // pure; Ask is what main must do: Start, Stop, Mute, Save, OpenFolder, PickRecording, Focus...
+    draw(s: State, mut v: ui.View<Msg>)             // pure
+
+Settings live in `~/Library/Application Support/Slovo/settings.json` (`%APPDATA%\Slovo` on Windows). A damaged file is kept aside and defaults are used. Services are saved in `services/<date time>/` beside it.
+
+## Screens
+
+- **Live** (opens first). Large Start/Stop button in the header, and beside it in large type the one thing that matters now: that it translates, or that nobody hears anything. A card with rows: Preacher (level meter and Good / Quiet / No sound), Delay, English sound (large mute switch), Time running. Below it the transcript, newest at the bottom and kept in view unless the user scrolled up: Russian in muted text, English beneath in bright text. Trouble shows as a colored strip above the card in plain words with what to do, the two most urgent only. What keeps listeners from hearing comes first and cannot be dismissed. Loading shows which model is loading.
+- **Audio.** Input: a device and its channel, or a recording for a rehearsal. English output: a device, or none. A note that a loudspeaker near the microphone will be heard by it, so use headphones.
+- **Languages.** From Russian, to English, the voice (ordinary voices only), the translation model found on disk. No controls that do nothing.
+- **Vocabulary.** The church terms: Russian, English. Add, edit, delete, and restore the originals.
+- **History.** Past services by date with length and phrase count. Open one to read both transcripts, show it in Finder, or delete it (to the Trash, after asking).
+
+The phone page is not built yet, so there is no Listeners screen until it works.
+
+Words on screen are plain, in sentence case, and say what to do. No model names outside Languages, no jargon.
+
+## Safety
+
+- Start is refused, with the reason, when a model file is missing.
+- Closing the window while live asks first, then stops the service cleanly.
+- A failure in one part never closes the window.

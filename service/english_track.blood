@@ -1,0 +1,58 @@
+/// The sound file of a run.
+namespace service
+
+priv const HEADER: u64 = 44
+
+/// The English on one timeline with the recording. The file is complete after every `place`.
+pub linear struct EnglishTrack {
+    priv fd: std.os.Fd
+}
+
+pub fn EnglishTrack.create(path: str) -> EnglishTrack needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Truncate)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    write_header(fd, 0)?
+    EnglishTrack { fd }
+}
+
+/// Puts a phrase at `start_ms`; everything not covered by a phrase is silence.
+pub fn EnglishTrack.place(t: EnglishTrack, start_ms: u64, samples: [f32]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.bytes.Bytes.with_capacity(samples.len() * 2)
+    for x in samples {
+        bytes.push_u16_le((std.num.clamp(x, -1.0, 1.0) * 32767.0).to_i16().to_u16())
+    }
+    let from = data_bytes(start_ms)
+    let _ = std.sys.Fs.write_at(t.fd, HEADER + from, bytes)?
+    write_header(t.fd, from + bytes.len())?
+}
+
+/// Adds silence up to `end_ms`, so that the track is as long as the recording.
+pub fn EnglishTrack.pad(t: EnglishTrack, end_ms: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let length = std.num.max(data_bytes(end_ms), std.sys.Fs.size(t.fd)? - HEADER)
+    std.sys.Fs.truncate(t.fd, HEADER + length)?
+    write_header(t.fd, length)?
+}
+
+pub fn EnglishTrack.close(move t: EnglishTrack) needs { std.sys.Fs } {
+    let EnglishTrack { fd } = move t
+    std.sys.Fs.close_quiet(move fd)
+}
+
+priv fn data_bytes(ms: u64) -> u64 { ms * voice.SAMPLE_RATE.to_u64() / 1000 * 2 }
+
+priv fn write_header(fd: std.os.Fd, data: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let h = std.bytes.Bytes.with_capacity(HEADER)
+    h.push_str("RIFF")
+    h.push_u32_le((36 + data).to_u32())
+    h.push_str("WAVEfmt ")
+    h.push_u32_le(16)
+    h.push_u16_le(1)
+    h.push_u16_le(1)
+    h.push_u32_le(voice.SAMPLE_RATE)
+    h.push_u32_le(voice.SAMPLE_RATE * 2)
+    h.push_u16_le(2)
+    h.push_u16_le(16)
+    h.push_str("data")
+    h.push_u32_le(data.to_u32())
+    let _ = std.sys.Fs.write_at(fd, 0, h)?
+}

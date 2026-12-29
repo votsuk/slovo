@@ -1,0 +1,112 @@
+# Slovo: design
+
+Local-first app that turns a live Russian sermon into spoken English. Runs on Windows 11 on Sundays and on an Apple Silicon Mac for development. Written in Blood 0.0.26. Models run in existing native engines behind small C shims.
+
+## Path of one phrase
+
+    audio -> voice detection -> phrase -> Russian text -> English text -> English audio -> listeners
+
+A phrase gets one ID when it is sent to the translator and is never revised after it is spoken.
+
+## Packages
+
+| Package | Folder | Holds | May use |
+|---|---|---|---|
+| `core` | `core/` | Every decision: where to cut, which glossary terms apply, the prompt, output checks, playback timing, delay figures | Nothing. Pure, `caps: []` |
+| `speech` | `speech/` | Voice detection and Russian recognition through transcribe.cpp | FFI |
+| `voice` | `voice/` | English speech through Phonon | FFI |
+| `translate` | `translate/` | The `llama-server` child process and its HTTP calls | Net, Process, Clock |
+| `sound` | `sound/` | Microphones, loudspeakers and sound files through miniaudio | FFI |
+| `service` | `service/` | The live pipeline, from a microphone or a recording to the loudspeaker and the saved results | All of the above |
+| `app` | `app/` | The window. `docs/window.md` describes it | `service`, `sound`, `core`, `ui` |
+| `trial` | `trial/` | The sermon test: runs `service` on a recording and prints the figures | `service`, `core` |
+
+Engines never import each other. `service` is the only place they meet.
+
+## Contracts
+
+Signatures may gain `needs`/`fails` rows and `mut`/`move` markers as Blood requires. Names and meaning stay as written.
+
+### core
+
+    pub struct Cut { id: u64, start_ms: u64, end_ms: u64 }
+    pub struct Cutter            // feed one voice probability per 32 ms frame
+    Cutter.new(rules: CutRules) -> Cutter
+    Cutter.step(mut c, probability: f32) -> Option<Cut>
+    Cutter.finish(mut c) -> Option<Cut>
+
+    pub struct Term { russian: str, english: str }
+    matching_terms(glossary, russian_text) -> Vec<Term>   // only terms really present, any inflection
+
+    pub struct Pair { russian: str, english: str }        // a phrase already translated
+    messages(russian_text, previous: [Pair], terms: [Term]) -> Vec<Message>   // uses the English of the last two
+
+    pub struct Split { now: str, later: str }
+    hold_back(text) -> Split                              // a sentence cut in the middle: what waits for the next phrase
+    without_fillers(text) -> str                          // "ну", "да, то есть", little words said twice
+
+    pub enum Verdict { Good, Empty, LeakedPrompt, RepeatsPrevious, TooLong, NotEnglish }
+    judge(russian_text, english_text, previous: [Pair]) -> Verdict
+    clean(english_text) -> str
+
+    pub struct Slot { start_ms: u64, rate: f32 }
+    next_slot(ready_ms, queue_end_ms, speech_ms) -> Slot  // rate 1.0 to 1.2, never overlaps
+
+    pub struct Times { id, spoken_start_ms, spoken_end_ms, heard_ms, translated_ms, voiced_ms, play_start_ms, play_end_ms }
+    summary(times: [Times]) -> Summary   // median, p95 and worst delay, and drift across the hour
+
+Delay for a listener is `play_start_ms - spoken_start_ms`. Also report `play_start_ms - spoken_end_ms`.
+
+### speech
+
+    Listener.open(vad_model: str, speech_model: str) -> Listener
+    Listener.voice(mut l, samples: [f32]) -> Vec<f32>      // 16 kHz mono in, one probability per 512 samples
+    Listener.transcribe(mut l, samples: [f32]) -> Vec<Word>   // Word { text, start_ms, end_ms }
+    Listener.close(move l)
+
+### voice
+
+    Speaker.open(model_dir: str, voice: str) -> Speaker
+    Speaker.speak(mut s, text: str) -> Spoken { samples: Vec<f32>, first_audio_ms: f64, total_ms: f64 }  // 24 kHz mono, 0.12 s of silence at the end
+    Speaker.close(move s)
+
+### service
+
+Three threads, each owning one engine, joined by bounded channels: `hear` (voice detection, cutting, recognition), `translate_all` and `speak_all`. `hear` never waits for the other two. It recognizes each phrase together with the one before and keeps the words that are new by their times. Held words go out alone after 3 seconds without speech. A phrase that would play 20 seconds after it was spoken is skipped, so an outage ends in what is being said now. A listener that fails is opened again. `service` decides when the translation server is started again: after it dies or answers with an error, once per phrase.
+
+### app
+
+Four threads beside each other, so that the window never waits:
+
+- **The window** (`main`) owns the state, draws it and does what `on` asks for. It sleeps until something happens, and wakes 4 times a second for the clock.
+- **Errands** (`behind`) do one thing after the other that takes a while: list devices, look for models, save settings, read and delete files.
+- **Conversions** (`behind`) make a WAV of a rehearsal recording that is a video or M4A. An hour of it takes a while, so it has a thread of its own, and it gives up when the app closes or another recording is picked.
+- **The service** (`behind`) runs one service after the other and keeps the Mac awake meanwhile.
+
+They answer with a `Msg` in one inbox and then post an empty event to the window, which wakes it. When the window closes, `controls.stop()` ends the service, the errands that are left are finished, and only then does the program end.
+
+The Live screen draws the last 200 to 299 lines only. Drawing a thousand takes 18 ms, many times a second.
+
+### translate
+
+    Translator.start(server_path: str, model: str, port: u16) -> Translator   // waits until healthy
+    Translator.translate(t, messages) -> str
+    Translator.stop(move t)                                                    // never leaves a child behind
+
+## Rules learned from the first model runs
+
+- Send a glossary term only when its Russian form is in the phrase. A fixed glossary turned "the rejoicing of the morning stars" into "congregational singing of the morning stars".
+- Check every translation against the previous ones. The 1.8B model repeated an earlier Bible verse instead of translating Romans 15:5.
+- Prompt labels such as `[Source Text]` can leak into the output. Never speak them.
+- A failed check retries once without context. If that fails too, the phrase is skipped and logged. Silence is better than a wrong verse.
+
+- Phrase length decides the delay, and one long phrase also holds up the next ones. On the same 10 minutes, a limit of 12 seconds gave a typical delay of 11.7 seconds and a limit of 8 gave 9.2. Reaching 6 needs about 5 seconds, which cuts half of all phrases in fluent speech.
+- The recognizer writes no full stop where a sentence was cut. Carrying the unfinished clause over keeps verses whole: "so that you with one voice may glorify God", not "They glorified God".
+- A cut in fluent speech damages the words beside it: "воспевая" became "воспеваю", which changed Colossians 3:16. Hearing the phrase before as well repairs that and costs about 0.1 seconds.
+- `llama-server` keeps old prompts in up to 8 GB of memory unless it gets `--cache-ram 0`.
+- Metal can run out of memory while the server keeps running; only a new server helps.
+
+## Pass targets for the sermon test
+
+- At least 90% of phrases keep their meaning and none has a serious doctrinal error, judged by a bilingual person.
+- Typical delay is 6 seconds or less and does not grow over the recording.

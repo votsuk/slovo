@@ -1,0 +1,207 @@
+/// Draws every screen to PNG files with no window, so that a change can be judged by eye:
+/// `pictures <font folder> <folder of a past service> <folder for the pictures>`.
+namespace app.pictures
+
+/// What the screens can look like, with the words of a real sermon.
+@derive(Copy, Eq, Show)
+pub enum Scene {
+    First
+    Ready
+    Missing
+    Asking
+    Loading
+    Live
+    Trouble
+    Troubles
+    Muted
+    NoOutput
+    Quiet
+    Leaving
+    Ended
+    Audio
+    AudioMenu
+    ChannelMenu
+    OutputMenu
+    LongNames
+    AudioLive
+    Preparing
+    Rehearsal
+    Languages
+    Vocabulary
+    Editing
+    NoHistory
+    History
+    Reading
+    Deleting
+}
+
+pub const SCENES: [Scene; 28] = [
+    .First, .Ready, .Missing, .Asking, .Loading, .Live, .Trouble, .Troubles, .Muted, .NoOutput, .Quiet, .Leaving, .Ended, .Audio, .AudioMenu, .ChannelMenu, .OutputMenu, .LongNames, .AudioLive, .Preparing, .Rehearsal,
+    .Languages, .Vocabulary, .Editing, .NoHistory, .History, .Reading, .Deleting,
+]
+
+priv const MINUTE_MS: u64 = 60_000
+
+/// The state behind `scene`, reached by the clicks and events that lead there.
+pub fn state(scene: Scene, said: [app.Line]) -> app.State {
+    let s = app.State.new(app.Loaded { settings: app.Settings {}, kept_as: "" })
+    tick(mut s, 0)
+    if scene is .First { return s }
+    let access: sound.Access = if scene is .Asking { .NotAsked } else { .Allowed }
+    send(mut s, .Devices { inputs: [device("MacBook Pro Microphone", 1, true), device("SQ-5 Mixer", 32, false)], outputs: [device("MacBook Pro Speakers", 2, true), device("External Headphones", 2, false)], access })
+    send(mut s, .ModelsFound(app.Models {
+        missing: if scene is .Missing { ["Hy-MT3-7B-Q4_K_M.gguf"] } else { [] },
+        translation: "Hy-MT3-7B-Q4_K_M.gguf", voices: ["default", "Hadley", "Marcus", "Olivia"],
+    }))
+    send(mut s, .UseInput(app.Chosen { id: "SQ-5 Mixer", name: "SQ-5 Mixer" }))
+    send(mut s, .UseChannel(17))
+    match scene {
+        .Asking => send(mut s, .Start)
+        .Loading => {
+            send(mut s, .Start)
+            send(mut s, .Service(.Loading("Russian recognition, translation, the English voice")))
+        }
+        .Live | .Leaving => listen(mut s, said, 0.24)
+        .Trouble => {
+            listen(mut s, said, 0.24)
+            send(mut s, .Service(.Trouble { about: .Loudspeaker, message: "" }))
+            send(mut s, .Service(.Trouble { about: .Saving, message: "" }))
+        }
+        .Troubles => {
+            listen(mut s, said, 0.24)
+            for about in [service.About.Microphone, .Behind, .Saving, .Loudspeaker] { send(mut s, .Service(.Trouble { about, message: "" })) }
+        }
+        .Muted => {
+            send(mut s, .Mute(true))
+            listen(mut s, said, 0.24)
+        }
+        .NoOutput => {
+            send(mut s, .UseOutput(.None))
+            listen(mut s, said, 0.24)
+        }
+        .Quiet => listen(mut s, said, 0.012)
+        .Ended => {
+            listen(mut s, said, 0.24)
+            send(mut s, .Service(.Stopped("the translation server could not be started again")))
+        }
+        .AudioLive => {
+            listen(mut s, said, 0.24)
+            send(mut s, .Show(.Audio))
+        }
+        .Audio | .AudioMenu | .ChannelMenu => send(mut s, .Show(.Audio))
+        .OutputMenu => {
+            let names = ["MacBook Pro Speakers", "External Headphones", "Translation Headsets", "SQ-5 Mixer", "Hall Loudspeakers", "Balcony", "Nursery", "Fellowship Hall"]
+            send(mut s, .Devices { inputs: [device("SQ-5 Mixer", 32, true)], outputs: [device(name, 2, false) for name in names], access })
+            send(mut s, .Show(.Audio))
+        }
+        .LongNames => {
+            let long = "Focusrite Scarlett 18i20 USB (3rd Generation) Analogue 1 + 2 Main Hall"
+            send(mut s, .Devices { inputs: [device(long, 20, true)], outputs: [device(long, 2, true)], access })
+            send(mut s, .UseInput(app.Chosen { id: long.clone(), name: long.clone() }))
+            send(mut s, .UseOutput(.Some(app.Chosen { id: long.clone(), name: long.clone() })))
+            send(mut s, .Show(.Audio))
+        }
+        .Preparing => {
+            send(mut s, .Show(.Audio))
+            send(mut s, .RecordingPicked("/Users/anna/Sermons/2026-12-20 Колоссянам 3.mp4"))
+        }
+        .Rehearsal => {
+            send(mut s, .Show(.Audio))
+            send(mut s, .RecordingPicked("/Users/anna/Sermons/2026-12-20 Колоссянам 3.mp3"))
+        }
+        .Languages => send(mut s, .Show(.Languages))
+        .Vocabulary => send(mut s, .Show(.Vocabulary))
+        .Editing => {
+            send(mut s, .Show(.Vocabulary))
+            send(mut s, .AddTerm)
+            send(mut s, .TypeRussian("хлебопреломление"))
+        }
+        .NoHistory => send(mut s, .Show(.History))
+        .History | .Reading | .Deleting => {
+            send(mut s, .Show(.History))
+            send(mut s, .ServicesListed([
+                past("2026-12-27 10-00-04", 84 * MINUTE_MS, 912), past("2026-12-25 18-30-11", 52 * MINUTE_MS, 566),
+                past("2026-12-20 09-58-40", 91 * MINUTE_MS, 1004), past("2026-12-13 10-01-22", 40_000, 1), past("Rehearsal with Anna", 12 * MINUTE_MS, 131),
+            ]))
+            if scene is .Reading {
+                send(mut s, .OpenService("2026-12-20 09-58-40"))
+                send(mut s, .ServiceRead { folder: "2026-12-20 09-58-40", lines: [l.clone() for l in said] })
+            }
+            if scene is .Deleting { send(mut s, .DeleteService("2026-12-20 09-58-40")) }
+        }
+        .First | .Ready | .Missing => {}
+    }
+    if scene is .Leaving { send(mut s, .CloseWindow) }
+    s
+}
+
+/// The last click before the picture, which may move the keyboard.
+priv fn last_click(scene: Scene) -> Option<app.Msg> {
+    match scene {
+        .AudioMenu => .Some(.ToggleMenu(.Input))
+        .ChannelMenu => .Some(.ToggleMenu(.Channel))
+        .OutputMenu => .Some(.ToggleMenu(.Output))
+        .Editing => .Some(.SaveTerm)
+        _ => .None
+    }
+}
+
+priv fn send(mut s: app.State, move msg: app.Msg) { let _ = app.on(mut s, move msg) }
+
+priv fn tick(mut s: app.State, now_ms: u64) { send(mut s, .Tick { now_ms, clock: std.time.utc(std.time.Timestamp { ns: 1_798_365_604_000_000_000 }) }) }
+
+/// A service in which all of `said` has been spoken and `peak` is how loud the preacher is now.
+priv fn listen(mut s: app.State, said: [app.Line], peak: f32) {
+    send(mut s, .Start)
+    send(mut s, .Service(.Listening))
+    for i in 0..said.len() {
+        let l = said[i]
+        tick(mut s, l.at_ms + 9000)
+        send(mut s, .Service(.Phrase { id: i, at_ms: l.at_ms, russian: l.russian.clone(), english: l.english.clone(), delay_ms: 6400, problem: if l.spoken { "" } else { "refused: TooLong" } }))
+    }
+    let from_ms: u64 = 600_000
+    for i in 0..300 {
+        tick(mut s, from_ms + i * 100)
+        send(mut s, .Service(.Level(peak)))
+    }
+}
+
+priv fn device(name: str, channels: u64, is_default: bool) -> sound.Device { sound.Device { id: name.clone(), name: name.clone(), channels, is_default } }
+
+priv fn past(folder: str, length_ms: u64, phrases: u64) -> app.PastService { app.PastService { folder: folder.clone(), length_ms, phrases } }
+
+priv fn take(scene: Scene, said: [app.Line], w: f32, h: f32, fonts: str, path: str) -> bool needs { ui.WindowHost } {
+    let sh = ui.Window.open(w, h, "Pictures", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+    defer sh.close()
+    if !sh.is_open() { return false }
+    for (face, file) in app.FONT_FILES { if !sh.font(face, "$fonts/$file", 0u8) { return false } }
+    let drawn = ui.Scene.open<app.Msg>(256, w, h)
+    let s = state(scene, said)
+    let sight = app.Sight {}
+    for turn in 0..60u64 {
+        if turn == 20 && last_click(scene) is .Some(msg) {
+            for ask in app.on(mut s, msg.clone()) { if ask is .Focus(spot) { sight.wanted = spot.id() } }
+            drawn.invalidate()
+        }
+        drawn.input_with(mut s, .Tick { now_ns: 1_000_000_000 + turn * 16_000_000 }, app.draw, { mut _s, move _msg, move cmds => move cmds })
+        if sight.keep(mut drawn, mut s) { drawn.invalidate() }
+        let kind = drawn.step_host_with(s, mut sh, app.draw)
+        if !(kind is .Idle) { let _ = sh.present(mut drawn, kind, drawn.wants_frame()) }
+    }
+    sh.screenshot(path)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        if args.len() != 3 { return 2 }
+        let said = app.read_service(args[1]) catch { std.sys.IoError { .. } => return 1 }
+        said[said.len() - 3].spoken = false
+        for scene in SCENES {
+            for (size, w, h) in [("", 1000.0f32, 740.0f32), ("-small", app.MIN_WIDTH, app.MIN_HEIGHT)] {
+                if !take(scene, said, w, h, args[0], "${args[2]}/${std.text.lower("$scene").replace("scene.", "")}$size.png") { return 1 }
+            }
+        }
+    }
+    0
+}

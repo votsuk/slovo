@@ -1,0 +1,90 @@
+namespace service
+
+priv fn phrase(id: u64, start_ms: u64) -> Phrase {
+    let times = core.Times {
+        id,
+        spoken_start_ms: start_ms,
+        spoken_end_ms: start_ms + 1000,
+        heard_ms: start_ms + 1500,
+        translated_ms: start_ms + 2000,
+        voiced_ms: start_ms + 2100,
+        play_start_ms: start_ms + 2200,
+        play_end_ms: start_ms + 3200,
+    }
+    Phrase {
+        times,
+        cut_ms: start_ms + 1400,
+        translating_ms: start_ms + 1500,
+        russian: "Один | два",
+        english: "One | two",
+        verdict: .Good,
+    }
+}
+
+test "every file is complete after each phrase, and silence says why" {
+    provide { std.sys.MemFs } {
+        let r = Results.new("/out")
+        defer r.close()
+        r.add(phrase(1, 0), [0.5, -0.5])?
+        // 44 bytes of header, silence up to 2.2 s, two samples.
+        let track = std.sys.Fs.read("/out/english.wav")?
+        assert track.len() == 44 + 2200 * 48 + 4
+        assert track[40..44] == b"\x84\x9c\x01\x00"
+        assert track[44 + 2200 * 48..] == b"\xff\x3f\x01\xc0"
+
+        let silent = phrase(2, 65_000)
+        silent.problem = "refused: TooLong"
+        silent.times.play_start_ms = 0
+        silent.times.play_end_ms = 0
+        r.add(move silent, [])?
+        assert std.sys.Fs.read_text("/out/phrases.jsonl")?.lines().len() == 2
+        assert std.sys.Fs.read_text("/out/transcript.md")?.ends_with("| 0:00 | Один \\| два | One \\| two | |\n| 1:05 | Один \\| два | *Silent (refused: TooLong)* | |\n")
+        assert std.sys.Fs.read_text("/out/summary.json")?.contains("\"skipped\":1")
+
+        let whole = r.finish(10_000)?
+        assert whole.speaking_share == 0.1
+        assert std.sys.Fs.read("/out/english.wav")?.len() == 44 + 10_000 * 48
+        assert Report.saved("/out") == .Some(whole)
+        assert Report.saved("/nowhere") == .None
+    }
+}
+
+test "words said while nothing could be saved are written once it works" {
+    provide { std.sys.MemFs } {
+        // A file where the folder should be stands for a full disk.
+        std.sys.write_text("/out", "")?
+        let r = Results.new("/out")
+        defer r.close()
+        assert (try r.open()).is_err() && (try r.add(phrase(1, 0), [0.5])).is_err()
+        std.sys.Fs.remove("/out")?
+        r.add(phrase(2, 5000), [0.5])?
+        r.add(phrase(3, 9000), [0.5])?
+        assert std.sys.Fs.read_text("/out/phrases.jsonl")?.lines().len() == 3
+        assert r.finish(12_000)?.phrases == 3
+    }
+}
+
+test "the report counts only what was heard" {
+    let noise = phrase(3, 5000)
+    noise.problem = NO_WORDS
+    noise.translating_ms = 0
+    noise.times.play_start_ms = 0
+    noise.times.play_end_ms = 0
+    let again = phrase(2, 2000)
+    again.retried = true
+    again.restarted = true
+    let r = report([phrase(1, 0), move again, move noise], 10_000)
+    assert r.phrases == 2 && r.spoken == 2 && r.skipped == 0 && r.without_words == 1
+    assert r.retried == 1 && r.server_restarts == 1
+    assert r.speaking_share == 0.2
+    assert r.delay_from_start.median_ms == 2200 && r.delay_from_end.median_ms == 1200
+    assert r.median_steps == Steps {
+        speaking_ms: 1000,
+        pause_ms: 400,
+        recognition_ms: 100,
+        wait_for_translator_ms: 0,
+        translation_ms: 500,
+        voice_ms: 100,
+        wait_to_play_ms: 100,
+    }
+}
