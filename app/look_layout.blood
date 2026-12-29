@@ -16,6 +16,11 @@ priv const PAGE_TOP: f32 = 10.0
 priv const ROW_HEIGHT: f32 = 44.0
 priv const TALL_ROW_HEIGHT: f32 = 60.0
 priv const DIALOG_WIDTH: f32 = 460.0
+priv const LIST_WIDTH: f32 = 224.0
+/// How much of its way something in `making_room` has gone when it no longer touches what comes.
+priv const PLACE_IS_FREE: f32 = 0.75
+/// How fast something `fading` goes.
+priv const GOING: motion.Spring = motion.Spring { duration: 0.07, bounce: 0.0 }
 
 /// The whole window. Put one `frame` in it, then a `confirm` when one is open.
 pub fn window<Msg>(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
@@ -93,9 +98,9 @@ pub fn page_still<Msg>(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
     v.col("still", ui.Box { w: .Fill, h: .Fill, pad }) { mut v => body(mut v) }
 }
 
-/// Names the card under it and parts it from the card above.
-pub fn section_title<Msg>(mut v: ui.View<Msg>, title: str) {
-    v.row(title, ui.Box { pad: ui.Insets { left: SPACE, top: SPACE_LARGE + SPACE_TIGHT, right: SPACE, bottom: SPACE_SMALL } }) { mut v =>
+/// Names the card under it and parts it from the card above, unless it is the `first` thing on its page.
+pub fn section_title<Msg>(mut v: ui.View<Msg>, title: str, first: bool = false) {
+    v.row(title, ui.Box { pad: ui.Insets { left: SPACE, top: if first { SPACE_TIGHT } else { SPACE_LARGE + SPACE_TIGHT }, right: SPACE, bottom: SPACE_SMALL } }) { mut v =>
         let st = v.style(ui.Style { font: ui.Font.sized(SIZE_LARGE, FACE_MEDIUM), color: .Some(MUTED) })
         v.text_box("title", title, .Fill, .Hug, st)
         v.describe_heading()
@@ -158,6 +163,65 @@ priv fn row_words<Msg>(mut v: ui.View<Msg>, icon: Icon, title: str, second: str,
             v.text_box("second", second, .Fill, .Hug, v.style(ui.Style { color: .Some(ink), ..Voice.Note.style() }))
         }
     }
+}
+
+/// A list with what is chosen in it beside it. The list scrolls, and so should the long part of
+/// `detail`.
+pub fn split<Msg>(mut v: ui.View<Msg>, list: |mut ui.View<Msg>| -> (), detail: |mut ui.View<Msg>| -> ()) {
+    v.row("split", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.scroll("list", ui.Box { w: .Fixed { pt: LIST_WIDTH }, h: .Fill, gap: 2.0, pad: ui.Insets.all(SPACE_SMALL) }) { mut v => list(mut v) }
+        let st = v.style(ui.Style { bg: .Some(FRAME) })
+        v.zstack_box(ui.Box { w: .Fixed { pt: LINE_WIDTH }, h: .Fill, style: st }) { mut v => v.decorative() }
+        v.stack("detail", ui.Box { w: .Fill, h: .Fill }) { mut v => detail(mut v) }
+    }
+}
+
+/// What a `list_item` says.
+pub struct ItemWords {
+    pub title: str
+    /// At the right of the title.
+    pub side: str
+    /// Under both.
+    pub second: str
+}
+
+/// One line of a `split`'s list. `key` should stay
+/// with the thing and not with its place: then it fades when it goes, and the others close up.
+pub fn list_item<Msg>(mut v: ui.View<Msg>, key: str, says: ItemWords, selected: bool, move msg: Msg) {
+    let st = v.style(ui.Style {
+        radius: RADIUS_CONTROL
+        bg: .Some(if selected { RAISED } else { ui.Color.clear() })
+        hover_bg: .Some(if selected { RAISED } else { SELECTED })
+        focus_for: v.scope_id().child(key)
+        animate: true, fade_enter: true, fade_exit: true
+    })
+    v.col(key, ui.Box { gap: SPACE_TIGHT, pad: ui.Insets.xy(SPACE_SMALL, SPACE_SMALL), style: st }) { mut v =>
+        press(mut v, "${says.title} ${says.side}. ${says.second}", move msg)
+        v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.row("top", ui.Box { gap: SPACE_SMALL, align: .Center }) { mut v =>
+            words(mut v, "title", says.title, .Body)
+            v.decorative()
+            short(mut v, "side", says.side, .Note)
+            v.decorative()
+        }
+        words(mut v, "second", says.second, .Note)
+        v.decorative()
+    }
+}
+
+/// Something that takes the place of something else. What goes is gone at once, and what comes
+/// waits until its place is free, so the two are never seen on top of each other.
+/// It has to be put straight into what was there before: `ui` shows a part of something new at once.
+pub fn fading<Msg>(mut v: ui.View<Msg>, key: str, w: ui.Sizing, h: ui.Sizing, body: |mut ui.View<Msg>| -> ()) {
+    let comes = v.style(ui.Style { fade_enter: true, opacity_window: ui.OpacityWindow { start: PLACE_IS_FREE, end: 1.0 } })
+    let goes = v.style(ui.Style { fade_exit: true, transition: .Curve(GOING) })
+    v.stack(key, ui.Box { w, h, style: comes }) { mut v => v.stack("shown", ui.Box { w, h, style: goes }) { mut v => body(mut v) } }
+}
+
+/// For what moves down to make room for something `fading`, and back up. Down it goes as fast
+/// as that comes, so it is out of the way in time. Up it takes longer than that needs to go.
+pub fn making_room(asked: bool) -> ui.Style {
+    ui.Style { animate: true, transition: .Curve(if asked { motion.SWIFT.enter } else { motion.REFLOW.enter }) }
 }
 
 /// The line between two rows of a card.

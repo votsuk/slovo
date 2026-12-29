@@ -8,6 +8,7 @@ test "settings come back as they were saved" {
             output: .None,
             voice: "Hadley",
             terms: [core.Term { russian: "хор", english: "“choir”\n" }],
+            retention: .Week,
         }
         save_settings("/data/Slovo", s)?
         let back = load_settings("/data/Slovo")
@@ -29,7 +30,7 @@ test "unknown fields are ignored and missing ones get their default" {
         std.sys.write_text("/data/settings.json", r#"{"voice":"Hadley","theme":{"dark":true},"input":{"id":"a"}}"#)?
         let l = load_settings("/data")
         assert l.kept_as == "" && l.settings.voice == "Hadley" && l.settings.input == Chosen { id: "a" }
-        assert l.settings.output == .Some(Chosen {}) && l.settings.terms == core.church_terms()
+        assert l.settings.output == .Some(Chosen {}) && l.settings.terms == core.church_terms() && l.settings.retention is .Month
     }
 }
 

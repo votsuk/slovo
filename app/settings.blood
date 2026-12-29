@@ -9,6 +9,37 @@ pub struct Chosen {
     pub name: str = ""
 }
 
+/// How long past services are kept.
+@derive(std.Json, Copy, Eq, Show, std.Variants)
+pub enum Retention {
+    /// No new service is kept. Those from before stay.
+    Off
+    Day
+    Week
+    Month
+    Forever
+}
+
+pub fn Retention.label(r: Retention) -> str {
+    match r {
+        .Off => "Off"
+        .Day => "24 hours"
+        .Week => "7 days"
+        .Month => "30 days"
+        .Forever => "Forever"
+    }
+}
+
+/// How old a service may get; `.None` when it never gets too old.
+pub fn Retention.hours(r: Retention) -> Option<u64> {
+    match r {
+        .Off | .Forever => .None
+        .Day => .Some(24)
+        .Week => .Some(7 * 24)
+        .Month => .Some(30 * 24)
+    }
+}
+
 /// `settings.json`. A rehearsal recording is left out on purpose: next Sunday must start with the
 /// microphone, whatever was tried during the week.
 @derive(std.Json, Eq, Show)
@@ -20,6 +51,7 @@ pub struct Settings {
     pub output: Option<Chosen> = .Some(Chosen {})
     pub voice: str = FIRST_VOICE
     pub terms: Vec<core.Term> = core.church_terms()
+    pub retention: Retention = .Month
 }
 
 pub struct Loaded {

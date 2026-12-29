@@ -28,7 +28,6 @@ pub struct Question {
 
 pub const LOUDSPEAKER_NOTE: str = "A loudspeaker near the microphone will be heard by it and translated again. Let people listen with headphones."
 pub const VOCABULARY_NOTE: str = "Changes are used from the next start."
-pub const NO_SERVICES: str = "Each one is saved here when you press Start."
 
 /// Why Start cannot be pressed.
 priv fn State.blocker(s: State) -> Option<Strip> {
@@ -171,6 +170,9 @@ pub fn State.empty_text(s: State) -> str {
 /// The service keeps the sound and the voice it began with.
 pub fn State.can_change_sound(s: State) -> bool { s.phase is .Ready }
 
+/// Which menus open now. A service does not mind how long the past ones are kept.
+pub fn State.can_open(s: State, menu: Menu) -> bool { menu is .Retention || s.can_change_sound() }
+
 /// Shown on Audio and Languages; "" when everything can be changed.
 pub fn State.locked_text(s: State) -> str { if s.can_change_sound() { "" } else { "Stop the translation to change this." } }
 
@@ -180,6 +182,7 @@ pub fn State.choices(s: State, menu: Menu) -> Vec<Choice> {
         .Channel => s.channel_choices()
         .Output => s.output_choices()
         .Voice => s.voice_choices()
+        .Retention => s.retention_choices()
     }
 }
 
@@ -296,26 +299,62 @@ pub fn State.draft_problem(s: State) -> str {
 
 // History.
 
-/// In place of the lines of an opened service that has none.
-pub fn Opened.empty_text(o: Opened) -> str { if o.read { "Nothing was said in this service." } else { "Opening…" } }
+/// The past service that is open, and whether it is asked if it should go.
+pub fn State.opened_service(s: State) -> Option<(PastService, bool)> {
+    let .Some(o) = s.opened else { return .None }
+    for p in s.past {
+        if p.folder == o.folder { return .Some((p.clone(), s.doomed == .Some(.Service(p.folder.clone())))) }
+    }
+    .None
+}
+
+/// In place of an empty list.
+pub fn State.no_services_text(s: State) -> str {
+    if s.settings.retention is .Off { "Keeping them is off in Settings." } else { "Each one is saved here when you press Start." }
+}
+
+/// Above the lines that Live still shows of a long service.
+pub fn State.earlier_text(s: State) -> str {
+    if s.settings.retention is .Off { "What was said before this is not shown any more." } else { "Everything said before this is in History once the service has ended." }
+}
+
+// Settings.
+
+pub fn State.retention_choices(s: State) -> Vec<Choice> {
+    [Choice { label: r.label(), chosen: r == s.settings.retention, msg: .UseRetention(r) } for r in std.Variants.values<Retention>()]
+}
+
+pub fn State.retention_text(s: State) -> str {
+    match s.settings.retention {
+        .Off => "New services go to the ${trash_name()} when they end. Older ones stay."
+        .Forever => "Past services stay until you delete them."
+        _ => "Older services go to the ${trash_name()}. If you shorten this, they go right away."
+    }
+}
+
+/// "" when there is nothing to clear.
+pub fn State.clear_text(s: State) -> str {
+    match s.past.len() {
+        0 => ""
+        1 => "Moves 1 past service to the ${trash_name()}."
+        n => "Moves all $n past services to the ${trash_name()}."
+    }
+}
+
+pub fn trash_name() -> str { if std.os.target() is .Windows { "Recycle Bin" } else { "Trash" } }
 
 pub fn State.question(s: State) -> Option<Question> {
     let .Some(dialog) = s.dialog else { return .None }
     .Some(match dialog {
         .Leave => Question {
             title: "Stop the translation and close?",
-            body: "Listeners will hear no more English. What was said so far is saved.",
+            body: "Listeners will hear no more English.${if s.settings.retention is .Off { "" } else { " What was said so far is saved." }}",
             yes: "Stop and close",
         }
         .RestoreTerms => Question {
             title: "Restore the original words?",
             body: "Every word you added or changed will be lost.",
             yes: "Restore",
-        }
-        .DeleteService { folder } => Question {
-            title: "Delete this service?",
-            body: "${title_of(folder)} will be moved to the ${if std.os.target() is .Windows { "Recycle Bin" } else { "Trash" }}.",
-            yes: "Delete",
         }
     })
 }

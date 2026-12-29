@@ -3,8 +3,8 @@ namespace app
 
 @derive(Copy, Eq, std.Variants)
 pub enum Icon {
-    Live, Audio, Languages, Vocabulary, History
-    Check, Info, Warning, Folder, Trash, Edit, Close
+    Live, Audio, Languages, Vocabulary, History, Settings
+    Check, Info, Warning, Folder, Trash, Edit, Close, Clock
     ChevronDown
     Play, Stop, Speaker, SpeakerOff
 }
@@ -21,6 +21,8 @@ fn Icon.path(icon: Icon) -> str {
         .Languages => "M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"
         .Vocabulary => "M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20M8 13l4-7 4 7M9.1 11h5.7"
         .History => "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2"
+        .Settings => "M10 5H3M12 19H3M14 3v4M16 17v4M21 12h-9M21 19h-5M21 5h-7M8 10v4M8 12H3"
+        .Clock => "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M12 6v6l4 2"
         .Check => "M5 12.5L9.75 17.25L19 7"
         .Info => "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 11.5v5M12 7.75h.01"
         .Warning => "M12 3L2.25 19.5H21.75zM12 9.5v4.5M12 16.75h.01"

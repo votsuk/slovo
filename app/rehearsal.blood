@@ -45,6 +45,7 @@ priv enum Step {
     Phrases { count: u64 }
     HasWord { russian: str }
     PastServices { count: u64 }
+    Keeps { retention: app.Retention }
     HasRead
 }
 
@@ -63,7 +64,9 @@ priv fn first() -> Vec<Step> {
 priv fn second() -> Vec<Step> {
     [
     .CanStart, .IsSilent, .HasWord("клирос"),
-    .Click("History, button"), .PastServices(1), .Click("Read, button"), .HasRead, .Picture("8-read"), .Click("All services, button"),
+    .Click("History, button"), .PastServices(1), .HasRead, .Picture("8-read"), .Click("Delete "), .Picture("8-deleting"), .Click("Cancel, button"),
+    // `speak` says "???" for the three bytes of "…".
+    .Click("Settings, button"), .Click("Clear???, button"), .Picture("8-clearing"), .Click("Cancel, button"), .Click("Retention, button"), .Click("7 days, button"), .Keeps(.Week),
     .Click("Audio, button"), .Click("Choose a file"), .Click("Live, button"), .Click("Start, button"), .Phrases(2), .Click("Stop, button"), .Picture("9-stopping"), .IsReady,
     .Click("History, button"), .PastServices(2), .Picture("10-history"),
     .Click("Audio, button"), .Click("Play English through, button"), .Click("System default, button"),
@@ -136,6 +139,7 @@ priv fn Script.is_done(t: Script, step: Step, mut r: ui.app.Runner<ui.app.Main, 
         .Phrases { count } => s.phase is .Live && s.transcript.len() >= count
         .HasWord { russian } => s.settings.terms.any({ term => term.russian == russian })
         .PastServices { count } => s.past.len() == count
+        .Keeps { retention } => s.settings.retention == retention
         .HasRead => s.opened is .Some(o) && !o.lines.is_empty()
     }
 }

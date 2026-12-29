@@ -33,7 +33,7 @@ priv fn said(asks: [Ask]) -> str {
 /// A state in which Start works, at 1000 ms.
 priv fn ready() -> State fails { std.Malformed } {
     let s = State.new(Loaded { settings: Settings {}, kept_as: "" })
-    assert said(on(mut s, .Tick { now_ms: 1000, clock: sunday()? })) == "look"
+    assert said(on(mut s, .Tick { now_ms: 1000, clock: sunday()? })) == "look, list"
     let _ = on(mut s, .Devices { inputs: [device("mixer", 4, false), device("laptop", 1, true)], outputs: [device("phones", 2, true)] })
     let _ = on(mut s, .ModelsFound(found()))
     s
@@ -429,37 +429,100 @@ test "terms are added on top, changed in place, and refused with a reason" {
     assert s.settings.terms.len() == 2 && said(on(mut s, .Yes)) == "save" && s.settings.terms == core.church_terms()
 }
 
-test "history opens, deletes after asking, and leaves the running service alone" {
+priv fn listed(folders: [str]) -> Msg { .ServicesListed([PastService { folder: f.clone(), length_ms: 0, phrases: 0 } for f in folders]) }
+
+priv fn folders(s: State) -> Vec<str> { [p.folder.clone() for p in s.past] }
+
+test "history opens the newest, deletes after asking, and leaves the running service alone" {
     let s = live()?
+    let (now, new, old) = ("2026-12-27 10-00-00", "2026-12-20 10-00-00", "2026-12-13 10-00-00")
     assert said(on(mut s, .Show(.History))) == "list"
-    let _ = on(mut s, .ServicesListed([
-        PastService { folder: "2026-12-27 10-00-00", length_ms: 0, phrases: 0 },
-        PastService { folder: "2026-12-20 10-00-00", length_ms: 0, phrases: 0 },
-    ]))
-    assert s.past.len() == 1 && said(on(mut s, .DeleteService("2026-12-27 10-00-00"))) == "" && s.dialog.is_none()
-    let old = "2026-12-20 10-00-00"
-    assert said(on(mut s, .OpenService(old.clone()))) == "read $old" && s.opened is .Some(o) && o.empty_text() == "Opening…"
+    assert said(on(mut s, listed([now.clone(), new.clone(), old.clone()]))) == "read $new" && folders(s) == [new.clone(), old.clone()]
+    assert said(on(mut s, .OpenService(now.clone()))) == "" && said(on(mut s, .DeleteService(now.clone()))) == "" && s.doomed.is_none()
     let _ = on(mut s, .ServiceRead { folder: "another", lines: [Line { at_ms: 0, russian: "", english: "", spoken: true }] })
-    assert s.opened is .Some(o) && o.lines.is_empty()
+    assert s.opened is .Some(o) && !o.read && o.lines.is_empty()
     // One that was opened and left before does not close this one.
     let _ = on(mut s, .Failed(.ReadService("another")))
     assert s.opened.is_some() && s.strips().is_empty()
-    let _ = on(mut s, .ServiceRead { folder: old.clone(), lines: [] })
-    assert s.opened is .Some(o) && o.empty_text() == "Nothing was said in this service."
-    assert said(on(mut s, .DeleteService(old.clone()))) == "" && s.question() is .Some(q) && q.body.starts_with("Sunday, December 20, 2026, 10:00 will be moved")
-    assert said(on(mut s, .Yes)) == "trash $old" && s.past.len() == 1
-    let _ = on(mut s, .ServiceTrashed(old))
-    assert s.past.is_empty() && s.opened.is_none()
+    let _ = on(mut s, .ServiceRead { folder: new.clone(), lines: [] })
+    assert s.opened is .Some(o) && o.read
+    // Only the one that can be seen, and going to another one takes the question back.
+    assert said(on(mut s, .DeleteService(old.clone()))) == "" && s.doomed.is_none()
+    assert said(on(mut s, .DeleteService(new.clone()))) == "" && s.opened_service() is .Some((_, true))
+    assert said(on(mut s, .OpenService(old.clone()))) == "read $old" && s.doomed.is_none() && said(on(mut s, .Confirm)) == ""
+    let _ = on(mut s, .OpenService(new.clone()))
+    let _ = on(mut s, .DeleteService(new.clone()))
+    let _ = on(mut s, .Keep)
+    assert said(on(mut s, .Confirm)) == "" && s.past.len() == 2
+    // It goes at once, and the next one opens. A list that was made before it was gone does not bring it back.
+    let _ = on(mut s, .DeleteService(new.clone()))
+    assert said(on(mut s, .Confirm)) == "trash $new, read $old" && folders(s) == [old.clone()]
+    assert said(on(mut s, listed([now.clone(), new.clone(), old.clone()]))) == "" && folders(s) == [old.clone()]
+    let _ = on(mut s, .ServiceTrashed(new.clone()))
+    let _ = on(mut s, .DeleteService(old.clone()))
+    assert said(on(mut s, .Confirm)) == "trash $old" && s.past.is_empty() && s.opened.is_none()
     // The service that just ended joins the list.
-    assert said(event(mut s, .Stopped(""))) == "list"
+    assert said(event(mut s, .Stopped(""))) == "list" && said(on(mut s, listed([now.clone()]))) == "read $now"
+}
+
+test "all history is cleared after asking, and what cannot be moved stays" {
+    let s = live()?
+    assert said(on(mut s, .Show(.Settings))) == "list" && s.clear_text() == "" && said(on(mut s, .ClearHistory)) == "" && s.doomed.is_none()
+    let all = ["2026-12-27 10-00-00", "2026-12-20 10-00-00", "2026-12-13 10-00-00"]
+    let _ = on(mut s, listed(all))
+    assert s.clear_text().starts_with("Moves all 2 past services") && said(on(mut s, .ClearHistory)) == "" && s.doomed.is_some()
+    // The button that does it is where the one that asks was.
+    assert said(on(mut s, .Confirm)) == "" && s.past.len() == 2
+    let _ = on(mut s, .Keep)
+    let _ = at(mut s, 20_000)?
+    assert said(on(mut s, .Confirm)) == "" && s.past.len() == 2
+    let _ = on(mut s, .ClearHistory)
+    let _ = at(mut s, 30_000)?
+    assert said(on(mut s, .Confirm)) == "trash ${all[1]}, trash ${all[2]}" && s.past.is_empty() && s.doomed.is_none()
+    assert said(on(mut s, .Failed(.TrashService(all[1].clone())))) == "list" && s.strips().any({ strip => strip.what.starts_with("A service could not be moved") })
+    let _ = on(mut s, .ServiceTrashed(all[2].clone()))
+    let _ = on(mut s, listed(all[0..2]))
+    assert folders(s) == [all[1].clone()]
+}
+
+test "services that are too old go by themselves, but neither renamed nor stuck ones" {
+    let s = ready()?
+    let all = ["Rehearsal with Anna", "2026-12-26 10-00-01", "2026-12-20 10-00-00", "2026-11-27 10-00-00", "2026-11-27 09-59-59"]
+    assert s.settings.retention is .Month && said(on(mut s, listed(all))) == "trash ${all[4]}"
+    // Asked again before it is gone, and after it could not be moved.
+    assert said(on(mut s, listed(all))) == ""
+    assert said(on(mut s, .Failed(.TrashService(all[4].clone())))) == "list"
+    assert said(on(mut s, listed(all))) == "" && s.past.len() == 5
+    assert said(on(mut s, .UseRetention(.Month))) == "" && said(on(mut s, .UseRetention(.Week))) == "save, list"
+    assert said(on(mut s, listed(all))) == "trash ${all[3]}"
+    let _ = on(mut s, .UseRetention(.Day))
+    assert said(on(mut s, listed(all))) == "trash ${all[2]}"
+    for keeps in [Retention.Forever, .Off] {
+        s = ready()?
+        let _ = on(mut s, .UseRetention(keeps))
+        assert said(on(mut s, listed(all))) == "" && s.past.len() == 5
+    }
+    // Looked for once an hour, as an app may stay open for weeks.
+    s = ready()?
+    assert said(at(mut s, 3_600_000)?) == "look" && said(at(mut s, 3_603_000)?) == "look, list"
+}
+
+test "with retention off a service goes when it ends, also when the window closes" {
+    let s = live()?
+    assert said(on(mut s, .ToggleMenu(.Retention))) == "${Spot.Choice { menu: .Retention, at: 3 }}" && said(on(mut s, .UseRetention(.Off))) == "save, list" && s.menu.is_none()
+    let _ = on(mut s, .CloseWindow)
+    assert s.question() is .Some(q) && !q.body.contains("saved")
+    let _ = on(mut s, .Yes)
+    assert said(event(mut s, .Stopped(""))) == "trash 2026-12-27 10-00-00, quit"
 }
 
 /// Any click or event, likely ones more often, and with folders and words that do and do not exist.
 priv fn any_msg(mut t: std.Tape, s: State, now_ms: u64, clock: std.time.DateTime) -> Msg {
     let folder = ["2026-12-27 10-00-00", "old", "none"][t.pick(3)].clone()
+    let retention = std.Variants.values<Retention>()[t.pick(5)]
     let word = ["", "хор", "Хор ", "псалом", "новое"][t.pick(5)].clone()
     let chosen = Chosen { id: ["", "mixer", "gone"][t.pick(3)].clone(), name: "It" }
-    match t.pick(42) {
+    match t.pick(50) {
         0 | 1 | 2 => .Start
         3 | 4 => .Stop
         5 => .Mute(t.bool())
@@ -481,9 +544,9 @@ priv fn any_msg(mut t: std.Tape, s: State, now_ms: u64, clock: std.time.DateTime
         22 => .RestoreTerms
         23 => .OpenService(folder)
         24 => .DeleteService(folder)
-        25 => .ServicesListed([PastService { folder: s.running.clone(), length_ms: 0, phrases: 1 }, PastService { folder: "old", length_ms: 1, phrases: 1 }])
+        25 => .ServicesListed([PastService { folder: s.running.clone(), length_ms: 0, phrases: 1 }, PastService { folder: "old", length_ms: 1, phrases: 1 }, PastService { folder: "2026-10-04 10-00-00", length_ms: 1, phrases: 1 }])
         26 => .ServiceTrashed(folder)
-        27 => .Show([Screen.Live, .Audio, .History][t.pick(3)])
+        27 => .Show([Screen.Live, .Audio, .History, .Settings][t.pick(4)])
         28 => .Devices { inputs: if t.pick(4) == 0 { [] } else { [device("mixer", 4, true)] }, outputs: [device("phones", 2, true)] }
         29 => .ModelsFound(if t.pick(4) == 0 { Models { missing: ["x"] } } else { found() })
         30 => .Failed(.ReadService(folder))
@@ -494,15 +557,21 @@ priv fn any_msg(mut t: std.Tape, s: State, now_ms: u64, clock: std.time.DateTime
         36 => .Service(.Trouble { about: [service.About.Saving, .Loudspeaker, .Broken, .Restart][t.pick(4)], message: "" })
         37 => .Service(.Stopped(if t.bool() { "" } else { "broken" }))
         38 => .ToggleMenu(.Input)
+        39 => .ClearHistory
+        40 | 41 => .Confirm
+        42 => .Keep
+        43 => .UseRetention(retention)
+        44 => .Failed(.TrashService(folder))
+        45 => .ToggleMenu(.Retention)
         _ => .Tick { now_ms: now_ms + t.pick(5000), clock }
     }
 }
 
 /// Calls every reader, since a trap in one would close the window.
 priv fn look_at(s: State) -> u64 {
-    let texts = [s.status().0, s.delay_text(), s.running_text(), s.english_text().0, s.empty_text(), s.locked_text(), s.recording_name(), s.translation_text(), s.draft_problem(), s.sound().label()]
+    let texts = [s.status().0, s.delay_text(), s.running_text(), s.english_text().0, s.empty_text(), s.locked_text(), s.recording_name(), s.translation_text(), s.draft_problem(), s.sound().label(), s.no_services_text(), s.earlier_text(), s.retention_text(), s.clear_text()]
     let choices = 0
-    for menu in [Menu.Input, .Channel, .Output, .Voice] { choices += s.choices(menu).len() }
+    for menu in std.Variants.values<Menu>() { choices += s.choices(menu).len() }
     texts.len() + choices + s.strips().len() + (if s.question().is_some() { 1 } else { 0 })
 }
 
@@ -543,7 +612,7 @@ test "no order of clicks and events reaches an impossible state" (seed: u64, mut
                 }
                 .PickRecording | .LookAround => { assert !running }
                 .Sample { voice, .. } => { assert !running && voice != "Nobody" }
-                .TrashService { folder } | .ReadService { folder } => { assert folder != s.running && folder == "old" }
+                .TrashService { folder } | .ReadService { folder } => { assert (!running || folder != s.running) && folder != "none" }
                 .Save => {
                     let russian: Set<str> = Set.new()
                     for e in s.settings.terms { assert !e.english.is_empty() && russian.insert(core.term_key(e.russian)) }
@@ -556,8 +625,10 @@ test "no order of clicks and events reaches an impossible state" (seed: u64, mut
         assert !(s.dialog is .Some(.Leave)) || running
         assert s.began_ms.is_none() || running
         assert !running || !s.past.any({ p => p.folder == s.running })
-        assert !locked || !running || before == Settings { terms: before.terms.clone(), ..s.settings.clone() }
-        assert s.settings.channel >= 1 && (s.menu.is_none() || !running)
+        assert !locked || !running || before == Settings { terms: before.terms.clone(), retention: before.retention, ..s.settings.clone() }
+        assert s.settings.channel >= 1 && (s.menu is .None | .Some(.Retention) || !running)
+        assert s.opened is .None || s.opened_service().is_some()
+        assert match s.doomed { .Some(.Service { folder }) => (s.opened is .Some(o) && o.folder == folder), .Some(.History) => !s.past.is_empty(), .None => true }
         assert look_at(s) > 0
     }
 }

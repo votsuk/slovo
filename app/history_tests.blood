@@ -65,11 +65,14 @@ test "a folder name cannot break out of the Windows command" {
 }
 
 @target(os: "macos")
-test "a service that is not there cannot be moved to the Trash" {
-    provide { std.sys.Host } {
-        let moved: Option<()> = try trash_service("/nowhere/2026-12-27 10-00-00")
-        assert moved.is_none()
-    }
+test "a service that is not there is as good as moved to the Trash" {
+    provide { std.sys.Host } { trash_service("/nowhere/2026-12-27 10-00-00")? }
+}
+
+test "the list says the day and the time apart, and keeps a name that someone gave" {
+    let p = PastService { folder: "2026-12-27 10-00-04", length_ms: 0, phrases: 0 }
+    assert p.short_title() == ("Sun, Dec 27, 2026", "10:00")
+    assert (PastService { folder: "Rehearsal with Anna", ..p.clone() }).short_title() == ("Rehearsal with Anna", "")
 }
 
 test "missing files are named without their folders, and character voices are left out" {

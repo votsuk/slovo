@@ -62,7 +62,7 @@ needs { std.sys.Fs, std.sys.Process, sound.Native, Bell } {
                 std.sys.IoError { .. } => .Failed(.ReadService(name.clone()))
             })
             .TrashService { folder: name } => mail.send(try { trash_service("$services/$name")?; .ServiceTrashed(name.clone()) } catch {
-                std.sys.IoError { .. } | std.sys.Nonzero { .. } => .Failed(.TrashService)
+                std.sys.IoError { .. } | std.sys.Nonzero { .. } => .Failed(.TrashService(name.clone()))
             })
         }
     }

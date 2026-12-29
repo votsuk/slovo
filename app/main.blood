@@ -55,12 +55,14 @@ needs {
         let asks: Vec<Ask> = []
         let drawn_ms: u64 = 0
         let sight = Sight {}
+        let drawing = s.screen
         while r.next(mut s, declare, { _w, s, mut v => draw(s, mut v) }, { mut s, move msg, mut _cmds => asks.append_move(on(mut s, move msg)) }) {
             if !r.is_open(ui.app.MAIN) {
                 status = 2
                 break
             }
             window.store(r.window_handle(ui.app.MAIN), .SeqCst)
+            s.drawn = drawing
             let news: Vec<Msg> = []
             let came = inbox.drain(mut news)
             let now_ms = std.sys.Clock.now() / 1_000_000
@@ -109,6 +111,7 @@ needs {
             // New words are drawn before the wait, so look at once whether the page has to follow.
             if sight.follow(mut r, mut s) || (came > 0 && shows) { r.wake_now() }
             each_turn(mut r, s)
+            drawing = s.screen
         }
         // However the window ended, the service stops, and what was asked for before is still saved.
         controls.stop()
@@ -124,9 +127,10 @@ needs {
     status
 }
 
-priv fn declare(_s: State, mut shell: ui.app.Shell<ui.app.Main, Msg>) {
+priv fn declare(s: State, mut shell: ui.app.Shell<ui.app.Main, Msg>) {
     shell.window_with(ui.app.MAIN, "Slovo", ui.app.WindowSpec {
         kind: .Standard { initial_size: ui.Size { w: WIDTH, h: HEIGHT }, min: .Some(ui.Size { w: MIN_WIDTH, h: MIN_HEIGHT }) }
+        motion: s.motion()
     })
     shell.on_close(.CloseWindow)
     shell.on_quit(.CloseWindow)
@@ -156,6 +160,9 @@ priv fn pick_recording() -> Option<Msg> needs { ui.desktop.Host } {
     if picked is .Some(paths) && paths.len() > 0 { .Some(.RecordingPicked(paths[0].clone())) } else { .None }
 }
 
+/// `ui` does not take the keyboard to something that only just appears, so ask again, but not forever.
+priv const MOST_REFUSED: u64 = 10
+
 /// Shows a part of the next row too. Tab only goes to what is in view.
 priv const AROUND_FOCUS: f32 = 48.0
 
@@ -169,6 +176,8 @@ pub struct Sight {
     focused: ui.Id = ui.Id.none()
     /// Where the keyboard has to go next.
     pub wanted: ui.Id = ui.Id.none()
+    /// How often it was sent there in vain.
+    refused: u64 = 0
 }
 
 /// True when something moved, which has to be drawn.
@@ -218,7 +227,14 @@ priv fn Sight.keep_focus(mut g: Sight, mut scene: ui.Scene<Msg>, mut s: State) -
         }
         up = scene.slab.v.decl.parent[up.to_u64()]
     }
-    if !g.wanted.is_none() { scene.input_with(mut s, .Focus { id }, draw, { mut _s, move _msg, move cmds => move cmds }) }
+    if !g.wanted.is_none() {
+        scene.input_with(mut s, .Focus { id }, draw, { mut _s, move _msg, move cmds => move cmds })
+        // Without the ring, which nobody asked for. The next key brings it.
+        scene.eph.pointer_focus = true
+        g.refused += 1
+        if scene.focused() != id && g.refused < MOST_REFUSED { return true }
+        g.refused = 0
+    }
     g.wanted = ui.Id.none()
     g.focused = scene.focused()
     true

@@ -1,10 +1,10 @@
-/// The five screens. They only say what goes where: `state_view` has the words and the rules, and
+/// The six screens. They only say what goes where: `state_view` has the words and the rules, and
 /// `look` has the parts.
 namespace app
 
-priv const SCREENS: [(Screen, str, Icon); 5] = [
+priv const SCREENS: [(Screen, str, Icon); 6] = [
     (.Live, "Live", .Live), (.Audio, "Audio", .Audio), (.Languages, "Languages", .Languages),
-    (.Vocabulary, "Vocabulary", .Vocabulary), (.History, "History", .History),
+    (.Vocabulary, "Vocabulary", .Vocabulary), (.History, "History", .History), (.Settings, "Settings", .Settings),
 ]
 /// More would push the page off a small window. The most urgent come first, and the next one shows
 /// when one of them is gone.
@@ -23,11 +23,15 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 .Audio => audio_page(s, mut v)
                 .Languages => languages_page(s, mut v)
                 .Vocabulary => vocabulary_page(s, mut v)
-                .History => if s.opened is .Some(o) { past_service(s, o, mut v) } else { history_page(s, mut v) }
+                .History => history_page(s, mut v)
+                .Settings => settings_page(s, mut v)
             })
         if s.question() is .Some(q) { confirm(mut v, q.title, q.body, q.yes, .No, .Yes) }
     }
 }
+
+/// A screen changes at once. What fades on it would show through the next one.
+pub fn State.motion(s: State) -> ui.MotionPref { if s.screen == s.drawn { .Full } else { .Instant } }
 
 priv fn strips(s: State, mut v: ui.View<Msg>) {
     let all = s.strips()
@@ -77,7 +81,7 @@ priv fn live_page(s: State, mut v: ui.View<Msg>) {
             } else {
                 v.scroll("lines", ui.Box { w: .Fill, h: .Fill, gap: SPACE, pad: ui.Insets.all(SPACE) }) { mut v =>
                     let from = s.first_shown()
-                    if from > 0 { words(mut v, "earlier", "Everything said before this is in History once the service has ended.", .Note) }
+                    if from > 0 { words(mut v, "earlier", s.earlier_text(), .Note) }
                     lines(s.transcript, from, mut v)
                 }
             }
@@ -100,6 +104,7 @@ pub fn Spot.id(spot: Spot) -> ui.Id {
                 .Channel => ("input", "channel")
                 .Output => ("output", "loudspeaker")
                 .Voice => ("languages", "voice")
+                .Retention => ("history", "retention")
             }
             inside(body, [card, row, "menu", "drop", "right", "menu", "option"]).index(at)
         }
@@ -187,7 +192,7 @@ priv fn menu_of(s: State, menu: Menu, name: str, mut v: ui.View<Msg>) {
     for i in 0..choices.len() {
         if choices[i].chosen { chosen = .Some(i) }
     }
-    if s.can_change_sound() && choices.len() > 1 {
+    if s.can_open(menu) && choices.len() > 1 {
         let labels = [c.label.clone() for c in choices]
         select(mut v, "menu", name, labels, chosen, if s.menu != .Some(menu) { .None } else if menu is .Output { .Some(.Up) } else { .Some(.Down) }, .ToggleMenu(menu), |i| choices[i].msg.clone())
     } else {
@@ -257,45 +262,84 @@ priv fn history_page(s: State, mut v: ui.View<Msg>) {
     if s.past.is_empty() {
         page_still(mut v) { mut v =>
             strips(s, mut v)
-            empty_state(mut v, .History, "No services yet", NO_SERVICES)
+            empty_state(mut v, .History, "No services yet", s.no_services_text())
         }
         return
     }
+    if !s.strips().is_empty() {
+        v.col("strips", ui.Box { pad: ui.Insets { left: SPACE, top: SPACE_MEDIUM, right: SPACE } }) { mut v => strips(s, mut v) }
+        divider(mut v)
+    }
+    split(mut v,
+        |mut v| {
+            for p in s.past {
+                let (title, side) = p.short_title()
+                list_item(mut v, p.folder, ItemWords { title, side, second: p.detail() }, s.opened is .Some(o) && o.folder == p.folder, .OpenService(p.folder.clone()))
+            }
+        },
+        |mut v| {
+            if s.opened is .Some(o) && s.opened_service() is .Some((p, doomed)) {
+                past_service(o, p, doomed, mut v)
+            } else {
+                empty_state(mut v, .History, "Choose a service", "Everything that was said in it shows here.")
+            }
+        })
+}
+
+/// The next one takes its place under another key, so one fades into the other.
+priv fn past_service(o: Opened, p: PastService, doomed: bool, mut v: ui.View<Msg>) {
+    fading(mut v, p.folder, .Fill, .Fill) { mut v => v.col("service", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("header", ui.Box { gap: SPACE, pad: ui.Insets { left: SPACE, top: SPACE_MEDIUM, right: SPACE_MEDIUM, bottom: SPACE_SMALL } }) { mut v =>
+            v.col("words", ui.Box { gap: SPACE_TIGHT }) { mut v =>
+                words(mut v, "title", p.title(), .Large)
+                v.describe_heading()
+                words(mut v, "detail", p.detail(), .Note)
+            }
+            if !doomed {
+                fading(mut v, "buttons", .Hug, .Hug) { mut v => v.row("row", ui.Box { w: .Hug, gap: SPACE_SMALL }) { mut v =>
+                    icon_button(mut v, "show", .Folder, "Show the files of ${p.title()}", .ShowService(p.folder.clone()))
+                    icon_button(mut v, "delete", .Trash, "Delete ${p.title()}", .DeleteService(p.folder.clone()))
+                } }
+            }
+        }
+        if doomed {
+            fading(mut v, "ask", .Fill, .Hug) { mut v => v.row("answers", ui.Box { gap: SPACE_SMALL, pad: ui.Insets.xy(SPACE, SPACE_SMALL) }) { mut v =>
+                v.key(.Escape, ui.Mods {}, .Keep)
+                button(mut v, "act", "Move to ${trash_name()}", .Danger, .Confirm)
+                button(mut v, "cancel", "Cancel", .Plain, .Keep)
+            } }
+        }
+        if !o.read { return }
+        if o.lines.is_empty() {
+            empty_state(mut v, .Languages, "Nothing was said in this service.", "")
+        } else {
+            let moving = v.style(ui.Style { fade_enter: true, ..making_room(doomed) })
+            v.scroll("lines", ui.Box { w: .Fill, h: .Fill, gap: SPACE, pad: ui.Insets { left: SPACE, top: SPACE_SMALL, right: SPACE, bottom: SPACE }, style: moving }) { mut v => lines(o.lines, 0, mut v) }
+        }
+    } }
+}
+
+priv fn settings_page(s: State, mut v: ui.View<Msg>) {
+    page_header(mut v, "Settings") { mut _v => }
     page_body(mut v) { mut v =>
         strips(s, mut v)
-        card(mut v, "services") { mut v =>
-            for i in 0..s.past.len() {
-                if i > 0 { divider(mut v) }
-                let p = s.past[i]
-                v.stack_ix(i, ui.Box {}) { mut v =>
-                    row(mut v, "service", .History, p.title(), p.detail()) { mut v =>
-                        button(mut v, "read", "Read", .Plain, .OpenService(p.folder.clone()))
-                        folder_buttons(p.folder, p.title(), mut v)
-                    }
+        section_title(mut v, "History", s.strips().is_empty())
+        card(mut v, "history") { mut v =>
+            row(mut v, "retention", .Clock, "Retention", s.retention_text()) { mut v => menu_of(s, .Retention, "Retention", mut v) }
+            divider(mut v)
+            row(mut v, "clear", .Trash, "Clear history", s.clear_text()) { mut v =>
+                if s.past.is_empty() {
+                    short(mut v, "text", "No past services", .Muted)
+                } else if s.doomed is .Some(.History) {
+                    fading(mut v, "ask", .Hug, .Hug) { mut v => v.row("answers", ui.Box { w: .Hug, gap: SPACE_SMALL }) { mut v =>
+                        v.key(.Escape, ui.Mods {}, .Keep)
+                        button(mut v, "cancel", "Cancel", .Plain, .Keep)
+                        button(mut v, "act", "Clear history", .Danger, .Confirm)
+                    } }
+                } else {
+                    fading(mut v, "clear", .Hug, .Hug) { mut v => button(mut v, "clear", "Clear…", .Plain, .ClearHistory) }
                 }
             }
         }
     }
-}
-
-priv fn past_service(s: State, o: Opened, mut v: ui.View<Msg>) {
-    page_header(mut v, title_of(o.folder)) { mut v =>
-        button(mut v, "back", "All services", .Plain, .CloseService)
-        folder_buttons(o.folder, title_of(o.folder), mut v)
-    }
-    page_still(mut v) { mut v =>
-        strips(s, mut v)
-        filling_card(mut v, "read") { mut v =>
-            if o.lines.is_empty() {
-                empty_state(mut v, .Languages, o.empty_text(), "")
-            } else {
-                v.scroll("lines", ui.Box { w: .Fill, h: .Fill, gap: SPACE, pad: ui.Insets.all(SPACE) }) { mut v => lines(o.lines, 0, mut v) }
-            }
-        }
-    }
-}
-
-priv fn folder_buttons(folder: str, title: str, mut v: ui.View<Msg>) {
-    icon_button(mut v, "show", .Folder, "Show the files of $title", .ShowService(folder.clone()))
-    icon_button(mut v, "delete", .Trash, "Delete $title", .DeleteService(folder.clone()))
 }

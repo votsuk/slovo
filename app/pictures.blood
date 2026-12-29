@@ -34,6 +34,9 @@ pub enum Scene {
     History
     Reading
     Deleting
+    Settings
+    RetentionMenu
+    Clearing
 }
 
 priv const MINUTE_MS: u64 = 60_000
@@ -113,17 +116,16 @@ pub fn state(scene: Scene, said: [app.Line]) -> app.State {
             send(mut s, .TypeRussian("хлебопреломление"))
         }
         .NoHistory => send(mut s, .Show(.History))
-        .History | .Reading | .Deleting => {
-            send(mut s, .Show(.History))
+        .History | .Reading | .Deleting | .Settings | .RetentionMenu | .Clearing => {
+            send(mut s, .Show(if scene is .Settings | .RetentionMenu | .Clearing { .Settings } else { .History }))
             send(mut s, .ServicesListed([
                 past("2026-12-27 10-00-04", 84 * MINUTE_MS, 912), past("2026-12-25 18-30-11", 52 * MINUTE_MS, 566),
                 past("2026-12-20 09-58-40", 91 * MINUTE_MS, 1004), past("2026-12-13 10-01-22", 40_000, 1), past("Rehearsal with Anna", 12 * MINUTE_MS, 131),
             ]))
-            if scene is .Reading {
+            if scene is .Reading | .Deleting {
                 send(mut s, .OpenService("2026-12-20 09-58-40"))
                 send(mut s, .ServiceRead { folder: "2026-12-20 09-58-40", lines: [l.clone() for l in said] })
             }
-            if scene is .Deleting { send(mut s, .DeleteService("2026-12-20 09-58-40")) }
         }
         .First | .Ready | .Missing => {}
     }
@@ -139,6 +141,9 @@ fn last_click(scene: Scene) -> Option<app.Msg> {
         .OutputMenu => .Some(.ToggleMenu(.Output))
         .VoiceMenu => .Some(.ToggleMenu(.Voice))
         .Editing => .Some(.SaveTerm)
+        .Deleting => .Some(.DeleteService("2026-12-20 09-58-40"))
+        .RetentionMenu => .Some(.ToggleMenu(.Retention))
+        .Clearing => .Some(.ClearHistory)
         _ => .None
     }
 }

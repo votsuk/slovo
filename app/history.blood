@@ -21,16 +21,38 @@ pub struct Line {
 /// "2026-12-27 10-00-00": sorts by time, and Windows allows it.
 pub fn folder_name(at: std.time.DateTime) -> str { std.time.format_civil(at, "%Y-%m-%d %H-%M-%S") }
 
+/// When the service in `folder` began, on the clock of the wall; `.None` for a folder that someone
+/// renamed.
+priv fn began(folder: str) -> Option<std.time.Timestamp> {
+    let parts = folder.split(" ")
+    if parts.len() != 2 { return .None }
+    (try std.time.parse_rfc3339("${parts[0]}T${parts[1].replace("-", ":")}Z")).ok()
+}
+
 /// "Sunday, December 27, 2026, 10:00". A folder that someone renamed keeps its name.
 pub fn title_of(folder: str) -> str {
-    let parts = folder.split(" ")
-    if parts.len() != 2 { return folder.clone() }
-    let at = std.time.parse_rfc3339("${parts[0]}T${parts[1].replace("-", ":")}Z") catch { std.Malformed { .. } => return folder.clone() }
+    let .Some(at) = began(folder) else { return folder.clone() }
     let when = std.time.utc(at)
     std.time.format_civil(when, "%A, %B ${when.date.day.to_u64()}, %Y, %H:%M")
 }
 
 pub fn PastService.title(p: PastService) -> str { title_of(p.folder) }
+
+/// "Sun, Dec 27, 2026" and "10:00", for a list that has little room.
+pub fn PastService.short_title(p: PastService) -> (str, str) {
+    let .Some(at) = began(p.folder) else { return (p.folder.clone(), "") }
+    let when = std.time.utc(at)
+    (std.time.format_civil(when, "%a, %b ${when.date.day.to_u64()}, %Y"), std.time.format_civil(when, "%H:%M"))
+}
+
+/// Whether it began more than `hours` before `now`. Someone who renamed a folder wants to keep it, so
+/// that one is never too old.
+pub fn PastService.is_older(p: PastService, hours: u64, now: std.time.DateTime) -> bool {
+    if began(p.folder) is .Some(then) && began(folder_name(now)) is .Some(today) {
+        return today.ns - then.ns > hours.to_i64() * 3_600_000_000_000
+    }
+    false
+}
 
 /// "52 min, 812 phrases"
 pub fn PastService.detail(p: PastService) -> str {
@@ -126,8 +148,10 @@ priv fn saved_phrases(path: str) -> Vec<Saved> needs { std.sys.Fs } fails { std.
     saved
 }
 
-/// Moves a service to the Trash, or the Recycle Bin, from where it can be put back.
-pub fn trash_service(path: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+/// Moves a service to the Trash, or the Recycle Bin, from where it can be put back. One that is not
+/// there is as good as moved.
+pub fn trash_service(path: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    if !std.sys.Fs.exists(path)? { return }
     let _ = std.sys.Process.run(std.sys.argv_command(trash_command(std.os.target(), path)))?
 }
 

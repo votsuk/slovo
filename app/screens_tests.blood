@@ -17,10 +17,7 @@ priv fn bench(move state: State) -> Bench {
 /// As `run_window` does it: draw, then look whether the page has to follow.
 priv fn Bench.settle(mut b: Bench) {
     for _ in 0..40 {
-        b.turn += 1
-        b.scene.input_with(mut b.state, .Tick { now_ns: b.turn * 16_000_000 }, draw, { mut _s, move _msg, move cmds => move cmds })
-        b.scene.invalidate()
-        let _ = b.scene.step_with(b.state, mut b.shell, ui.OutlineText {}, draw)
+        b.frame()
         if b.sight.keep(mut b.scene, mut b.state) { b.scene.invalidate() }
     }
 }
@@ -86,6 +83,127 @@ test "a menu opens at the choice that is in use" {
     b.click(.ToggleMenu(.Channel))
     let (choice, seen) = b.focused()
     assert choice.contains("Channel 17") && seen
+}
+
+/// The state, and what it asked for while the scene had it.
+priv struct Clicked {
+    state: State
+    asks: Vec<Ask> = []
+}
+
+/// Presses and lets go of the mouse in the middle of what a screen reader calls `what`.
+priv fn Bench.press(mut b: Bench, what: str) needs { std.test.Asserts } {
+    let at: Option<ui.Rect> = .None
+    for id in b.scene.slab.v.decl.id {
+        if at.is_none() && b.scene.a11y.speak(id).starts_with(what) { at = b.scene.rect_of(id) }
+    }
+    let .Some(r) = at else { return std.test.fail_msg("no $what") }
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    let c = Clicked { state: std.mem.replace(mut b.state, State.new(Loaded { settings: Settings {}, kept_as: "" })) }
+    b.scene.input_with(mut c, .Down { x, y }, { c, mut v => draw(c.state, mut v) }, { mut c, move msg, move cmds => { c.asks.append_move(on(mut c.state, move msg)); move cmds } })
+    b.scene.input_with(mut c, .Up { x, y }, { c, mut v => draw(c.state, mut v) }, { mut c, move msg, move cmds => { c.asks.append_move(on(mut c.state, move msg)); move cmds } })
+    let asks = std.mem.take(mut c.asks)
+    let _ = std.mem.replace(mut b.state, c.state)
+    for ask in asks { if ask is .Focus(spot) { b.sight.wanted = spot.id() } }
+    b.settle()
+}
+
+test "a click with the mouse leaves no ring of the keyboard anywhere" {
+    let b = bench(app.pictures.state(.Reading, []))
+    b.press("Delete Sunday")
+    assert b.state.doomed.is_some() && b.scene.focused().is_none() && !b.scene.slab.shown.focus_visible
+    b.press("Cancel")
+    assert b.state.doomed.is_none() && !b.scene.slab.shown.focus_visible
+    b = bench(app.pictures.state(.Settings, []))
+    b.press("Clear???, button")
+    assert b.state.doomed.is_some() && b.scene.focused().is_none() && !b.scene.slab.shown.focus_visible
+    b.press("Cancel")
+    b.press("Retention, button")
+    assert b.state.menu == .Some(.Retention) && !b.scene.slab.shown.focus_visible
+    b.press("7 days")
+    assert b.state.settings.retention is .Week && !b.scene.slab.shown.focus_visible
+    b = bench(app.pictures.state(.Vocabulary, []))
+    b.press("Restore the originals")
+    assert b.state.dialog.is_some() && !b.scene.slab.shown.focus_visible
+}
+
+test "Escape takes back the question whether to delete" {
+    for (scene, ask) in [(app.pictures.Scene.Reading, Msg.DeleteService("2026-12-20 09-58-40")), (.Settings, .ClearHistory)] {
+        let b = bench(app.pictures.state(scene, []))
+        b.click(ask.clone())
+        assert b.state.doomed.is_some()
+        b.scene.input_with(mut b.state, .Key { key: .Escape }, draw, { mut s, move msg, move cmds => { let _ = on(mut s, move msg); move cmds } })
+        assert b.state.doomed.is_none() && b.state.past.len() == 5
+    }
+}
+
+/// How solid `id` is in the frame that shows, also on its way out, and where. Not at all when it is gone.
+priv fn Bench.seen(b: Bench, id: ui.Id) -> (f32, ui.Rect) {
+    let shown = b.scene.slab.shown
+    for i in 0..shown.id.len() { if shown.id[i] == id { return (shown.alpha[i] * shown.group_alpha_at(i), shown.presented[i]) } }
+    (0.0, ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
+}
+
+priv fn Bench.named(b: Bench, what: str) -> ui.Id {
+    for id in b.scene.slab.v.decl.id { if b.scene.a11y.speak(id).starts_with(what) { return id } }
+    ui.NO_KEY
+}
+
+/// The next picture, a sixtieth of a second later.
+priv fn Bench.frame(mut b: Bench) {
+    b.turn += 1
+    b.scene.input_with(mut b.state, .Tick { now_ns: b.turn * 16_000_000 }, draw, { mut _s, move _msg, move cmds => move cmds })
+    b.scene.invalidate()
+    let _ = b.scene.step_with(b.state, mut b.shell, ui.OutlineText {}, draw)
+}
+
+/// Less than this of something on its way in or out cannot be seen.
+priv const UNSEEN: f32 = 0.02
+
+test "the question whether to delete is never on top of the words" {
+    let b = bench(app.pictures.state(.Reading, [app.Line { at_ms: 0, russian: "On yest", english: "He is", spoken: true }]))
+    // The line at the top. A test hears no Russian letters.
+    let words = b.named("On yest")
+    b.click(.DeleteService("2026-12-20 09-58-40"))
+    let act = b.named("Move to")
+    assert b.seen(act).0 == 1.0 && b.seen(words).0 == 1.0
+    for msg in [Msg.Keep, .DeleteService("2026-12-20 09-58-40"), .Keep] {
+        let _ = on(mut b.state, msg.clone())
+        for _ in 0..40 {
+            b.frame()
+            let (solid, button) = b.seen(act)
+            assert solid < UNSEEN || b.seen(words).1.y >= button.y + button.h
+        }
+        assert b.seen(act).0 == (if msg is .Keep { 0.0 } else { 1.0 })
+    }
+}
+
+test "the question whether to clear is never on top of the button that asks it" {
+    let b = bench(app.pictures.state(.Settings, []))
+    let clear = b.named("Clear???, button")
+    b.click(.ClearHistory)
+    let act = b.named("Clear history, button")
+    assert b.seen(act).0 == 1.0
+    for msg in [Msg.Keep, .ClearHistory, .Keep] {
+        let _ = on(mut b.state, msg.clone())
+        for _ in 0..40 {
+            b.frame()
+            assert b.seen(act).0 < UNSEEN || b.seen(clear).0 < UNSEEN
+        }
+        assert b.seen(act).0 == (if msg is .Keep { 0.0 } else { 1.0 })
+    }
+}
+
+test "nothing of one screen shows through the next" {
+    let b = bench(app.pictures.state(.Reading, []))
+    b.state.drawn = .History
+    let _ = on(mut b.state, .Show(.Vocabulary))
+    for _ in 0..3 {
+        b.scene.prefer(b.state.motion())
+        b.frame()
+        assert b.scene.slab.shown.state.len() == b.scene.slab.v.decl.len()
+        b.state.drawn = b.state.screen
+    }
 }
 
 test "a name that is too long for its row is cut" {

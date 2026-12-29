@@ -3,6 +3,7 @@
 namespace app
 
 priv const CONTROL_HEIGHT: f32 = 28.0
+priv const BUTTON_PAD: f32 = 11.0
 /// So that a menu fits above or below its row in the smallest window. Half a choice shows that there
 /// are more.
 priv const MENU_MAX_HEIGHT: f32 = 218.0
@@ -41,9 +42,10 @@ pub fn action_button<Msg>(mut v: ui.View<Msg>, key: str, icon: Icon, name: str, 
 
 fn ButtonKind.colors(kind: ButtonKind) -> (ui.Color, ui.Color, ui.Color) {
     match kind {
-        .Plain => (RAISED, EDGE, TEXT)
+        .Plain => (BUTTON, RIM, TEXT)
         .Primary => (ACCENT, ACCENT, ui.Color.from_rgb(0xffffffu32, 1.0))
-        .Danger => (Tone.Danger.fill(), Tone.Danger.edge(), DANGER)
+        // Only its words are red, as in Hex.
+        .Danger => (BUTTON, RIM, DANGER)
     }
 }
 
@@ -51,15 +53,16 @@ priv fn push<Msg>(mut v: ui.View<Msg>, key: str, icon: Option<Icon>, name: str, 
     let (fill, edge, ink) = kind.colors()
     let st = v.style(ui.Style {
         radius: RADIUS_CONTROL
-        bg: .Some(fill), hover_bg: .Some(lighter(fill, 0.08)), pressed_bg: .Some(lighter(fill, 0.04))
-        border_w: LINE_WIDTH, border: .Some(edge)
+        bg: .Some(fill), hover_bg: .Some(lighter(fill, 0.06)), pressed_bg: .Some(lighter(fill, 0.1))
+        border_w: RIM_WIDTH, border: .Some(edge)
+        shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.4
         focus_for: v.scope_id().child(key)
     })
-    let box = ui.Box { w: .Hug, h: .Fixed { pt: CONTROL_HEIGHT }, gap: SPACE_SMALL, align: .Center, pad: ui.Insets.xy(SPACE_MEDIUM, 0.0), style: st }
+    let box = ui.Box { w: .Hug, h: .Fixed { pt: CONTROL_HEIGHT }, gap: SPACE_SMALL, align: .Center, pad: ui.Insets.xy(BUTTON_PAD, 0.0), style: st }
     v.row(key, box) { mut v =>
         press(mut v, name, move msg)
         if icon is .Some(sign) { app.icon(mut v, "icon", sign, ICON_SIZE, ink) }
-        let words = v.style(ui.Style { color: .Some(ink), ..Voice.Body.style() })
+        let words = v.style(ui.Style { font: ui.Font.sized(SIZE_BODY, FACE_STRONG), color: .Some(ink) })
         v.text_box("name", name, .Hug, .Hug, words)
         v.decorative()
     }

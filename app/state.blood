@@ -9,6 +9,7 @@ pub enum Screen {
     Languages
     Vocabulary
     History
+    Settings
 }
 
 @derive(Copy, Eq, Show)
@@ -20,20 +21,28 @@ pub enum Phase {
 }
 
 /// A question that must be answered before anything is lost.
-@derive(Eq, Show)
+@derive(Copy, Eq, Show)
 pub enum Dialog {
     Leave
     RestoreTerms
-    DeleteService { folder: str }
+}
+
+/// What goes once it is confirmed. This is asked on the page itself, since it can be put back.
+@derive(Eq, Show)
+pub enum Doomed {
+    Service { folder: str }
+    /// Every past service.
+    History
 }
 
 /// The menus, of which one at most is open.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Variants)
 pub enum Menu {
     Input
     Channel
     Output
     Voice
+    Retention
 }
 
 /// Something `main` tried for an `Ask` and could not do. What may be unwanted by now says which it was.
@@ -43,7 +52,7 @@ pub enum Failure {
     ListServices
     ReadService { folder: str }
     ShowFolder
-    TrashService
+    TrashService { folder: str }
     PickRecording
     /// The recording needs ffmpeg, which is not there.
     FindConverter { picked: str }
@@ -92,9 +101,13 @@ pub enum Msg {
     DeleteTerm { russian: str }
     RestoreTerms
     OpenService { folder: str }
-    CloseService
     ShowService { folder: str }
+    /// This and `ClearHistory` only ask; `Confirm` does it and `Keep` does not.
     DeleteService { folder: str }
+    ClearHistory
+    Confirm
+    Keep
+    UseRetention { retention: Retention }
 }
 
 /// What `main` must do. Folders are names inside `services/`.
@@ -161,7 +174,8 @@ pub struct Draft {
 pub struct Opened {
     pub folder: str
     pub lines: Vec<Line>
-    priv read: bool
+    /// False until its lines are there.
+    pub read: bool
 }
 
 /// Where a message at the top comes from, which decides when it goes away.
@@ -190,10 +204,13 @@ priv enum Button {
     StartStop
     Mute
     DeleteTerm
+    ClearHistory
 }
 
 pub struct State {
     pub screen: Screen = .Live
+    /// The screen that the window showed last. `main` keeps it.
+    pub drawn: Screen = .Live
     pub phase: Phase = .Ready
     pub settings: Settings
     /// A recording for a rehearsal, used in place of the microphone; "" when there is none.
@@ -206,11 +223,18 @@ pub struct State {
     pub draft: Option<Draft> = .None
     pub past: Vec<PastService> = []
     pub opened: Option<Opened> = .None
+    pub doomed: Option<Doomed> = .None
     pub dialog: Option<Dialog> = .None
     pub menu: Option<Menu> = .None
     priv now_ms: u64 = 0
     priv clock: Option<std.time.DateTime> = .None
     priv looked_ms: Option<u64> = .None
+    /// When services that are too old were last looked for.
+    priv swept_ms: Option<u64> = .None
+    /// The folders on their way to the Trash.
+    priv going: Vec<str> = []
+    /// Those that could not be moved there. They go only when someone asks, or it would fail forever.
+    priv stuck: Vec<str> = []
     /// `.None` until `main` has looked.
     priv models: Option<Models> = .None
     priv inputs: Option<Vec<sound.Device>> = .None
@@ -244,6 +268,7 @@ pub fn State.new(move loaded: Loaded) -> State {
 }
 
 priv const LOOK_EVERY_MS: u64 = 3000
+priv const SWEEP_EVERY_MS: u64 = 3_600_000
 priv const DOUBLE_CLICK_MS: u64 = 600
 /// How many phrases the typical delay is taken from.
 priv const RECENT: u64 = 20
@@ -261,19 +286,23 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
         }
         .ModelsFound { models } => { s.models = .Some(models) }
         .ServicesListed { services } => {
+            let going = s.going.clone()
             s.past = services
+            s.past.retain { p => !going.contains(p.folder) }
             // The one that is being written now can be neither read nor deleted.
-            if s.phase != .Ready {
-                let running = s.running.clone()
-                s.past.retain { p => p.folder != running }
-            }
+            if s.phase != .Ready { s.forget(s.running.clone()) }
+            let asks = s.sweep()
+            s.look_after_past()
+            if s.screen is .History && s.opened.is_none() { asks.append_move(s.open_at(0)) }
+            return asks
         }
         .ServiceRead { folder, lines } => {
             if s.is_open(folder) { s.opened = .Some(Opened { folder, lines, read: true }) }
         }
         .ServiceTrashed { folder } => {
-            s.past.retain { p => p.folder != folder }
-            if s.is_open(folder) { s.opened = .None }
+            s.going.retain { f => f != folder }
+            s.forget(folder)
+            s.look_after_past()
         }
         .RecordingPicked { path } => {
             if s.can_change_sound() {
@@ -302,6 +331,12 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
                     if picked != s.converting { return [] }
                     s.converting = ""
                 }
+                .TrashService { folder } => {
+                    s.going.retain { f => f != folder }
+                    if !s.stuck.contains(folder) { s.stuck.push(folder.clone()) }
+                    s.report(failure(what))
+                    return [.ListServices]
+                }
                 _ => {}
             }
             s.report(failure(what))
@@ -310,7 +345,8 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
             s.screen = screen
             s.opened = .None
             s.menu = .None
-            if screen is .History { return [.ListServices] }
+            s.doomed = .None
+            if screen is .History | .Settings { return [.ListServices] }
         }
         .Start => return s.start()
         .Stop => {
@@ -335,7 +371,7 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
         .Yes => return s.confirmed()
         .No => { s.dialog = .None }
         .ToggleMenu { menu } => {
-            s.menu = if s.menu == .Some(menu) || !s.can_change_sound() { .None } else { .Some(menu) }
+            s.menu = if s.menu == .Some(menu) || !s.can_open(menu) { .None } else { .Some(menu) }
             if s.menu.is_some() {
                 let choices = s.choices(menu)
                 for i in 0..choices.len() {
@@ -386,17 +422,36 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
             }
         }
         .OpenService { folder } => {
-            if s.has_past(folder) && !s.is_open(folder) {
-                s.opened = .Some(Opened { folder: folder.clone(), lines: [], read: false })
-                return [.ReadService(folder)]
+            if !s.is_open(folder) {
+                for i in 0..s.past.len() {
+                    if s.past[i].folder == folder { return s.open_at(i) }
+                }
             }
         }
-        .CloseService => { s.opened = .None }
         .ShowService { folder } => {
             if s.has_past(folder) { return [.ShowFolder(folder)] }
         }
         .DeleteService { folder } => {
-            if s.has_past(folder) { s.dialog = .Some(.DeleteService(folder)) }
+            if s.is_open(folder) && s.has_past(folder) {
+                s.doomed = .Some(.Service(folder))
+            }
+        }
+        .ClearHistory => {
+            if !s.past.is_empty() {
+                s.doomed = .Some(.History)
+                // The button that confirms appears under the mouse.
+                let _ = s.is_double_click(.ClearHistory)
+            }
+        }
+        .Confirm => return s.trash_doomed()
+        .Keep => { s.doomed = .None }
+        .UseRetention { retention } => {
+            s.menu = .None
+            if retention != s.settings.retention {
+                s.settings.retention = retention
+                // Those that are too old now go as soon as the list is there.
+                return [.Save, .ListServices]
+            }
         }
         term => return s.edit_terms(move term)
     }
@@ -419,7 +474,62 @@ priv fn State.tick(mut s: State, now_ms: u64, clock: std.time.DateTime) -> Vec<A
     let due = if s.looked_ms is .Some(at) { s.now_ms - at >= LOOK_EVERY_MS } else { true }
     if s.phase != .Ready || !due { return [] }
     s.looked_ms = .Some(s.now_ms)
-    [.LookAround]
+    if s.swept_ms is .Some(at) && s.now_ms - at < SWEEP_EVERY_MS { return [.LookAround] }
+    s.swept_ms = .Some(s.now_ms)
+    [.LookAround, .ListServices]
+}
+
+/// Sends away what is older than services are kept.
+priv fn State.sweep(mut s: State) -> Vec<Ask> {
+    let (.Some(hours), .Some(clock)) = (s.settings.retention.hours(), s.clock) else { return [] }
+    let old = [p.folder.clone() for p in s.past if p.is_older(hours, clock) && !s.stuck.contains(p.folder)]
+    [s.trash(folder) for folder in old]
+}
+
+/// Takes it out of sight at once. Moving the files may take a moment.
+priv fn State.trash(mut s: State, folder: str) -> Ask {
+    s.forget(folder)
+    s.going.push(folder.clone())
+    .TrashService(folder.clone())
+}
+
+priv fn State.forget(mut s: State, folder: str) { s.past.retain { p => p.folder != folder } }
+
+/// Opens the past service in row `at`, or none when there is no such row.
+priv fn State.open_at(mut s: State, at: u64) -> Vec<Ask> {
+    if at >= s.past.len() { return [] }
+    let folder = s.past[at].folder.clone()
+    s.doomed = .None
+    s.opened = .Some(Opened { folder: folder.clone(), lines: [], read: false })
+    [.ReadService(folder)]
+}
+
+/// Closes what shows a service that is gone.
+priv fn State.look_after_past(mut s: State) {
+    if s.opened is .Some(o) && !s.has_past(o.folder) { s.opened = .None }
+    let is_moot = match s.doomed {
+        .Some(.Service { folder }) => !s.has_past(folder)
+        .Some(.History) => s.past.is_empty()
+        .None => false
+    }
+    if is_moot { s.doomed = .None }
+}
+
+priv fn State.trash_doomed(mut s: State) -> Vec<Ask> {
+    let .Some(doomed) = s.doomed.clone() else { return [] }
+    if doomed is .History && s.is_double_click(.ClearHistory) { return [] }
+    // One by one, so that one that cannot be moved stays in the list and the others go.
+    let folders: Vec<str> = match doomed {
+        .Service { folder } => [folder.clone()]
+        .History => [p.folder.clone() for p in s.past]
+    }
+    let row: u64 = 0
+    while row < s.past.len() && s.past[row].folder != folders[0] { row += 1 }
+    let asks = [s.trash(folder) for folder in folders]
+    s.look_after_past()
+    // The one that moves up into its place, or the last.
+    if s.screen is .History && !s.past.is_empty() { asks.append_move(s.open_at(std.num.min(row, s.past.len() - 1))) }
+    asks
 }
 
 priv fn State.hear_from_service(mut s: State, move event: service.Event) -> Vec<Ask> {
@@ -476,6 +586,9 @@ priv fn State.got_through(mut s: State, at_ms: u64, delay_ms: u64) {
 priv fn State.stopped(mut s: State, reason: str) -> Vec<Ask> {
     s.phase = .Ready
     s.began_ms = .None
+    let asks: Vec<Ask> = []
+    // It was written while it ran, so that a crash loses nothing.
+    if s.settings.retention is .Off { asks.push(s.trash(s.running.clone())) }
     s.running = ""
     // Start appears where Stop was, and a click that was meant for Stop may still be on its way.
     s.pressed = .Some((.StartStop, s.now_ms))
@@ -483,7 +596,10 @@ priv fn State.stopped(mut s: State, reason: str) -> Vec<Ask> {
     s.looked_ms = .None
     s.problems.retain { p => !(p.origin is .Running(_)) }
     if s.dialog is .Some(.Leave) { s.dialog = .None }
-    if s.leaving { return [.Quit] }
+    if s.leaving {
+        asks.push(.Quit)
+        return asks
+    }
     if reason == service.ENDED {
         s.report(Problem { origin: .Ended, tone: .Info, what: reason.clone() })
     } else if !reason.is_empty() {
@@ -494,7 +610,8 @@ priv fn State.stopped(mut s: State, reason: str) -> Vec<Ask> {
             advice: "Press Start to try again.",
         })
     }
-    if s.screen is .History { [.ListServices] } else { [] }
+    if s.screen is .History | .Settings { asks.push(.ListServices) }
+    asks
 }
 
 priv fn State.start(mut s: State) -> Vec<Ask> {
@@ -503,6 +620,7 @@ priv fn State.start(mut s: State) -> Vec<Ask> {
     s.phase = .Loading
     s.menu = .None
     s.running = folder_name(clock)
+    s.forget(s.running.clone())
     s.loading = ""
     s.length_ms = 0
     s.transcript = []
@@ -539,7 +657,6 @@ priv fn State.confirmed(mut s: State) -> Vec<Ask> {
             s.settings.terms = core.church_terms()
             [.Save]
         }
-        .Some(.DeleteService { folder }) => [.TrashService(folder)]
         .None => []
     }
 }
@@ -640,7 +757,7 @@ priv fn failure(what: Failure) -> Problem {
         .ListServices => ("Past services could not be listed.", "Open History again to retry.")
         .ReadService { .. } => ("This service could not be opened.", "Show its folder to look at the files.")
         .ShowFolder => ("The folder could not be shown.", "Open History again to see whether the service is still there.")
-        .TrashService => ("The service could not be deleted.", "Close any program that is using its files, then try again.")
+        .TrashService { .. } => ("A service could not be moved to the ${trash_name()}.", "Close any program that is using its files, then try again.")
         .PickRecording => ("The window for choosing a file could not be opened.", "Try again.")
         .FindConverter { .. } => ("This kind of recording needs the program ffmpeg, which is not installed.", "Choose a WAV, MP3 or FLAC file instead.")
         .ConvertRecording { .. } => ("No sound could be read from this recording.", "Choose another file.")

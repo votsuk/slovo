@@ -58,7 +58,7 @@ Names and meaning are fixed. `needs`, `fails`, `mut` and `move` may be added as 
 
 ### app
 
-    pub enum Screen { Live, Audio, Languages, Vocabulary, History }
+    pub enum Screen { Live, Audio, Languages, Vocabulary, History, Settings }
     State      // everything shown, no handles or threads
     Msg        // every click and every service.Event
     on(mut s: State, move msg: Msg) -> Vec<Ask>     // pure; Ask is what main must do: Start, Stop, Mute, Save, ShowFolder, PickRecording, Focus...
@@ -72,7 +72,8 @@ Settings live in `~/Library/Application Support/Slovo/settings.json` (`%APPDATA%
 - **Audio.** Input: a device and its channel, or a recording for a rehearsal. English output: a device, or none. A note that a loudspeaker near the microphone will be heard by it, so use headphones.
 - **Languages.** From Russian, to English, the voice (ordinary voices only, by name and with their accent, Miles at first; choosing one lets it say "Hi, I'm Alfie." through the English output), the translation model found on disk. No controls that do nothing.
 - **Vocabulary.** The church terms: Russian, English. Add, edit, delete, and restore the originals.
-- **History.** Past services by date with length and phrase count. Open one to read both transcripts, show it in Finder, or delete it (to the Trash, after asking).
+- **History.** Past services by date with length and phrase count. They are a list on the left, and the one that is open shows both transcripts on the right, with buttons to show it in Finder and to delete it. That asks on the page, not in a dialog, because the Trash can give it back.
+- **Settings.** How long past services are kept: off, 24 hours, 7 days, 30 days (at first) or forever. Older ones go to the Trash when the app opens, once an hour, and when the period is shortened. A folder that someone renamed stays. With "off", a service is still written while it runs, so that a crash loses nothing, and goes to the Trash when it ends. "Clear history" moves all of them there, after asking.
 
 The phone page is not built yet, so there is no Listeners screen until it works.
 

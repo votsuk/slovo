@@ -15,7 +15,7 @@ Double-click `Slovo.app`. It needs the models and `llama-server` from "Set up" b
    Keep the lid open and the charger plugged in. A closed lid puts the Mac to sleep, and the service stops with it.
 3. During the service, watch the line at the top right, the loudness of the preacher and the messages at the top. The switch beside "English sound" silences the English at once. **Stop** ends the service, and closing the window asks first.
 
-**Vocabulary** holds the church words that are always translated the same way. **History** has every past service to read again.
+**Vocabulary** holds the church words that are always translated the same way. **History** has every past service, to read again or delete. **Settings** says how long they are kept, 30 days at first, and can clear them all. Whatever is deleted goes to the Trash.
 
 To practice without a preacher, choose a recording in Audio: WAV, MP3 or FLAC, and with `ffmpeg` installed also videos and M4A.
 

@@ -11,8 +11,12 @@ pub const CARD: ui.Color = ui.Color.from_rgb(0x1c1c1cu32, 1.0)
 pub const BORDER: ui.Color = ui.Color.from_rgb(0x2e2e2eu32, 1.0)
 /// The edge of the panel and the long lines of the header and the sidebar.
 pub const FRAME: ui.Color = ui.Color.from_rgb(0x282828u32, 1.0)
-/// A menu, dialog or plain button: one step above a card.
+/// A menu, or the open row of a list: one step above a card.
 pub const RAISED: ui.Color = ui.Color.from_rgb(0x282828u32, 1.0)
+/// A plain button, halfway between what Hex's see-through one is on the panel and on a card.
+pub const BUTTON: ui.Color = ui.Color.from_rgb(0x232323u32, 1.0)
+/// The edge of a button, `RIM_WIDTH` wide.
+pub const RIM: ui.Color = ui.Color.from_rgb(0x343434u32, 1.0)
 /// Edges of what is raised or typed in, and a menu row under the pointer.
 pub const EDGE: ui.Color = ui.Color.from_rgb(0x3a3a3au32, 1.0)
 /// The screen that is open in the sidebar, or under the pointer there.
@@ -38,6 +42,8 @@ pub const RADIUS_PANEL: f32 = 10.0
 
 /// Of every edge and dividing line. Thinner looks finer on a Retina screen, but fades out on others.
 pub const LINE_WIDTH: f32 = 1.0
+/// Of a button's edge, which its fill and its shadow help to show.
+pub const RIM_WIDTH: f32 = 0.5
 
 pub const SPACE_TIGHT: f32 = 4.0
 pub const SPACE_SMALL: f32 = 8.0

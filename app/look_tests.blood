@@ -102,14 +102,15 @@ priv fn controls(s: ui.Scene<app.Msg>) -> Vec<ui.Id> {
 priv fn least(scene: app.pictures.Scene) -> u64 {
     match scene {
         // The two buttons and the dimmed window.
-        .Leaving | .Deleting => 3
+        .Leaving => 3
         // Only the sidebar: there is nothing to do, or nothing may be changed.
-        .AudioLive | .NoHistory => 5
+        .AudioLive | .NoHistory => 6
         .AudioMenu | .VoiceMenu | .OutputMenu => 9
         .ChannelMenu => 38
-        .History => 20
+        // Five services, and the two buttons of the one that is open.
+        .History | .Reading | .Deleting => 13
         .Vocabulary | .Editing => 100
-        _ => 6
+        _ => 7
     }
 }
 
