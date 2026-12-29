@@ -41,9 +41,6 @@ test "after two bad answers nothing may be spoken" {
 priv const FAKE_SERVER: str = r##"#!/usr/bin/env python3
 import http.server, json, os, sys
 model, port = sys.argv[sys.argv.index("-m") + 1], int(sys.argv[sys.argv.index("--port") + 1])
-with open(model, "a") as f: f.write("x")
-starts = os.path.getsize(model)
-if starts > 1 and "for good" in model: sys.exit("no memory")
 class Handler(http.server.BaseHTTPRequestHandler):
     def reply(self, status, body):
         data = json.dumps(body).encode()
@@ -60,7 +57,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(500, {"error": {"code": 500, "message": "Compute error.", "type": "server_error"}})
         self.reply(200, {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "start %d" % starts}}]})
     def log_message(self, *a): pass
-http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+try: server = http.server.HTTPServer(("127.0.0.1", port), Handler)
+except OSError: sys.exit("couldn't bind")
+# Another test may have had the port, and the next one is tried: that was no start.
+with open(model, "a") as f: f.write("x")
+starts = os.path.getsize(model)
+if starts > 1 and "for good" in model: sys.exit("no memory")
+server.serve_forever()
 "##
 
 /// Asks a new server twice. Each answer comes with the number of restarts so far.

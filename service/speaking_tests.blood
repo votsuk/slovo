@@ -5,11 +5,11 @@ priv fn ended(move silence: Option<Silence>) -> Phrase {
     Phrase { times, cut_ms: 0, translating_ms: 0, russian: "Мир вам", silence }
 }
 
-test "an engine that keeps failing is told once, until a phrase is spoken again" {
+test "phrases that do not get through are told once, until one is spoken again" {
     let told = with_wires<Vec<str>, std.tasks.NoError> { wires =>
-        let broken = false
-        let phrases: Vec<Option<Silence>> = [.None, .Some(.Broken("a")), .Some(.NoWords), .Some(.Broken("b")), .Some(.TooLate), .Some(.Refused), .None, .None]
-        for silence in phrases { note_lost(mut broken, ended(silence.clone()), wires) }
+        let lost = Lost {}
+        let phrases: Vec<Option<Silence>> = [.None, .Some(.Broken("a")), .Some(.NoWords), .Some(.Broken("b")), .Some(.TooLate), .Some(.Refused), .None, .None, .Some(.Refused), .Some(.Refused), .None, .Some(.Refused), .Some(.NoWords), .Some(.Refused), .Some(.Refused), .Some(.Refused), .None]
+        for silence in phrases { lost.note(ended(silence.clone()), wires) }
         let told: Vec<str> = []
         while wires.news.try_recv().ok() is .Some(news) {
             told.push(match news {
@@ -20,5 +20,5 @@ test "an engine that keeps failing is told once, until a phrase is spoken again"
         }
         told
     }
-    assert told == ["About.Broken: Nobody hears what is said now: a", "About.Behind: This was left out, because it came too late: Мир вам", "About.Broken is over"]
+    assert told == ["About.Broken: Nobody hears what is said now: a", "About.Behind: This was left out, because it came too late: Мир вам", "About.Broken is over", "About.Broken: Nobody hears what is said now: the last 3 phrases were left out", "About.Broken is over"]
 }

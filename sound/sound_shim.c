@@ -171,8 +171,8 @@ static void take(ma_pcm_rb *ring, float *out, uint32_t n) {
     }
 }
 
-// Returns how many samples fitted.
-static uint32_t put(ma_pcm_rb *ring, const float *in, uint32_t n) {
+// Leaves out what does not fit.
+static void put(ma_pcm_rb *ring, const float *in, uint32_t n) {
     uint32_t written = 0;
     while (written < n) {
         uint32_t part = n - written;
@@ -182,7 +182,6 @@ static uint32_t put(ma_pcm_rb *ring, const float *in, uint32_t n) {
         ma_pcm_rb_commit_write(ring, part);
         written += part;
     }
-    return written;
 }
 
 // --- Microphone

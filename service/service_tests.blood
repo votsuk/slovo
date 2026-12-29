@@ -208,13 +208,15 @@ fails { sound.Error, std.sys.IoError } {
     assert killed && reason(w) == "" && w.stopping_ms < 2_000 && !on_servers("pgrep")
     assert (muted_ms ?? 0) >= 10_000 && (muted_ms ?? 0) < 10_300
     let told = troubles(w)
-    assert told.len() == 5
+    assert told.len() == 7
     for message in [
         "The microphone does not work. It was unplugged or turned off.",
         "${About.Microphone}",
         "The loudspeaker does not work. It was unplugged or turned off.",
         "${About.Loudspeaker}",
+        "The translation stopped working and is being started again.",
         "The translation stopped working and was started again.",
+        "${About.Broken}",
     ] { assert told.contains(message) }
     check_events(w)
     let report = Report.saved("$folder/live") ?? report([], 0)

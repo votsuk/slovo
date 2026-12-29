@@ -77,12 +77,15 @@ test "missing files are named without their folders, and character voices are le
         let installed = service.Installation { models: "/models", server: "/opt/llama-server", translation_model: "big.gguf" }
         let bad = find_models(installed)
         assert bad.missing.contains("llama-server") && bad.missing.contains("big.gguf") && bad.translation == "" && bad.voices == [BUILT_IN_VOICE]
+        let voices = ""
         for file in installed.missing(BUILT_IN_VOICE) {
-            if file.ends_with("-en") { continue }
+            if file.ends_with("-en") {
+                voices = "$file/voices"
+                continue
+            }
             std.sys.Fs.make_dir_all(std.path.parent(file) ?? "")?
             std.sys.write_text(file, "")?
         }
-        let voices = "/models/phonon-coreml/phonon-31m-en/voices"
         std.sys.Fs.make_dir_all(voices)?
         for voice in ["Zoey", "Reuben", "Hadley", "Grub the Ogre", "default", "Azgorath", "Our Pastor", "Alfie"] {
             std.sys.write_text("$voices/$voice.safetensors", "")?

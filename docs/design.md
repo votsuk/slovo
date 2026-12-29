@@ -18,8 +18,8 @@ A phrase gets one ID when it is sent to the translator and is never revised afte
 | `translate` | `translate/` | The `llama-server` child process and its HTTP calls | Net, Process, Clock |
 | `sound` | `sound/` | Microphones, loudspeakers and sound files through miniaudio | FFI |
 | `service` | `service/` | The live pipeline, from a microphone or a recording to the loudspeaker and the saved results | All of the above |
-| `app` | `app/` | The window. `docs/window.md` describes it | `service`, `sound`, `core`, `ui` |
-| `trial` | `trial/` | The sermon test: runs `service` on a recording and prints the figures | `service`, `core` |
+| `app` | `app/` | The window. `docs/window.md` describes it | `service`, `sound`, `voice`, `core`, `ui` |
+| `trial` | `trial/` | The sermon test: runs `service` on a recording and prints the figures | `service`, `core`, `voice` |
 
 Engines never import each other. `service` is the only place they meet.
 
@@ -76,11 +76,12 @@ Three threads, each owning one engine, joined by bounded channels: `hear` (voice
 
 ### app
 
-Four threads beside each other, so that the window never waits:
+Five threads beside each other, so that the window never waits:
 
 - **The window** (`main`) owns the state, draws it and does what `on` asks for. It sleeps until something happens, and wakes 4 times a second for the clock.
 - **Errands** (`behind`) do one thing after the other that takes a while: list devices, look for models, save settings, read and delete files.
 - **Conversions** (`behind`) make a WAV of a rehearsal recording that is a video or M4A. An hour of it takes a while, so it has a thread of its own, and it gives up when the app closes or anything else is chosen.
+- **Samples** (`behind`) let a voice introduce itself when it is chosen, through a loudspeaker of their own. The next sample, a start or closing the app cuts one off.
 - **The service** (`behind`) runs one service after the other and keeps the Mac awake meanwhile.
 
 They answer with a `Msg` in one inbox and then post an empty event to the window, which wakes it. When the window closes, `controls.stop()` ends the service, the errands that are left are finished, and only then does the program end.

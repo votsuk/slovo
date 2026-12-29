@@ -54,14 +54,14 @@ Names and meaning are fixed. `needs`, `fails`, `mut` and `move` may be added as 
     pub struct Controls                    // shareable: stop(), set_muted(bool)
     run(setup, controls, events: std.sync.Channel<Event>)   // blocks until stopped; the caller gives it a thread
 
-`run` never leaves a `llama-server` behind and never throws past `Stopped`. Results are saved for a live service exactly as they are for the sermon test. A lost device is `Trouble` and is opened again when it returns. An engine that keeps failing is `Trouble` (`Broken`) until a phrase is spoken again. A full disk is `Trouble` too, and the service goes on. If it was full from the start, every phrase is written once there is room; if it fills up later, the phrases said until there is room are missing from the files.
+`run` never leaves a `llama-server` behind and never throws past `Stopped`. Results are saved for a live service exactly as they are for the sermon test. A lost device is `Trouble` and is opened again when it returns. An engine that fails, or three phrases in a row that came too late or were refused, are `Trouble` (`Broken`) until a phrase is spoken again. A full disk is `Trouble` too, and the service goes on. If it was full from the start, every phrase is written once there is room; if it fills up later, the phrases said until there is room are missing from the files.
 
 ### app
 
     pub enum Screen { Live, Audio, Languages, Vocabulary, History }
     State      // everything shown, no handles or threads
     Msg        // every click and every service.Event
-    on(mut s: State, move msg: Msg) -> Vec<Ask>     // pure; Ask is what main must do: Start, Stop, Mute, Save, OpenFolder, PickRecording, Focus...
+    on(mut s: State, move msg: Msg) -> Vec<Ask>     // pure; Ask is what main must do: Start, Stop, Mute, Save, ShowFolder, PickRecording, Focus...
     draw(s: State, mut v: ui.View<Msg>)             // pure
 
 Settings live in `~/Library/Application Support/Slovo/settings.json` (`%APPDATA%\Slovo` on Windows). A damaged file is kept aside and defaults are used. Services are saved in `services/<date time>/` beside it.

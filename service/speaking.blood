@@ -43,7 +43,7 @@ needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs } fails { voice.Error, 
     let output = Output { id: setup.output_id.clone(), plug: Plug.new(.Loudspeaker), end_ms: 0 }
     // The listeners matter more than the log, so a full disk stops nothing.
     let saving = true
-    let broken = false
+    let lost = Lost {}
     note_saving(mut saving, try results.open(), wires)
     loop {
         let works = output.works(began, controls, wires)
@@ -83,7 +83,7 @@ needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs } fails { voice.Error, 
                 sound.Error { reason } => { phrase.silence = .Some(.Broken("speech failed: $reason")) }
             }
         }
-        note_lost(mut broken, phrase, wires)
+        lost.note(phrase, wires)
         if !(phrase.silence is .Some(.NoWords)) { wires.tell(phrase_event(phrase)) }
         note_saving(mut saving, try results.add(move phrase, samples), wires)
     }
@@ -92,20 +92,38 @@ needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs } fails { voice.Error, 
     let _ = results.finish(wires.length_ms.with({ length => length.load(.SeqCst) }))?
 }
 
-/// Every phrase ends here, so here it shows whether they get through, whichever stage failed.
-priv fn note_lost(mut broken: bool, phrase: Phrase, wires: Wires) {
+/// Whether phrases get through. Every one ends in the last stage, whichever stage failed.
+@derive(Copy)
+struct Lost {
+    /// Phrases left out since one was spoken, though no engine failed.
+    in_a_row: u64 = 0
+    told: bool = false
+}
+
+/// One late or refused phrase is no reason for alarm, but this many are.
+priv const TOO_MANY: u64 = 3
+
+fn Lost.note(mut l: Lost, phrase: Phrase, wires: Wires) {
+    // `translate_all` told that already.
+    if phrase.restarted { l.told = true }
     match phrase.silence {
         .None => {
-            if broken { wires.tell(.Solved(.Broken)) }
-            broken = false
+            if l.told { wires.tell(.Solved(.Broken)) }
+            l = Lost {}
         }
-        .Some(.Broken { what }) => {
-            if !broken { wires.trouble(.Broken, "Nobody hears what is said now: $what") }
-            broken = true
+        .Some(.Broken { what }) => l.tell(what, wires)
+        .Some(.TooLate | .Refused) => {
+            if phrase.silence is .Some(.TooLate) { wires.trouble(.Behind, "This was left out, because it came too late: ${phrase.russian}") }
+            l.in_a_row += 1
+            if l.in_a_row >= TOO_MANY { l.tell("the last ${l.in_a_row} phrases were left out", wires) }
         }
-        .Some(.TooLate) => wires.trouble(.Behind, "This was left out, because it came too late: ${phrase.russian}")
-        .Some(.NoWords | .Stopped | .NoLoudspeaker | .Refused) => {}
+        .Some(.NoWords | .Stopped | .NoLoudspeaker) => {}
     }
+}
+
+priv fn Lost.tell(mut l: Lost, what: str, wires: Wires) {
+    if !l.told { wires.trouble(.Broken, "Nobody hears what is said now: $what") }
+    l.told = true
 }
 
 priv fn note_saving(mut saving: bool, done: std.Result<(), std.sys.IoError>, wires: Wires) {

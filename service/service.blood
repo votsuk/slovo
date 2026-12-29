@@ -47,7 +47,8 @@ pub enum About {
     Listening
     /// The listeners hear everything all the same.
     Saving
-    /// Phrases are lost, because an engine keeps failing. Solved by the next one that is spoken.
+    /// Phrases are lost, because an engine fails or several in a row came too late or were refused.
+    /// Solved by the next one that is spoken.
     Broken
     // These are over when they are told.
     /// An engine broke and was started again.

@@ -45,6 +45,7 @@ pub fn translate_all(setup: Setup, wires: Wires) needs { std.sys.Net, std.sys.Pr
     defer server.stop()
     let _ = server.ask(wires, core.messages("Благодать вам и мир.", [], []))?
     let .Some(began) = wires.wait_for_start(.Translation) else { return }
+    server.in_service = true
     let previous: Vec<core.Pair> = []
     while (try wires.heard.recv()).ok() is .Some(phrase) {
         if phrase.silence.is_none() {
@@ -102,6 +103,8 @@ pub linear struct Server {
     priv program: str
     priv model: str
     pub restarts: u64
+    /// Listeners wait, so a restart is told when it begins: loading the model may take a while.
+    priv in_service: bool
 }
 
 /// Two runs at once, or another program, may have the first one.
@@ -112,7 +115,7 @@ pub fn Server.start(setup: Setup, wires: Wires) -> Server
 needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } {
     let (program, model) = (setup.installed.server.clone(), setup.installed.translation())
     let first = start_translator(program, model, wires)?
-    Server { running: .Some(first), program, model, restarts: 0 }
+    Server { running: .Some(first), program, model, restarts: 0, in_service: false }
 }
 
 /// Uses the first port that is free.
@@ -182,6 +185,7 @@ needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } 
     let t = match move std.mem.replace(mut s.running, .None) {
         .Some(t) => t
         .None => {
+            if s.in_service && !wires.is_halting() { wires.trouble(.Broken, "The translation stopped working and is being started again.") }
             let fresh = start_translator(s.program, s.model, wires)?
             s.restarts += 1
             fresh

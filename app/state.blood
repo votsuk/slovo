@@ -275,6 +275,8 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
         }
         .RecordingPicked { path } => {
             if s.can_change_sound() {
+                // An answer that is on its way would be taken for the new one.
+                if path == s.converting { return [] }
                 if can_play(path) { return s.use_recording(path) }
                 s.converting = path.clone()
                 return [.ConvertRecording(.Some(path))]
@@ -449,7 +451,7 @@ priv fn trouble(about: service.About) -> Problem {
         .Loudspeaker => (.Danger, "Listeners hear nothing. The headphones or loudspeaker do not work.", "Plug them in again. The English returns by itself.")
         .Microphone => (.Danger, "The preacher is not heard. The microphone does not work.", "Plug it in again. The translation goes on by itself.")
         .Listening => (.Danger, "The preacher is not understood. Something in the translator broke.", "If this stays, press Stop, then Start.")
-        .Broken => (.Danger, "Listeners are missing words. A part of the translator broke.", "If this stays, press Stop, then Start.")
+        .Broken => (.Danger, "Listeners are missing words. The translator broke or cannot keep up.", "If this stays, press Stop, then Start.")
         .Saving => (.Warning, "This service is not being saved. The translation goes on.", "Free some space on the disk. Saving goes on by itself.")
         .Restart => (.Warning, "A part of the translator broke and was started again.", "A phrase may be missing. If it happens often, close other programs.")
         .Behind => (.Warning, "The translation is too far behind, so some words were left out.", "Close other programs.")
@@ -577,7 +579,7 @@ priv fn State.save_term(mut s: State) -> Vec<Ask> {
     let .Some(d) = s.draft.clone() else { return [] }
     if !term_problem(s.settings.terms, d.was, d.russian, d.english).is_empty() {
         let at = s.place_of(d.was)
-        let field: Spot = if !d.russian.trim().is_empty() && d.english.trim().is_empty() { .English(at) } else { .Russian(at) }
+        let field: Spot = if !core.term_key(d.russian).is_empty() && d.english.trim().is_empty() { .English(at) } else { .Russian(at) }
         s.draft = .Some(Draft { tried: true, ..d })
         return [.Focus(field)]
     }

@@ -56,6 +56,7 @@ test "ё, capitals and a lost double letter do not matter" {
     assert finds("звёзды", "Звезды")
     assert finds("Колоссянам", "послание к колосянам")
     assert finds("колосянам", "К КОЛОССЯНАМ 3:16")
+    assert finds("псалом 119", "Псалом 119") && !finds("псалом 119", "псалом 19") && term_key("псалом 119") != term_key("псалом 19")
 }
 
 test "a term with a Latin letter or a digit among its last ones is only another word" {

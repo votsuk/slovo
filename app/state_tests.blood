@@ -412,6 +412,11 @@ test "terms are added on top, changed in place, and refused with a reason" {
     assert said(on(mut s, .SaveTerm)) == "${Spot.English { at: .None }}" && s.draft_problem() == "Fill in the English translation."
     let _ = on(mut s, .TypeEnglish("choir"))
     assert s.draft_problem().contains("already in the list")
+    // Nothing in it that could ever be heard.
+    let _ = on(mut s, .TypeRussian("—"))
+    let _ = on(mut s, .TypeEnglish(""))
+    assert said(on(mut s, .SaveTerm)) == "${Spot.Russian { at: .None }}" && s.draft_problem() == "Fill in the Russian word."
+    let _ = on(mut s, .TypeEnglish("choir"))
     let _ = on(mut s, .TypeRussian(" регент "))
     assert s.draft_problem() == "" && said(on(mut s, .SaveTerm)) == "save" && s.draft.is_none()
     assert s.settings.terms[0] == core.Term { russian: "регент", english: "choir" }
@@ -571,7 +576,7 @@ test "three hours of phrases cost no more at the end than at the start" {
 test "a recording that cannot be played is converted first, and the last choice wins" {
     let s = ready()?
     assert said(on(mut s, .RecordingPicked("/a/Sunday.MP3"))) == "" && s.recording == "/a/Sunday.MP3" && s.can_start()
-    assert said(on(mut s, .RecordingPicked("/a/Sunday.mp4"))) == "convert /a/Sunday.mp4"
+    assert said(on(mut s, .RecordingPicked("/a/Sunday.mp4"))) == "convert /a/Sunday.mp4" && said(on(mut s, .RecordingPicked("/a/Sunday.mp4"))) == ""
     assert !s.can_start() && s.strips()[0].what == "The recording is being prepared."
     let _ = on(mut s, .RecordingConverted { picked: "/a/other.mp4", path: "/tmp/other.wav" })
     assert !s.can_start()

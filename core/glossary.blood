@@ -46,7 +46,7 @@ priv fn single_consonants(word: str) -> str {
     let out: str = ""
     let previous: std.text.Char = 0
     for c in word.chars() {
-        if c != previous || is_vowel(c) {
+        if c != previous || is_vowel(c) || c >= '0' && c <= '9' {
             std.text.push_scalar(mut out, c)
         }
         previous = c
