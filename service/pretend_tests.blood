@@ -24,14 +24,12 @@ priv fn with_wires<R, E>(job: (Wires) -> R from { job } fails E) -> R fails E {
 
 priv fn setup_for(source: Source, results: str) -> Setup needs { std.sys.Env } {
     Setup {
+        installed: Installation { models: model_folder(), server: "/opt/homebrew/bin/llama-server", translation_model: "Hy-MT3-1.8B-Q4_K_M.gguf" },
         source: source.clone(),
         output_id: .None,
         results_folder: results.clone(),
-        models_folder: model_folder(),
-        server_program: "/opt/homebrew/bin/llama-server",
         glossary: core.church_terms(),
         voice: voice.DEFAULT_VOICE.clone(),
-        translation_model: "Hy-MT3-1.8B-Q4_K_M.gguf",
     }
 }
 

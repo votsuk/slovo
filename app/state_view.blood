@@ -79,8 +79,8 @@ pub fn State.strips(s: State) -> Vec<Strip> {
     if sound is .Quiet {
         strips.push(Strip { tone: sound.tone(), what: "The preacher is too quiet to be understood well.", advice: "Turn the microphone up, or move it closer." })
     }
-    s.add_problems(mut strips, { p => !(p.tone is .Danger) && p.origin is .Running })
-    s.add_problems(mut strips, { p => !(p.tone is .Danger) && !(p.origin is .Running) })
+    s.add_problems(mut strips, { p => !(p.tone is .Danger) && p.origin is .Running(_) })
+    s.add_problems(mut strips, { p => !(p.tone is .Danger) && !(p.origin is .Running(_)) })
     strips
 }
 
@@ -90,12 +90,12 @@ priv fn State.add_problems(s: State, mut strips: Vec<Strip>, wanted: (Problem) -
     for i in 0..s.problems.len() {
         let p = s.problems[s.problems.len() - 1 - i]
         if p.dismissed || !wanted(p) { continue }
-        let stays = p.tone is .Danger && p.origin is .Running
+        let stays = p.tone is .Danger && p.origin is .Running(_)
         strips.push(Strip { tone: p.tone, what: p.what.clone(), advice: p.advice.clone(), dismiss: if stays { .None } else { .Some(.Dismiss(p.what.clone())) } })
     }
 }
 
-priv fn State.has_trouble(s: State, about: service.About) -> bool { s.problems.any({ p => p.about == .Some(about) }) }
+priv fn State.has_trouble(s: State, about: service.About) -> bool { s.problems.any({ p => p.origin == .Running(about) }) }
 
 // Live.
 
@@ -104,15 +104,6 @@ pub fn State.can_start(s: State) -> bool {
 }
 
 pub fn State.is_stoppable(s: State) -> bool { s.phase is .Loading | .Live }
-
-/// The words on the button in the header. It sends `Msg.Stop` when `is_stoppable`, `Msg.Start` otherwise.
-pub fn State.button_text(s: State) -> str {
-    match s.phase {
-        .Ready => "Start"
-        .Loading | .Live => "Stop"
-        .Stopping => "Stopping…"
-    }
-}
 
 /// The one line in the header. When several things are wrong, it says the worst.
 pub fn State.status(s: State) -> (str, Tone) {

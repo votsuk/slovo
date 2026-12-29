@@ -50,9 +50,9 @@ priv fn live_page(s: State, mut v: ui.View<Msg>) {
             v.describe_live_polite()
         }
         if s.is_stoppable() {
-            action_button(mut v, "stop", .Stop, s.button_text(), .Danger, .Stop)
+            action_button(mut v, "stop", .Stop, "Stop", .Danger, .Stop)
         } else if s.can_start() {
-            action_button(mut v, "start", .Play, s.button_text(), .Primary, .Start)
+            action_button(mut v, "start", .Play, "Start", .Primary, .Start)
         }
     }
     page_still(mut v) { mut v =>
@@ -227,7 +227,7 @@ priv fn vocabulary_page(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn term(t: Entry, mut v: ui.View<Msg>) {
+priv fn term(t: core.Term, mut v: ui.View<Msg>) {
     v.row("term", ui.Box { gap: SPACE_MEDIUM, align: .Center, pad: ui.Insets.xy(SPACE, SPACE_SMALL) }) { mut v =>
         words(mut v, "russian", t.russian, .Body)
         words(mut v, "english", t.english, .Muted)

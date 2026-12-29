@@ -3,7 +3,7 @@ namespace core
 
 /// A Russian term in its dictionary form (nominative singular; Bible books as printed, such as
 /// "Римлянам") and the English to use for it.
-@derive(Eq, Show)
+@derive(std.Json, Eq, Show)
 pub struct Term {
     pub russian: str
     pub english: str

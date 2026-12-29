@@ -9,18 +9,14 @@ pub enum Source {
 }
 
 pub struct Setup {
+    pub installed: Installation
     pub source: Source
     /// `.None`: the English is only saved.
     pub output_id: Option<str>
     /// For this service alone.
     pub results_folder: str
-    pub models_folder: str
-    /// A path: an app that was opened with a double click has a `PATH` without Homebrew.
-    pub server_program: str
     pub glossary: Vec<core.Term>
     pub voice: str
-    /// A file in `models_folder`. The small model gets Bible verses wrong, so it is never chosen here.
-    pub translation_model: str = "Hy-MT3-7B-Q4_K_M.gguf"
     /// Plays only the beginning of a recording.
     pub seconds: Option<u64> = .None
 }
@@ -92,7 +88,8 @@ pub bundle Engines = { speech.Native, voice.Native, sound.Native, Devices.Real }
 /// server gone. But an engine cannot be interrupted while it loads: `run` then returns a little later.
 pub fn run(setup: Setup, controls: Controls, events: std.sync.Channel<Event>)
 needs { speech.Native, voice.Native, sound.Native, Devices, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
-    let missing = missing_files(setup)
+    let missing = setup.installed.missing(setup.voice)
+    if setup.source is .Recording(path) && !(std.sys.Fs.exists(path) ?? false) { missing.push(path.clone()) }
     if !missing.is_empty() {
         let _ = events.send(.Stopped("These files are missing: ${std.text.join(missing, ", ")}"))
         return
@@ -179,40 +176,4 @@ priv fn names(parts: [Part]) -> str {
         .Translation => "translation"
         .Voice => "the English voice"
     } for part in parts], ", ")
-}
-
-priv const VOICE_DETECTION: str = "silero-vad-v6.2-F32.gguf"
-priv const RECOGNITION: str = "gigaam-v4-e2e-rnnt-Q8_0.gguf"
-
-/// Phonon comes as another file for each system.
-priv fn phonon() -> str { if std.os.target() is .MacOs { "phonon-coreml/phonon-31m-en" } else { "phonon-31m-en" } }
-
-/// Files that a run would need and that are not there.
-pub fn missing_files(setup: Setup) -> Vec<str> needs { std.sys.Fs } {
-    let models = setup.models_folder
-    let wanted: Vec<str> = [
-        setup.server_program.clone(),
-        "$models/$VOICE_DETECTION",
-        "$models/$RECOGNITION",
-        "$models/${setup.translation_model}",
-        "$models/${phonon()}",
-    ]
-    // The Windows folder keeps its default voice elsewhere.
-    if std.os.target() is .MacOs { wanted.push("$models/${phonon()}/voices/${setup.voice}.safetensors") }
-    if setup.source is .Recording(path) { wanted.push(path.clone()) }
-    [path.clone() for path in wanted if !(std.sys.Fs.exists(path) ?? false)]
-}
-
-pub fn find_server() -> Option<str> needs { std.sys.Env, std.sys.Fs } { find_program("llama-server", std.sys.Env.var("PATH") ?? "") }
-
-/// Where a program is installed: in one of the folders of `path`, or where Homebrew puts it.
-pub fn find_program(called: str, path: str) -> Option<str> needs { std.sys.Fs } {
-    let name = if std.os.target() is .Windows { "$called.exe" } else { called }
-    let folders = std.path.split_paths(path)
-    folders.append_move(["/opt/homebrew/bin", "/usr/local/bin"])
-    for folder in folders {
-        let program = std.path.join(folder, name)
-        if std.sys.Fs.exists(program) ?? false { return .Some(program) }
-    }
-    .None
 }

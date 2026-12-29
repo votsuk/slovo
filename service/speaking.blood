@@ -33,7 +33,7 @@ priv const LOOK_NS: u64 = 200_000_000
 pub fn speak_all(setup: Setup, controls: Controls, wires: Wires)
 needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs } fails { voice.Error, std.sys.IoError } {
     defer std.sync.Channel.close(wires.translated)
-    let speaker = voice.Speaker.open("${setup.models_folder}/${phonon()}", setup.voice)?
+    let speaker = voice.Speaker.open(setup.installed.phonon(), setup.voice)?
     defer speaker.close()
     let _ = speaker.speak("Grace and peace to you.")?
     let .Some(began) = wires.wait_for_start(.Voice) else { return }
@@ -90,14 +90,6 @@ needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs } fails { voice.Error, 
     // The last words are still in the loudspeaker.
     while !wires.is_halting() && Devices.is_speaking() && Devices.waiting_ms() > 0 { std.sys.Clock.sleep(std.time.millis(20)) }
     let _ = results.finish(wires.length_ms.with({ length => length.load(.SeqCst) }))?
-}
-
-/// `text` as this voice says it, 24 kHz mono, for someone who is choosing one. Loads the voice each
-/// time, which takes about half a second.
-pub fn sample(models_folder: str, voice_name: str, text: str) -> Vec<f32> needs { voice.Native } fails { voice.Error } {
-    let speaker = voice.Speaker.open("$models_folder/${phonon()}", voice_name)?
-    defer speaker.close()
-    speaker.speak(text)?
 }
 
 /// Every phrase ends here, so here it shows whether they get through, whichever stage failed.

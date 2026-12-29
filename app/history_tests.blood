@@ -74,14 +74,20 @@ test "a service that is not there cannot be moved to the Trash" {
 
 test "missing files are named without their folders, and character voices are left out" {
     provide { std.sys.MemFs } {
-        let bad = find_models("/models", ["/opt/llama-server", "/models/big.gguf"], "big.gguf")
-        assert bad.missing == ["llama-server", "big.gguf"] && bad.translation == "" && bad.voices == [BUILT_IN_VOICE]
+        let installed = service.Installation { models: "/models", server: "/opt/llama-server", translation_model: "big.gguf" }
+        let bad = find_models(installed)
+        assert bad.missing.contains("llama-server") && bad.missing.contains("big.gguf") && bad.translation == "" && bad.voices == [BUILT_IN_VOICE]
+        for file in installed.missing(BUILT_IN_VOICE) {
+            if file.ends_with("-en") { continue }
+            std.sys.Fs.make_dir_all(std.path.parent(file) ?? "")?
+            std.sys.write_text(file, "")?
+        }
         let voices = "/models/phonon-coreml/phonon-31m-en/voices"
         std.sys.Fs.make_dir_all(voices)?
         for voice in ["Zoey", "Reuben", "Hadley", "Grub the Ogre", "default", "Azgorath", "Our Pastor", "Alfie"] {
             std.sys.write_text("$voices/$voice.safetensors", "")?
         }
-        let all = find_models("/models", [], "big.gguf")
+        let all = find_models(installed)
         assert all.missing.is_empty() && all.translation == "big.gguf"
         // By name and with the accent, which is not known of a voice that someone added.
         assert [voice_label(v) for v in all.voices] == ["Alfie (British)", "Hadley (American)", "Our Pastor", "Reuben (British)", "Zoey (American)"]

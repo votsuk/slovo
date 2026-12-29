@@ -1,0 +1,62 @@
+/// Where the translator's files are on this computer. No other package knows their names.
+namespace service
+
+pub struct Installation {
+    /// The folder of the models.
+    pub models: str
+    /// `llama-server`. A path: an app that was opened with a double click has a `PATH` without Homebrew.
+    pub server: str
+    /// A file in `models`. The small model gets Bible verses wrong, so it is never chosen here.
+    pub translation_model: str = "Hy-MT3-7B-Q4_K_M.gguf"
+}
+
+priv const VOICE_DETECTION: str = "silero-vad-v6.2-F32.gguf"
+priv const RECOGNITION: str = "gigaam-v4-e2e-rnnt-Q8_0.gguf"
+priv const VOICE_ENDING: str = ".safetensors"
+
+/// `path` is the `PATH`, in which the server is looked for.
+pub fn Installation.find(models: str, path: str) -> Installation needs { std.sys.Fs } {
+    Installation { models: models.clone(), server: find_program("llama-server", path) ?? "llama-server" }
+}
+
+fn Installation.translation(i: Installation) -> str { "${i.models}/${i.translation_model}" }
+
+/// Phonon comes as another file for each system.
+fn Installation.phonon(i: Installation) -> str {
+    "${i.models}/${if std.os.target() is .MacOs { "phonon-coreml/phonon-31m-en" } else { "phonon-31m-en" }}"
+}
+
+/// Files that a service with this voice would need and that are not there.
+pub fn Installation.missing(i: Installation, voice: str) -> Vec<str> needs { std.sys.Fs } {
+    let wanted: Vec<str> = [i.server.clone(), "${i.models}/$VOICE_DETECTION", "${i.models}/$RECOGNITION", i.translation(), i.phonon()]
+    // The Windows folder keeps its default voice elsewhere.
+    if std.os.target() is .MacOs { wanted.push("${i.phonon()}/voices/$voice$VOICE_ENDING") }
+    [path.clone() for path in wanted if !(std.sys.Fs.exists(path) ?? false)]
+}
+
+/// The voices that were added, which may include the default one. None on Windows, and none where
+/// their folder cannot be read.
+pub fn Installation.voices(i: Installation) -> Vec<str> needs { std.sys.Fs } {
+    let files = std.sys.Fs.list("${i.phonon()}/voices") ?? []
+    [file.name.replace(VOICE_ENDING, "") for file in files if file.name.ends_with(VOICE_ENDING)]
+}
+
+/// `text` as this voice says it, 24 kHz mono, for someone who is choosing one. Loads the voice each
+/// time, which takes about half a second.
+pub fn Installation.sample(i: Installation, voice_name: str, text: str) -> Vec<f32> needs { voice.Native } fails { voice.Error } {
+    let speaker = voice.Speaker.open(i.phonon(), voice_name)?
+    defer speaker.close()
+    speaker.speak(text)?
+}
+
+/// Where a program is installed: in one of the folders of `path`, or where Homebrew puts it.
+pub fn find_program(called: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    let name = if std.os.target() is .Windows { "$called.exe" } else { called }
+    let folders = std.path.split_paths(path)
+    folders.append_move(["/opt/homebrew/bin", "/usr/local/bin"])
+    for folder in folders {
+        let program = std.path.join(folder, name)
+        if std.sys.Fs.exists(program) ?? false { return .Some(program) }
+    }
+    .None
+}

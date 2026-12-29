@@ -102,7 +102,7 @@ pub enum Ask {
     /// Answered with `Msg.Devices` and `Msg.ModelsFound`. Comes every few seconds while nothing
     /// runs, so whatever kept Start from working goes away once it is put right.
     LookAround
-    Start { folder: str, source: service.Source, output_id: Option<str>, glossary: Vec<core.Term>, voice: str, muted: bool }
+    Start { chosen: Start }
     Stop
     Mute { muted: bool }
     /// Write `State.settings`.
@@ -125,6 +125,17 @@ pub enum Ask {
     Focus { spot: Spot }
     /// Close the window. Nothing is running any more.
     Quit
+}
+
+/// What a service begins with. It keeps all but `muted` to its end.
+pub struct Start {
+    /// For its results, inside `services/`.
+    pub folder: str
+    pub source: service.Source
+    pub output_id: Option<str>
+    pub glossary: Vec<core.Term>
+    pub voice: str
+    pub muted: bool
 }
 
 /// Something on the screen that the next key is meant for.
@@ -157,7 +168,7 @@ pub struct Opened {
 @derive(Copy, Eq)
 priv enum Origin {
     /// The running service. Gone when it is solved, or when the service ends.
-    Running
+    Running { about: service.About }
     /// The end of a service. Gone when the next one starts.
     Ended
     /// The app itself. Stays until dismissed.
@@ -166,8 +177,6 @@ priv enum Origin {
 
 priv struct Problem {
     origin: Origin
-    /// Only of the running service.
-    about: Option<service.About> = .None
     tone: Tone = .Warning
     what: str
     advice: str = ""
@@ -428,7 +437,7 @@ priv fn State.hear_from_service(mut s: State, move event: service.Event) -> Vec<
             if !russian.is_empty() { s.transcript.push(Line { at_ms, russian, english, spoken }) }
         }
         .Trouble { about, .. } => s.report(trouble(about))
-        .Solved { about } => s.problems.retain { p => p.about != .Some(about) }
+        .Solved { about } => s.problems.retain { p => p.origin != .Running(about) }
         .Stopped { reason } => return s.stopped(reason)
     }
     []
@@ -445,7 +454,7 @@ priv fn trouble(about: service.About) -> Problem {
         .Restart => (.Warning, "A part of the translator broke and was started again.", "A phrase may be missing. If it happens often, close other programs.")
         .Behind => (.Warning, "The translation is too far behind, so some words were left out.", "Close other programs.")
     }
-    Problem { origin: .Running, about: .Some(about), tone, what, advice }
+    Problem { origin: .Running(about), tone, what, advice }
 }
 
 /// A phrase that was spoken after something broke for a moment, and was heard in English, shows that
@@ -454,7 +463,7 @@ priv fn State.got_through(mut s: State, at_ms: u64, delay_ms: u64) {
     s.delays.push(delay_ms)
     if s.delays.len() > RECENT { let _ = s.delays.try_remove(0) }
     if s.began_ms is .Some(began) {
-        s.problems.retain { p => !(p.about is .Some(.Restart | .Behind)) || p.at_ms > began + at_ms }
+        s.problems.retain { p => !(p.origin is .Running(.Restart | .Behind)) || p.at_ms > began + at_ms }
     }
 }
 
@@ -466,7 +475,7 @@ priv fn State.stopped(mut s: State, reason: str) -> Vec<Ask> {
     s.pressed = .Some((.StartStop, s.now_ms))
     // What kept it from starting should show at once.
     s.looked_ms = .None
-    s.problems.retain { p => p.origin != .Running }
+    s.problems.retain { p => !(p.origin is .Running(_)) }
     if s.dialog is .Some(.Leave) { s.dialog = .None }
     if s.leaving { return [.Quit] }
     if reason == service.ENDED {
@@ -499,8 +508,7 @@ priv fn State.start(mut s: State) -> Vec<Ask> {
         .Recording(s.recording.clone())
     }
     let output_id: Option<str> = if s.settings.output is .Some(o) { .Some(o.id.clone()) } else { .None }
-    let glossary = [core.Term { russian: t.russian.clone(), english: t.english.clone() } for t in s.settings.terms]
-    [.Start { folder: s.running.clone(), source, output_id, glossary, voice: s.voice(), muted: s.muted }]
+    [.Start(Start { folder: s.running.clone(), source, output_id, glossary: s.settings.terms.clone(), voice: s.voice(), muted: s.muted })]
 }
 
 priv fn State.stop(mut s: State) -> Vec<Ask> {
@@ -522,7 +530,7 @@ priv fn State.confirmed(mut s: State) -> Vec<Ask> {
         }
         .Some(.RestoreTerms) => {
             s.draft = .None
-            s.settings.terms = original_terms()
+            s.settings.terms = core.church_terms()
             [.Save]
         }
         .Some(.DeleteService { folder }) => [.TrashService(folder)]
@@ -573,7 +581,7 @@ priv fn State.save_term(mut s: State) -> Vec<Ask> {
         s.draft = .Some(Draft { tried: true, ..d })
         return [.Focus(field)]
     }
-    let entry = Entry { russian: d.russian.trim(), english: d.english.trim() }
+    let entry = core.Term { russian: d.russian.trim(), english: d.english.trim() }
     s.draft = .None
     for t in mut s.settings.terms {
         if t.russian == d.was {
@@ -591,7 +599,7 @@ priv fn State.report(mut s: State, move problem: Problem) {
     problem.at_ms = s.now_ms
     for p in mut s.problems {
         if p.what == problem.what {
-            problem.dismissed = p.dismissed && p.origin is .Running
+            problem.dismissed = p.dismissed && p.origin is .Running(_)
             p = problem
             return
         }

@@ -34,10 +34,15 @@ pub struct Places {
     pub path: str
 }
 
-/// Something with files or devices, which may take a while.
-pub struct Errand {
-    pub ask: Ask
-    pub settings: Settings
+priv fn Places.installed(p: Places) -> service.Installation needs { std.sys.Fs } { service.Installation.find("${p.folder}/models", p.path) }
+
+/// Something with files or devices, which may take a while. Each is the `Ask` of the same name.
+pub enum Errand {
+    LookAround
+    Save { settings: Settings }
+    ListServices
+    ReadService { folder: str }
+    TrashService { folder: str }
 }
 
 /// Does one errand after the other, until `errands` is closed and empty.
@@ -46,13 +51,12 @@ needs { std.sys.Fs, std.sys.Process, sound.Native, Bell } {
     let folder = places.folder.clone()
     let services = "$folder/services"
     while (try errands.recv()).ok() is .Some(errand) {
-        match errand.ask {
+        match errand {
             .LookAround => {
                 mail.send(.Devices { inputs: sound.inputs(), outputs: sound.outputs(), access: sound.microphone_access() })
-                let setup = plain_setup(places)
-                mail.send(.ModelsFound(find_models(setup.models_folder, service.missing_files(setup), setup.translation_model)))
+                mail.send(.ModelsFound(find_models(places.installed())))
             }
-            .Save => save_settings(folder, errand.settings) catch { std.sys.IoError { .. } => mail.send(.Failed(.SaveSettings)) }
+            .Save { settings } => save_settings(folder, settings) catch { std.sys.IoError { .. } => mail.send(.Failed(.SaveSettings)) }
             .ListServices => mail.send(try { .ServicesListed(list_services(services)?) } catch { std.sys.IoError { .. } => .Failed(.ListServices) })
             .ReadService { folder: name } => mail.send(try { .ServiceRead { folder: name.clone(), lines: read_service("$services/$name")? } } catch {
                 std.sys.IoError { .. } => .Failed(.ReadService(name.clone()))
@@ -60,43 +64,25 @@ needs { std.sys.Fs, std.sys.Process, sound.Native, Bell } {
             .TrashService { folder: name } => mail.send(try { trash_service("$services/$name")?; .ServiceTrashed(name.clone()) } catch {
                 std.sys.IoError { .. } | std.sys.Nonzero { .. } => .Failed(.TrashService)
             })
-            // The window does the others itself, or sends them to the other threads.
-            .Start { .. } | .Stop | .Mute { .. } | .Sample { .. } | .PickRecording | .ConvertRecording { .. } | .ShowFolder { .. } | .Focus { .. } | .Quit => {}
         }
     }
 }
 
-/// Where everything is, with choices that any service could make.
-priv fn plain_setup(places: Places) -> service.Setup needs { std.sys.Fs } {
-    service.Setup {
-        source: .Device { id: "", channel: 1 },
-        output_id: .None,
-        results_folder: "",
-        models_folder: "${places.folder}/models",
-        server_program: service.find_program("llama-server", places.path) ?? "llama-server",
-        glossary: [],
-        voice: BUILT_IN_VOICE,
-    }
-}
-
-/// `.None` when `ask` is not `.Start`.
-priv fn setup_for(ask: Ask, places: Places) -> Option<service.Setup> needs { std.sys.Fs } {
-    let .Start { folder: name, source, output_id, glossary, voice, .. } = ask else { return .None }
-    .Some(service.Setup {
-        source: source.clone(), output_id: output_id.clone(), glossary: glossary.clone(), voice: voice.clone(),
-        results_folder: "${places.folder}/services/$name",
-        ..plain_setup(places)
-    })
-}
-
 /// Runs one service after the other, until `starts` is closed.
-pub fn run_services(places: Places, starts: std.sync.Channel<Ask>, controls: service.Controls, mail: Mail)
+pub fn run_services(places: Places, starts: std.sync.Channel<Start>, controls: service.Controls, mail: Mail)
 needs {
     std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock, std.tasks.Tasks,
     speech.Native, voice.Native, sound.Native, service.Devices, Bell,
 } {
-    while (try starts.recv()).ok() is .Some(ask) {
-        let .Some(setup) = setup_for(ask, places) else { continue }
+    while (try starts.recv()).ok() is .Some(chosen) {
+        let setup = service.Setup {
+            installed: places.installed(),
+            source: chosen.source.clone(),
+            output_id: chosen.output_id.clone(),
+            results_folder: "${places.folder}/services/${chosen.folder}",
+            glossary: chosen.glossary.clone(),
+            voice: chosen.voice.clone(),
+        }
         if setup.source is .Device { .. } && !may_listen(controls) {
             // The window says why, as soon as it looks around again.
             mail.send(.Service(.Stopped("")))
@@ -147,29 +133,35 @@ priv fn keep_awake() -> Option<std.sys.IoChild> needs { std.sys.Process } {
     }
 }
 
-/// Lets each voice of a `.Sample` introduce itself, until `samples` is closed. Whatever comes next
-/// cuts it off, so a `.Start` keeps it out of the service.
-pub fn run_samples(places: Places, samples: std.sync.Channel<Ask>, mail: Mail) needs { voice.Native, service.Devices, std.sys.Clock, Bell } {
-    while (try samples.recv()).ok() is .Some(ask) {
-        let .Sample { voice: chosen, output_id } = ask else { continue }
-        try { play_sample("${places.folder}/models", chosen, output_id, samples)? } catch {
+/// A voice to be heard, and where.
+pub struct Sample {
+    pub voice: str
+    pub output_id: str
+}
+
+/// Lets each voice introduce itself, until `samples` is closed. Whatever comes next, another one or
+/// `.None`, cuts it off.
+pub fn run_samples(places: Places, samples: std.sync.Channel<Option<Sample>>, mail: Mail) needs { std.sys.Fs, voice.Native, service.Devices, std.sys.Clock, Bell } {
+    while (try samples.recv()).ok() is .Some(wanted) {
+        let .Some(sample) = wanted else { continue }
+        try { play_sample(places, sample, samples)? } catch {
             voice.Error { .. } | sound.Error { .. } => mail.send(.Failed(.PlaySample))
         }
     }
 }
 
-priv fn play_sample(models_folder: str, chosen: str, output_id: str, samples: std.sync.Channel<Ask>)
-needs { voice.Native, service.Devices, std.sys.Clock } fails { voice.Error, sound.Error } {
+priv fn play_sample(places: Places, sample: Sample, samples: std.sync.Channel<Option<Sample>>)
+needs { std.sys.Fs, voice.Native, service.Devices, std.sys.Clock } fails { voice.Error, sound.Error } {
     if is_over(samples) { return }
-    let said = service.sample(models_folder, chosen, introduction(chosen))?
+    let said = places.installed().sample(sample.voice, introduction(sample.voice))?
     if is_over(samples) { return }
-    service.Devices.start_speaking(output_id)?
+    service.Devices.start_speaking(sample.output_id)?
     defer service.Devices.stop_speaking()
     service.Devices.play(said)?
     while service.Devices.is_speaking() && service.Devices.waiting_ms() > 0 && !is_over(samples) { std.sys.Clock.sleep(std.time.millis(20)) }
 }
 
-priv fn is_over(samples: std.sync.Channel<Ask>) -> bool { samples.len() > 0 || samples.is_closed() }
+priv fn is_over(samples: std.sync.Channel<Option<Sample>>) -> bool { samples.len() > 0 || samples.is_closed() }
 
 /// Where converted recordings are kept until the app closes.
 priv fn converted_folder(folder: str) -> str { "$folder/rehearsal" }

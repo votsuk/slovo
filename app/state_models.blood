@@ -2,9 +2,9 @@
 namespace app
 
 /// The voice of a first start, an American man.
-pub const DEFAULT_VOICE: str = "Miles"
+pub const FIRST_VOICE: str = "Miles"
 /// The voice that is there on every system, for when the chosen one is not.
-pub const BUILT_IN_VOICE: str = "default"
+pub const BUILT_IN_VOICE: str = voice.DEFAULT_VOICE
 
 pub struct Models {
     /// Names of files that a service cannot do without.
@@ -58,17 +58,12 @@ priv fn is_in(names: [str], name: str) -> bool {
     false
 }
 
-/// `missing` are the paths that `service.missing_files` returns, and `translation` is the file it
-/// would load. A voices folder that cannot be read leaves the built-in voice.
-pub fn find_models(folder: str, missing: [str], translation: str) -> Models needs { std.sys.Fs } {
-    let found = Models { missing: [file_name(path) for path in missing] }
-    if !found.missing.contains(translation) { found.translation = translation.clone() }
-    // Windows has the built-in voice only, in another place.
-    let files = std.sys.Fs.list("$folder/phonon-coreml/phonon-31m-en/voices") ?? []
-    for file in files {
-        if !file.name.ends_with(".safetensors") { continue }
-        let voice = file.name.replace(".safetensors", "")
-        if voice != BUILT_IN_VOICE && voice != BUILT_IN_NAME && !is_in(CHARACTERS, voice) { found.voices.push(voice) }
+pub fn find_models(installed: service.Installation) -> Models needs { std.sys.Fs } {
+    // The chosen voice is no hindrance, since the built-in one speaks when it is not there.
+    let found = Models { missing: [file_name(path) for path in installed.missing(BUILT_IN_VOICE)] }
+    if !found.missing.contains(installed.translation_model) { found.translation = installed.translation_model.clone() }
+    for voice in installed.voices() {
+        if voice != BUILT_IN_VOICE && voice != BUILT_IN_NAME && !is_in(CHARACTERS, voice) { found.voices.push(voice.clone()) }
     }
     found.voices.sort_by { a, b => voice_name(a).cmp(voice_name(b)) }
     found

@@ -110,9 +110,9 @@ priv const PORTS: u16 = 20
 
 pub fn Server.start(setup: Setup, wires: Wires) -> Server
 needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } {
-    let model = "${setup.models_folder}/${setup.translation_model}"
-    let first = start_translator(setup.server_program, model, wires)?
-    Server { running: .Some(first), program: setup.server_program.clone(), model, restarts: 0 }
+    let (program, model) = (setup.installed.server.clone(), setup.installed.translation())
+    let first = start_translator(program, model, wires)?
+    Server { running: .Some(first), program, model, restarts: 0 }
 }
 
 /// Uses the first port that is free.

@@ -26,7 +26,7 @@ priv const LEVEL_FRAMES: u64 = 3
 pub fn hear(setup: Setup, wires: Wires)
 needs { speech.Native, sound.Native, Devices, std.sys.Clock } fails { speech.Error, sound.Error } {
     defer std.sync.Channel.close(wires.heard)
-    let models = setup.models_folder
+    let models = setup.installed.models
     let input = Input.open(setup)?
     let listener = open_listener(models)?
     defer listener.close()

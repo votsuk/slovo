@@ -70,15 +70,15 @@ test "start carries every choice, and a whole service runs through its phases" {
     assert said(on(mut s, .UseChannel(3))) == "save"
     assert said(on(mut s, .UseVoice("Hadley"))) == "Hadley speaks to '', save"
     assert said(on(mut s, .Mute(true))) == ""
-    s.settings.terms = [Entry { russian: "хор", english: "choir" }]
-    assert s.button_text() == "Start" && s.status() == ("Ready to start", .Good)
+    s.settings.terms = [core.Term { russian: "хор", english: "choir" }]
+    assert s.can_start() && s.status() == ("Ready to start", .Good)
     let asks = on(mut s, .Start)
     assert asks.len() == 1
-    assert asks[0] is .Start { folder, voice, muted, .. } && folder == "2026-12-27 10-00-00" && voice == "Hadley" && muted
-    assert asks[0] is .Start { source, output_id, .. } && source is .Device { id, channel } && id == "mixer" && channel == 3 && output_id == .Some("")
-    assert asks[0] is .Start { glossary, .. } && glossary == [core.Term { russian: "хор", english: "choir" }]
+    assert asks[0] is .Start(c) && c.folder == "2026-12-27 10-00-00" && c.voice == "Hadley" && c.muted
+    assert asks[0] is .Start(c) && c.source is .Device { id, channel } && id == "mixer" && channel == 3 && c.output_id == .Some("")
+    assert asks[0] is .Start(c) && c.glossary == [core.Term { russian: "хор", english: "choir" }]
     let _ = event(mut s, .Loading("the voice"))
-    assert s.phase is .Loading && s.strips()[0].what == "Loading the voice…" && s.button_text() == "Stop"
+    assert s.phase is .Loading && s.strips()[0].what == "Loading the voice…" && s.is_stoppable()
     let _ = at(mut s, 9000)?
     let _ = event(mut s, .Listening)
     let _ = at(mut s, 70_000)?
@@ -131,7 +131,7 @@ test "start says what is in the way and works once it is put right" {
     assert s.strips()[0].what.starts_with("No headphones or loudspeaker were found.")
     let _ = on(mut s, .UseOutput(.None))
     assert s.strips().is_empty() && s.english_text() == ("No output chosen in Audio", .Some(.Warning))
-    assert on(mut s, .Start)[0] is .Start { output_id, .. } && output_id == .None
+    assert on(mut s, .Start)[0] is .Start(c) && c.output_id == .None
 }
 
 test "a device that is unplugged is named and never swapped for another" {
@@ -158,7 +158,7 @@ test "a rehearsal recording replaces the microphone, is not saved, and leaves wi
     assert s.recording_name() == "may.mp3" && !s.input_choices().any({ c => c.chosen })
     // A rehearsal needs no microphone.
     let _ = on(mut s, .Devices { inputs: [], outputs: [device("phones", 2, true)] })
-    assert on(mut s, .Start)[0] is .Start { source, .. } && source is .Recording(path) && path == "C:\\sermons\\may.mp3"
+    assert on(mut s, .Start)[0] is .Start(c) && c.source is .Recording(path) && path == "C:\\sermons\\may.mp3"
     let _ = event(mut s, .Stopped(""))
     assert said(on(mut s, .UseInput(Chosen {}))) == "" && s.recording_name() == "" && s.input_choices()[0].chosen
 }
@@ -403,7 +403,7 @@ test "closing asks first while live, then quits once the service has ended" {
 
 test "terms are added on top, changed in place, and refused with a reason" {
     let s = ready()?
-    s.settings.terms = [Entry { russian: "хор", english: "choir" }, Entry { russian: "псалом", english: "psalm" }]
+    s.settings.terms = [core.Term { russian: "хор", english: "choir" }, core.Term { russian: "псалом", english: "psalm" }]
     let _ = on(mut s, .AddTerm)
     let _ = on(mut s, .TypeRussian(" Хор "))
     // A second click does not empty the fields, and nothing is wrong before the first try.
@@ -414,14 +414,14 @@ test "terms are added on top, changed in place, and refused with a reason" {
     assert s.draft_problem().contains("already in the list")
     let _ = on(mut s, .TypeRussian(" регент "))
     assert s.draft_problem() == "" && said(on(mut s, .SaveTerm)) == "save" && s.draft.is_none()
-    assert s.settings.terms[0] == Entry { russian: "регент", english: "choir" }
+    assert s.settings.terms[0] == core.Term { russian: "регент", english: "choir" }
     let _ = on(mut s, .EditTerm("псалом"))
     let _ = on(mut s, .TypeEnglish("Psalm"))
-    assert said(on(mut s, .SaveTerm)) == "save" && s.settings.terms[2] == Entry { russian: "псалом", english: "Psalm" }
+    assert said(on(mut s, .SaveTerm)) == "save" && s.settings.terms[2] == core.Term { russian: "псалом", english: "Psalm" }
     let _ = on(mut s, .EditTerm("хор"))
     assert said(on(mut s, .DeleteTerm("хор"))) == "save" && s.draft.is_none() && s.settings.terms.len() == 2
     let _ = on(mut s, .RestoreTerms)
-    assert s.settings.terms.len() == 2 && said(on(mut s, .Yes)) == "save" && s.settings.terms == original_terms()
+    assert s.settings.terms.len() == 2 && said(on(mut s, .Yes)) == "save" && s.settings.terms == core.church_terms()
 }
 
 test "history opens, deletes after asking, and leaves the running service alone" {
@@ -495,7 +495,7 @@ priv fn any_msg(mut t: std.Tape, s: State, now_ms: u64, clock: std.time.DateTime
 
 /// Calls every reader, since a trap in one would close the window.
 priv fn look_at(s: State) -> u64 {
-    let texts = [s.button_text(), s.status().0, s.delay_text(), s.running_text(), s.english_text().0, s.empty_text(), s.locked_text(), s.recording_name(), s.translation_text(), s.draft_problem(), s.sound().label()]
+    let texts = [s.status().0, s.delay_text(), s.running_text(), s.english_text().0, s.empty_text(), s.locked_text(), s.recording_name(), s.translation_text(), s.draft_problem(), s.sound().label()]
     let choices = 0
     for menu in [Menu.Input, .Channel, .Output, .Voice] { choices += s.choices(menu).len() }
     texts.len() + choices + s.strips().len() + (if s.question().is_some() { 1 } else { 0 })
@@ -504,7 +504,7 @@ priv fn look_at(s: State) -> u64 {
 test "no order of clicks and events reaches an impossible state" (seed: u64, mut t: std.Tape) {
     let clock = sunday()?
     let s = ready()?
-    s.settings.terms = [Entry { russian: "хор", english: "choir" }, Entry { russian: "псалом", english: "psalm" }]
+    s.settings.terms = [core.Term { russian: "хор", english: "choir" }, core.Term { russian: "псалом", english: "psalm" }]
     // What the service would really be doing.
     let running = false
     let asked_to_stop = false
@@ -521,10 +521,10 @@ test "no order of clicks and events reaches an impossible state" (seed: u64, mut
         }
         for ask in asks {
             match ask {
-                .Start { voice, source, .. } => {
+                .Start(c) => {
                     assert !running && !quit
-                    assert voice != "Nobody"
-                    assert source is .Recording(_) || !(source is .Device { id, .. } && id == "gone")
+                    assert c.voice != "Nobody"
+                    assert c.source is .Recording(_) || !(c.source is .Device { id, .. } && id == "gone")
                     running = true
                 }
                 .Stop => {
@@ -576,7 +576,7 @@ test "a recording that cannot be played is converted first, and the last choice 
     let _ = on(mut s, .RecordingConverted { picked: "/a/other.mp4", path: "/tmp/other.wav" })
     assert !s.can_start()
     let _ = on(mut s, .RecordingConverted { picked: "/a/Sunday.mp4", path: "/tmp/Sunday.wav" })
-    assert on(mut s, .Start)[0] is .Start { source, .. } && source is .Recording { path } && path == "/tmp/Sunday.wav"
+    assert on(mut s, .Start)[0] is .Start(c) && c.source is .Recording(path) && path == "/tmp/Sunday.wav"
     s = ready()?
     let _ = on(mut s, .RecordingPicked("/a/Sunday.mp4"))
     let _ = on(mut s, .Failed(.FindConverter("/a/Sunday.mp4")))

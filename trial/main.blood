@@ -13,14 +13,15 @@ pub fn main() -> u8 {
             seconds = .Some(std.num.parse_u64(args[3]) catch { std.Malformed { .. } | std.Overflow { .. } => return stopped("not a number of seconds: ${args[3]}") })
         }
         let setup = service.Setup {
+            installed: service.Installation {
+                translation_model: std.path.file_name(args[2]) ?? "",
+                ..service.Installation.find(std.path.parent(args[2]) ?? ".", std.sys.Env.var("PATH") ?? "")
+            },
             source: .Recording(args[0].clone()),
             output_id: .None,
             results_folder: args[1].clone(),
-            models_folder: std.path.parent(args[2]) ?? ".",
-            server_program: service.find_server() ?? "llama-server",
             glossary: core.church_terms(),
             voice: voice.DEFAULT_VOICE.clone(),
-            translation_model: std.path.file_name(args[2]) ?? "",
             seconds,
         }
         let controls = service.Controls.new()

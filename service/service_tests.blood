@@ -160,8 +160,11 @@ fails { sound.Error, std.sys.IoError } {
     // The sermon starts when the microphone opens, so it is as old as the run.
     std.sync.Shared.with_mutex(desk, { mut h => h.sermon = sound.decode(CLIP)? })
 
-    let without = watch(Setup { translation_model: "none.gguf", ..live.clone() }, 5_000, { _, _ => })
-    assert without.seen.len() == 1 && reason(without) == "These files are missing: ${model_folder()}/none.gguf"
+    let without = live.clone()
+    without.installed.translation_model = "none.gguf"
+    without.source = .Recording("/no/such/sermon.mp3")
+    let refused = watch(without, 5_000, { _, _ => })
+    assert refused.seen.len() == 1 && reason(refused) == "These files are missing: ${model_folder()}/none.gguf, /no/such/sermon.mp3"
     // One stage that fails ends the others while they load.
     let notes = "$folder/notes.txt"
     std.sys.write_text(notes, "Not a recording, only some words about one.")?
@@ -260,13 +263,11 @@ priv fn check_events(w: Watched) {
 }
 
 @target(os: "macos")
-test "the server is found without a PATH, and what is missing is named" {
+test "the server is found without a PATH, and voices are listed or named as missing" {
     provide { std.sys.Host } {
-        let program = provide { std.sys.Env.Test } { find_server() }
-        assert program == .Some("/opt/homebrew/bin/llama-server")
-        let setup = setup_for(.Recording("/no/such/sermon.mp3"), "")
-        assert missing_files(setup) == ["/no/such/sermon.mp3"]
-        setup.voice = "Nobody"
-        assert missing_files(setup).len() == 2
+        let i = Installation.find(model_folder(), "")
+        assert i.server == "/opt/homebrew/bin/llama-server"
+        assert i.missing(voice.DEFAULT_VOICE).is_empty() && i.missing("Nobody").len() == 1
+        assert i.voices().contains("Hadley") && Installation.find("/nowhere", "").voices().is_empty()
     }
 }

@@ -34,11 +34,11 @@ needs {
     defer std.sync.Channel.release(move inbox)
     let errands: std.sync.Channel<Errand> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move errands)
-    let starts: std.sync.Channel<Ask> = std.sync.Channel.unbounded()
+    let starts: std.sync.Channel<Start> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move starts)
     let picks: std.sync.Channel<Option<str>> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move picks)
-    let samples: std.sync.Channel<Ask> = std.sync.Channel.unbounded()
+    let samples: std.sync.Channel<Option<Sample>> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move samples)
     let window: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     let mail = Mail { inbox, window }
@@ -75,13 +75,14 @@ needs {
             }
             for ask in std.mem.take(mut asks) {
                 match ask {
-                    .Start { muted, .. } => {
+                    .Start { chosen } => {
                         controls.renew()
-                        controls.set_muted(muted)
-                        let _ = samples.send(ask.clone())
-                        let _ = starts.send(ask.clone())
+                        controls.set_muted(chosen.muted)
+                        // Nobody may talk into the service.
+                        let _ = samples.send(.None)
+                        let _ = starts.send(chosen.clone())
                     }
-                    .Sample { .. } => { let _ = samples.send(ask.clone()) }
+                    .Sample { voice: chosen, output_id } => { let _ = samples.send(.Some(Sample { voice: chosen.clone(), output_id: output_id.clone() })) }
                     .Stop => controls.stop()
                     .Mute { muted } => controls.set_muted(muted)
                     // The system wants these two from the thread of the window.
@@ -94,7 +95,11 @@ needs {
                     .ConvertRecording { picked } => { let _ = picks.send(picked.clone()) }
                     .Focus { spot } => { sight.wanted = spot.id() }
                     .Quit => r.request_quit()
-                    errand => { let _ = errands.send(Errand { ask: errand.clone(), settings: s.settings.clone() }) }
+                    .LookAround => { let _ = errands.send(.LookAround) }
+                    .Save => { let _ = errands.send(.Save(s.settings.clone())) }
+                    .ListServices => { let _ = errands.send(.ListServices) }
+                    .ReadService { folder: name } => { let _ = errands.send(.ReadService(name.clone())) }
+                    .TrashService { folder: name } => { let _ = errands.send(.TrashService(name.clone())) }
                 }
             }
             // New words are drawn before the wait, so look at once whether the page has to follow.

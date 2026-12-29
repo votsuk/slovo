@@ -9,13 +9,6 @@ pub struct Chosen {
     pub name: str = ""
 }
 
-/// One church term. `core.Term` cannot be written to a file.
-@derive(std.Json, Eq, Show)
-pub struct Entry {
-    pub russian: str
-    pub english: str
-}
-
 /// `settings.json`. A rehearsal recording is left out on purpose: next Sunday must start with the
 /// microphone, whatever was tried during the week.
 @derive(std.Json, Eq, Show)
@@ -25,12 +18,8 @@ pub struct Settings {
     pub channel: u64 = 1
     /// `.None` when nobody should hear English in the room.
     pub output: Option<Chosen> = .Some(Chosen {})
-    pub voice: str = DEFAULT_VOICE
-    pub terms: Vec<Entry> = original_terms()
-}
-
-pub fn original_terms() -> Vec<Entry> {
-    [Entry { russian: t.russian.clone(), english: t.english.clone() } for t in core.church_terms()]
+    pub voice: str = FIRST_VOICE
+    pub terms: Vec<core.Term> = core.church_terms()
 }
 
 pub struct Loaded {
@@ -70,7 +59,7 @@ pub fn save_settings(folder: str, settings: Settings) needs { std.sys.Fs } fails
 /// by hand may break that.
 priv fn usable(move s: Settings) -> Settings {
     s.channel = std.num.max(s.channel, 1)
-    let terms: Vec<Entry> = []
+    let terms: Vec<core.Term> = []
     for t in s.terms {
         if term_problem(terms, "", t.russian, t.english).is_empty() { terms.push(t.clone()) }
     }
@@ -91,7 +80,7 @@ priv fn keep_aside(folder: str, path: str) -> str needs { std.sys.Fs } {
 
 /// Why this term cannot be kept, or "". `was` is the Russian of the entry being changed, "" for a
 /// new one.
-pub fn term_problem(terms: [Entry], was: str, russian: str, english: str) -> str {
+pub fn term_problem(terms: [core.Term], was: str, russian: str, english: str) -> str {
     let key = core.term_key(russian)
     if key.is_empty() { return "Fill in the Russian word." }
     if english.trim().is_empty() { return "Fill in the English translation." }
