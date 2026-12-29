@@ -1,0 +1,12 @@
+/// The public page about Slovo. It stands apart from the app's workspace, so that a change in
+/// `blood-web`, which is still experimental, can never stop the app from building.
+Package {
+    name: "site"
+    toolchain: "0.0.26"
+    entry: "site.main"
+    deps: [
+        Dep { name: "web", source: .Git { url: "https://github.com/anomalyco/blood-web", rev: "49f7dca595840836a4edbdd2894113de9f5e3cd0", path: "pkg/web" }, caps: [] }
+        Dep { name: "web_build", source: .Git { url: "https://github.com/anomalyco/blood-web", rev: "49f7dca595840836a4edbdd2894113de9f5e3cd0", path: "pkg/web_build" }, caps: [.Fs, .Stdio] }
+    ]
+    caps: [.Fs, .Stdio]
+}

@@ -1,0 +1,27 @@
+/// Builds the page into `dist/`. Run it in this folder: `blood run`.
+namespace site
+
+priv fn build() -> () needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    // What an earlier build left would be published too.
+    if std.sys.Fs.exists("dist")? { std.sys.Fs.remove_tree("dist")? }
+    let site = web_build.Site.new("dist")
+    // Once there is a domain, set `site.origin` for the sitemap, and `canonical` and a picture in `page`.
+    site.public_dir = "public"
+    site.emit_manifest = false
+    let css = site.add_asset("styles.css", "styles.css")?
+    let picture = site.add_asset("live.webp", "live.webp")?
+    let sample = site.add_asset("sample.mp3", "sample.mp3")?
+    let script = site.add_asset("player.js", "player.js")?
+    site.add_page("/", page(Files { css, picture, sample, script }))
+    std.sys.Stdio.write_out(site.build()?.format_table())?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        build() catch { e => {
+            std.sys.Stdio.eprintln("the page could not be built: $e")
+            return 1
+        } }
+    }
+    0
+}

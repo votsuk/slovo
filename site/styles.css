@@ -1,0 +1,104 @@
+@font-face { font-family: "OpenMono Kinky"; src: url("/fonts/openmono-kinky-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "OpenMono Kinky"; src: url("/fonts/openmono-kinky-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "OpenMono Kinky"; src: url("/fonts/openmono-kinky-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "OpenMono Kinky"; src: url("/fonts/openmono-kinky-cyrillic-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; unicode-range: U+0400-04FF; }
+
+:root {
+  --ground: #0c0c0c;
+  --text: #fafafa;
+  --muted: #aeaeae;
+  --accent: #a2bcff;
+  --line: rgb(255 255 255 / 0.14);
+  --gap: clamp(1.5rem, 4vw, 3rem);
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+h1, h2, h3, p, ol, ul, dl, dd, figure { margin: 0; padding: 0; }
+ol, ul { list-style: none; }
+img { display: block; max-width: 100%; height: auto; }
+
+body {
+  margin: 0;
+  padding-inline: max(clamp(1.25rem, 4vw, 3rem), calc(50% - 38rem));
+  background: var(--ground);
+  color: var(--muted);
+  font: 400 1rem/1.65 "OpenMono Kinky", ui-monospace, Menlo, Consolas, monospace;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+h1, h2, h3, dt { color: var(--text); font-weight: 500; text-wrap: balance; }
+h1 { font-size: clamp(2rem, 9.5vw, 4.25rem); line-height: 1.08; letter-spacing: -0.045em; }
+h2 { color: var(--accent); font-size: 1.5rem; line-height: 1.3; letter-spacing: -0.02em; }
+h3, dt { font-size: 1rem; line-height: 1.65; }
+p, dd { max-width: 56ch; text-wrap: pretty; }
+.lead { color: var(--text); font-size: 1.125rem; }
+
+/* Bold capitals on a block of ink. The block is a layer of its own, so that its edge can be worn
+   without touching a letter. */
+.stamp { position: relative; z-index: 0; padding-inline: 0.5ch calc(0.5ch - 0.04em); color: var(--ground); font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; }
+.stamp::before { content: ""; position: absolute; z-index: -1; inset: -1px 0; border-radius: 2px; background: var(--accent); filter: url("#edge-1"); }
+.stamp:nth-of-type(2)::before { filter: url("#edge-2"); }
+.stamp:nth-of-type(3)::before { filter: url("#edge-3"); }
+.edges { position: absolute; width: 0; height: 0; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 6px; border-radius: 2px; }
+button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+header { padding-block: 1.5rem; }
+header a { display: block; width: fit-content; }
+footer { padding-block: 2.5rem; border-top: 1px solid var(--line); font-size: 0.875rem; }
+
+.hero { display: grid; gap: var(--gap); padding-block: clamp(2.5rem, 7vw, 5.5rem) clamp(2.5rem, 6vw, 4.5rem); }
+.hero div { display: grid; gap: 1rem; }
+
+/* The lines run from left to right for as long as the sample lasts. `--t` is where it is now, which
+   `player.js` sets. Until Play is pressed everything is lit. */
+.lanes { --t: var(--total); display: grid; gap: 2.5rem; padding-block: 1.5rem; border-block: 1px solid var(--line); }
+.lane .label { max-width: none; font-size: 0.875rem; }
+.lane .phrase { max-width: none; margin-top: 0.5rem; color: var(--lit); font-size: clamp(1.25rem, 3.1vw, 2.25rem); line-height: 1.35; letter-spacing: -0.03em; }
+.lane .phrase span { transition: color 260ms ease-out; }
+.lanes[data-state] .phrase span:not(.on) { color: #808080; }
+.lane .time { position: relative; height: 3px; margin-top: 1.25rem; background: var(--line); }
+.lane .time::before { content: ""; position: absolute; inset: 0 calc((var(--total) - var(--to)) / var(--total) * 100%) 0 calc(var(--from) / var(--total) * 100%); background: var(--lit); transform-origin: left; transform: scaleX(clamp(0, (var(--t) - var(--from)) / (var(--to) - var(--from)), 1)); }
+.lane.first { --lit: var(--accent); }
+.lane.second { --lit: var(--text); }
+.note { max-width: none; font-size: 0.875rem; }
+
+.player { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.player audio { width: 100%; max-width: 24rem; height: 2.5rem; }
+.player button { display: flex; align-items: center; gap: 0.5rem; height: 2.25rem; padding-inline: 0.75rem 0.875rem; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 0.875rem; line-height: 1; cursor: pointer; }
+.player button:hover { border-color: rgb(255 255 255 / 0.3); }
+.player .play { min-width: 6.25rem; border-color: var(--accent); background: var(--accent); color: var(--ground); font-weight: 500; }
+.player .play:hover { border-color: #b9ccff; background: #b9ccff; }
+.player svg { width: 0.875rem; height: 0.875rem; fill: currentColor; }
+.player .hold, .lanes[data-state="playing"] .go { display: none; }
+.lanes[data-state="playing"] .hold { display: block; }
+.player button:disabled { opacity: 0.45; cursor: default; }
+.player .clock { padding-inline: 0.5rem; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+.player [hidden] { display: none; }
+
+figure img { width: 100%; border-radius: min(1vw, 10px); outline: 1px solid var(--line); outline-offset: -1px; }
+figcaption { margin-top: 1rem; font-size: 0.875rem; }
+
+.part { display: grid; gap: var(--gap); padding-block: clamp(3rem, 7vw, 5.5rem); }
+.part + .part { border-top: 1px solid var(--line); }
+.part :is(ol, dl) { display: grid; gap: 2rem var(--gap); }
+ol { counter-reset: step; }
+ol li { counter-increment: step; display: grid; grid-template-columns: 2.5rem 1fr; }
+ol li::before { content: counter(step); color: var(--accent); }
+ol p { grid-column: 2; }
+ul { margin-top: 1.5rem; }
+ul li { padding-block: 0.875rem; border-top: 1px solid var(--line); text-wrap: pretty; }
+ul li:last-child { padding-bottom: 0; }
+
+@media (min-width: 52rem) {
+  .hero { grid-template-columns: 3fr 2fr; align-items: end; }
+  .part { grid-template-columns: 1fr 2fr; }
+  .part dl { grid-template-columns: 1fr 1fr; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lane .phrase span { transition: none; }
+}

@@ -72,6 +72,16 @@ To hear both at once, the preacher on the left and the English on the right:
 
     ffmpeg -i sermon.wav -i results/english.wav -filter_complex "[0]aresample=24000,aformat=channel_layouts=mono[a];[1]aformat=channel_layouts=mono[b];[a][b]join=inputs=2:channel_layout=stereo" both.wav
 
+## Build the website
+
+The page about Slovo is in `site/`, a workspace of its own. Its words are in `page.blood`, its look in `styles.css` and its sample player in `player.js`. `sample.mp3` is one phrase cut from a run of the sermon test: Russian read by the Piper voice Denis, and Slovo's English in the voice Miles.
+
+    cd site
+    blood run
+    python3 -m http.server 4173 --directory dist
+
+The first build downloads `blood-web`. The finished site is `dist/`, for any host that serves files from the root of a domain.
+
 ## Check the code
 
     blood check && blood lint && blood test
