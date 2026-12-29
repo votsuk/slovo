@@ -67,13 +67,15 @@ Settings live in `~/Library/Application Support/Slovo/settings.json` (`%APPDATA%
 
 ## Screens
 
-- **Live** (opens first). Large Start/Stop button in the header, and beside it in large type the one thing that matters now: that it translates, or that nobody hears anything. A card with rows: Preacher (level meter and Good / Quiet / No sound), Delay, English sound (large mute switch), Time running. Below it the transcript, newest at the bottom and kept in view unless the user scrolled up: Russian in muted text, English beneath in bright text. Trouble shows as a colored strip above the card in plain words with what to do, the two most urgent only. What keeps listeners from hearing comes first and cannot be dismissed. Loading shows which model is loading.
+- **Live** (opens first). Start/Stop button in the header, and beside it the one thing that matters now: that it translates, or that nobody hears anything. A card with rows: Preacher (level meter and Good / Quiet / No sound), Delay, English sound (mute switch; a click anywhere on the row flips it), Time running. Below it the transcript, newest at the bottom and kept in view unless the user scrolled up: Russian in muted text, English beneath in bright text. Trouble shows as a colored strip above the card in plain words with what to do, the two most urgent only. What keeps listeners from hearing comes first and cannot be dismissed. Loading shows which model is loading.
 - **Audio.** Input: a device and its channel, or a recording for a rehearsal. English output: a device, or none. A note that a loudspeaker near the microphone will be heard by it, so use headphones.
 - **Languages.** From Russian, to English, the voice (ordinary voices only), the translation model found on disk. No controls that do nothing.
 - **Vocabulary.** The church terms: Russian, English. Add, edit, delete, and restore the originals.
 - **History.** Past services by date with length and phrase count. Open one to read both transcripts, show it in Finder, or delete it (to the Trash, after asking).
 
 The phone page is not built yet, so there is no Listeners screen until it works.
+
+Every kind of control has one size, as in Hex. Only titles and the English in the transcript are larger than the rest. What is wrong stands out by its color, not by its size, and trouble also gets a strip above the card.
 
 Words on screen are plain, in sentence case, and say what to do. No model names outside Languages, no jargon.
 

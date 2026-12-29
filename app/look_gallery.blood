@@ -61,19 +61,15 @@ priv fn settings(mut v: ui.View<Msg>, open: bool) {
                 app.select(mut v, "pick", "Play English through", ["Headphones"], .Some(0u64), .None, .Click, |at| .Pick { at })
             }
             app.divider(mut v)
-            app.row(mut v, "near", .SpeakerOff, "Pause while the preacher is silent", "A loudspeaker near the microphone is heard by it, so use headphones.") { mut v =>
-                app.switch(mut v, "on", "Pause while the preacher is silent", false, .Click)
-            }
+            app.switch_row(mut v, "near", .SpeakerOff, "Pause while the preacher is silent", "A loudspeaker near the microphone is heard by it, so use headphones.", .Info, false, .Click)
             app.divider(mut v)
-            app.row(mut v, "keep", .History, "Keep a copy of every service", "Saved on this computer only") { mut v =>
-                app.switch(mut v, "on", "Keep a copy of every service", true, .Click)
-            }
+            app.switch_row(mut v, "keep", .History, "Keep a copy of every service", "Saved on this computer only", .Info, true, .Click)
         }
     }
 }
 
 priv fn live(mut v: ui.View<Msg>) {
-    app.page_header(mut v, "Live") { mut v => app.large_button(mut v, "stop", .Stop, "Stop", .Danger, .Click) }
+    app.page_header(mut v, "Live") { mut v => app.action_button(mut v, "stop", .Stop, "Stop", .Danger, .Click) }
     app.page_body(mut v) { mut v =>
         app.notice(mut v, "quiet", .Warning, "The preacher is hard to hear", "Move the microphone closer or turn it up at the mixer.", .None)
         app.card(mut v, "now") { mut v =>
@@ -83,9 +79,7 @@ priv fn live(mut v: ui.View<Msg>) {
             app.divider(mut v)
             app.row(mut v, "delay", .History, "Delay", "") { mut v => app.short(mut v, "ms", "3 seconds", .Body) }
             app.divider(mut v)
-            app.row(mut v, "sound", .Speaker, "English sound", "People with headphones hear the English") { mut v =>
-                app.large_switch(mut v, "on", "English sound", true, .Click)
-            }
+            app.switch_row(mut v, "sound", .Speaker, "English sound", "People with headphones hear the English", .Info, true, .Click)
         }
         app.section_title(mut v, "What is being said")
         app.card(mut v, "said") { mut v =>
@@ -106,7 +100,7 @@ priv fn line(mut v: ui.View<Msg>, at: u64, russian: str, english: str) {
 }
 
 priv fn parts(mut v: ui.View<Msg>) {
-    app.page_header(mut v, "Every part") { mut v => app.large_button(mut v, "start", .Play, "Start", .Primary, .Click) }
+    app.page_header(mut v, "Every part") { mut v => app.action_button(mut v, "start", .Play, "Start", .Primary, .Click) }
     app.page_body(mut v) { mut v =>
         app.notice(mut v, "info", .Info, "Getting ready", "Loading the translator. This takes about a minute.", .None)
         app.notice(mut v, "warning", .Warning, "The microphone was unplugged", "Plug it back in and the service goes on by itself.", .None)
@@ -126,12 +120,9 @@ priv fn parts(mut v: ui.View<Msg>) {
                 app.icon_button(mut v, "trash", .Trash, "Delete the service of 21 December", .Click)
             }
             app.divider(mut v)
-            app.row(mut v, "switches", .Speaker, "Switches", "Off and on, ordinary and large") { mut v =>
-                app.switch(mut v, "a", "First", false, .Click)
-                app.switch(mut v, "b", "Second", true, .Click)
-                app.large_switch(mut v, "c", "Third", false, .Click)
-                app.large_switch(mut v, "d", "Fourth", true, .Click)
-            }
+            app.switch_row(mut v, "off", .SpeakerOff, "Switched off", "", .Info, false, .Click)
+            app.divider(mut v)
+            app.switch_row(mut v, "on", .Speaker, "Switched on", "", .Info, true, .Click)
         }
         app.section_title(mut v, "Fields and levels")
         app.card(mut v, "fields") { mut v =>

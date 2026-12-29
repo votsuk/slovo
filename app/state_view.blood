@@ -105,7 +105,7 @@ pub fn State.can_start(s: State) -> bool {
 
 pub fn State.is_stoppable(s: State) -> bool { s.phase is .Loading | .Live }
 
-/// The words on the large button. It sends `Msg.Stop` when `is_stoppable`, `Msg.Start` otherwise.
+/// The words on the button in the header. It sends `Msg.Stop` when `is_stoppable`, `Msg.Start` otherwise.
 pub fn State.button_text(s: State) -> str {
     match s.phase {
         .Ready => "Start"
@@ -114,7 +114,7 @@ pub fn State.button_text(s: State) -> str {
     }
 }
 
-/// The one line that must be readable from a few steps away, so it says the worst there is.
+/// The one line in the header. When several things are wrong, it says the worst.
 pub fn State.status(s: State) -> (str, Tone) {
     match s.phase {
         .Ready => if s.can_start() { ("Ready to start", .Good) } else if s.models.is_none() || s.inputs.is_none() || !s.converting.is_empty() { ("Getting ready…", .Info) } else { ("Not ready", .Warning) }

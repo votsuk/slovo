@@ -69,7 +69,7 @@ pub fn nav_item<Msg>(mut v: ui.View<Msg>, name: str, icon: Icon, selected: bool,
     }
 }
 
-/// The screen's name, with room for its one large action on the right.
+/// The screen's name, with room for its one action on the right.
 pub fn page_header<Msg>(mut v: ui.View<Msg>, title: str, action: |mut ui.View<Msg>| -> ()) {
     v.row("header", ui.Box { h: .Fixed { pt: HEADER_HEIGHT }, justify: .Center, pad: ui.Insets.xy(SPACE, 0.0) }) { mut v =>
         v.row("line", ui.Box { h: .Fill, max_w: COLUMN_WIDTH, gap: SPACE, align: .Center }) { mut v =>
@@ -127,22 +127,41 @@ pub fn row<Msg>(mut v: ui.View<Msg>, key: str, icon: Icon, title: str, second: s
 
 /// A `row` whose second line has the colour of what it says, when something is wrong.
 pub fn alarm_row<Msg>(mut v: ui.View<Msg>, key: str, icon: Icon, title: str, second: str, tone: Tone, control: |mut ui.View<Msg>| -> ()) {
-    let tall = second != ""
-    let box = ui.Box {
-        min_h: if tall { TALL_ROW_HEIGHT } else { ROW_HEIGHT }
+    v.row(key, row_box(second)) { mut v =>
+        row_words(mut v, icon, title, second, tone)
+        control(mut v)
+    }
+}
+
+/// An `alarm_row` that is on or off. Clicking anywhere on it flips the switch, which is too small to
+/// be hit without looking. A screen reader reads both lines as the name of the switch, because it may
+/// skip what is inside one.
+pub fn switch_row<Msg>(mut v: ui.View<Msg>, key: str, icon: Icon, title: str, second: str, tone: Tone, on: bool, move msg: Msg) {
+    v.row(key, row_box(second)) { mut v =>
+        press(mut v, if second == "" { title.clone() } else { "$title. $second" }, move msg)
+        v.describe_switch(on)
+        row_words(mut v, icon, title, second, tone)
+        v.decorative()
+        switch(mut v, "on", on)
+    }
+}
+
+priv fn row_box(second: str) -> ui.Box {
+    ui.Box {
+        min_h: if second != "" { TALL_ROW_HEIGHT } else { ROW_HEIGHT }
         gap: SPACE_MEDIUM, align: .Center
         pad: ui.Insets.xy(SPACE, SPACE_SMALL)
     }
-    v.row(key, box) { mut v =>
-        app.icon(mut v, "icon", icon, ICON_SIZE, DIM)
-        v.col("words", ui.Box { gap: 5.0 }) { mut v =>
-            words(mut v, "title", title, .Body)
-            if tall {
-                let ink = if tone is .Warning | .Danger { tone.ink() } else { MUTED }
-                v.text_box("second", second, .Fill, .Hug, v.style(ui.Style { color: .Some(ink), ..Voice.Note.style() }))
-            }
+}
+
+priv fn row_words<Msg>(mut v: ui.View<Msg>, icon: Icon, title: str, second: str, tone: Tone) {
+    app.icon(mut v, "icon", icon, ICON_SIZE, DIM)
+    v.col("words", ui.Box { gap: 5.0 }) { mut v =>
+        words(mut v, "title", title, .Body)
+        if second != "" {
+            let ink = if tone is .Warning | .Danger { tone.ink() } else { MUTED }
+            v.text_box("second", second, .Fill, .Hug, v.style(ui.Style { color: .Some(ink), ..Voice.Note.style() }))
         }
-        control(mut v)
     }
 }
 

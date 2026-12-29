@@ -42,7 +42,6 @@ pub const SPACE_MEDIUM: f32 = 12.0
 pub const SPACE: f32 = 16.0
 pub const SPACE_LARGE: f32 = 24.0
 
-pub const SIZE_STATUS: f32 = 20.0
 pub const SIZE_TITLE: f32 = 18.0
 pub const SIZE_LARGE: f32 = 14.0
 pub const SIZE_BODY: f32 = 13.0
@@ -66,9 +65,7 @@ pub fn fonts(folder: str) -> ui.app.FontSet {
 /// What a line of text is for, which decides its size, weight and colour.
 @derive(Copy, Eq)
 pub enum Voice {
-    /// To be read from a few steps away.
-    Status
-    /// The name of the screen, or the loudness in a word.
+    /// The name of the screen.
     Title
     /// The English a listener hears.
     Large
@@ -81,7 +78,6 @@ pub enum Voice {
 
 fn Voice.style(voice: Voice) -> ui.Style {
     let (size, face, ink) = match voice {
-        .Status => (SIZE_STATUS, FACE_STRONG, TEXT)
         .Title => (SIZE_TITLE, FACE_STRONG, TEXT)
         .Large => (SIZE_LARGE, FACE_MEDIUM, TEXT)
         .Body => (SIZE_BODY, FACE_MEDIUM, TEXT)

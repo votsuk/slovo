@@ -67,7 +67,7 @@ priv fn second() -> Vec<Step> {
     .Click("Audio, button"), .Click("Choose a file"), .Click("Live, button"), .Click("Start, button"), .Phrases(2), .Click("Stop, button"), .Picture("9-stopping"), .IsReady,
     .Click("History, button"), .PastServices(2), .Picture("10-history"),
     .Click("Audio, button"), .Click("Play English through, button"), .Click("System default, button"),
-    .Click("Live, button"), .Click("English sound, switch"), .IsMuted, .Click("Start, button"), .HasEnded, .Picture("11-ended"), .Close,
+    .Click("Live, button"), .Click("English sound. On, switch"), .IsMuted, .Click("Start, button"), .HasEnded, .Picture("11-ended"), .Close,
     ]
 }
 

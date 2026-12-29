@@ -10,7 +10,7 @@ priv const SCREENS: [(Screen, str, Icon); 5] = [
 /// when one of them is gone.
 priv const MOST_STRIPS: u64 = 2
 priv const TIME_WIDTH: f32 = 52.0
-priv const DOT: f32 = 10.0
+priv const DOT: f32 = 8.0
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     window(mut v) { mut v =>
@@ -46,13 +46,13 @@ priv fn live_page(s: State, mut v: ui.View<Msg>) {
         v.row("status", ui.Box { w: .Hug, gap: SPACE_SMALL, align: .Center }) { mut v =>
             v.rect("dot", ui.Box { w: .Fixed { pt: DOT }, h: .Fixed { pt: DOT }, style: v.style(ui.Style { radius: DOT / 2.0, bg: .Some(tone.ink()) }) })
             v.decorative()
-            alarm(mut v, "text", status, .Status, tone)
+            alarm(mut v, "text", status, .Body, tone)
             v.describe_live_polite()
         }
         if s.is_stoppable() {
-            large_button(mut v, "stop", .Stop, s.button_text(), .Danger, .Stop)
+            action_button(mut v, "stop", .Stop, s.button_text(), .Danger, .Stop)
         } else if s.can_start() {
-            large_button(mut v, "start", .Play, s.button_text(), .Primary, .Start)
+            action_button(mut v, "start", .Play, s.button_text(), .Primary, .Start)
         }
     }
     page_still(mut v) { mut v =>
@@ -65,8 +65,11 @@ priv fn live_page(s: State, mut v: ui.View<Msg>) {
             row(mut v, "delay", .History, "Delay", "") { mut v => short(mut v, "text", s.delay_text(), .Body) }
             divider(mut v)
             let (text, tone) = s.english_text()
-            alarm_row(mut v, "english", if tone is .Some(_) { .SpeakerOff } else { .Speaker }, "English sound", text, tone ?? .Info) { mut v =>
-                if s.settings.output.is_some() { large_switch(mut v, "on", "English sound", !s.muted, .Mute(!s.muted)) }
+            let icon: Icon = if tone is .Some(_) { .SpeakerOff } else { .Speaker }
+            if s.settings.output.is_some() {
+                switch_row(mut v, "english", icon, "English sound", text, tone ?? .Info, !s.muted, .Mute(!s.muted))
+            } else {
+                alarm_row(mut v, "english", icon, "English sound", text, tone ?? .Info) { mut _v => }
             }
             divider(mut v)
             row(mut v, "time", .Live, "Time running", "") { mut v => short(mut v, "text", s.running_text(), .Body) }
