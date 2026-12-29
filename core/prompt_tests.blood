@@ -11,7 +11,6 @@ test "the whole prompt is the wording that won the comparison" {
     ]
     let chat = messages("Цель общего пения.", previous, terms)
     assert chat.len() == 1
-    assert chat[0].role == .User
     assert chat[0].content == "[Background Information]\nA live Russian Christian sermon. The speaker has just said:\nOne.\nI will begin to sing with the spirit, and I will begin to sing with the mind.\n\nReference the following translations:\nобщее пение translates to congregational singing\nединодушно translates to with one accord\n\nPlease translate the following text into English, taking the provided background information into consideration. Only output the translated result without any additional explanation.\n\n[Source Text]\nЦель общего пения."
 }
 

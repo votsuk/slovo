@@ -29,7 +29,7 @@ pub linear struct Translator {
 /// A `core.Message` as the server spells it.
 @derive(std.Json)
 priv struct WireMessage {
-    role: str
+    role: str = "user"
     content: str
 }
 
@@ -139,13 +139,7 @@ needs { std.sys.Net, std.sys.Clock } fails { Error } {
     }
 }
 
-priv fn wire(m: core.Message) -> WireMessage {
-    let role = match m.role {
-        .User => "user"
-        .Assistant => "assistant"
-    }
-    WireMessage { role, content: m.content.clone() }
-}
+priv fn wire(m: core.Message) -> WireMessage { WireMessage { content: m.content.clone() } }
 
 priv fn translation(body: str) -> str fails { std.json.Bad, Error } {
     let choice = std.json.Cursor.new(body).field("choices")?.index(0)?

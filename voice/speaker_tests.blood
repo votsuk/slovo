@@ -31,27 +31,26 @@ test "the real model speaks references, in the chosen voice, and explains every 
         let s = Speaker.open(model, DEFAULT_VOICE)?
         defer s.close()
         let spoken = s.speak("Read Colossians 3:16 and Romans 15:5.")?
-        for x in spoken.samples { assert std.f32.is_finite(x) }
-        let peak = loudest(spoken.samples)
+        for x in spoken { assert std.f32.is_finite(x) }
+        let peak = loudest(spoken)
         assert peak > 0.1 && peak <= 1.0
         // The last 0.1 s is silent, so no word ending was cut, and there is no more than that.
-        let n = spoken.samples.len()
-        assert loudest(spoken.samples[n - 2400..]) < 0.01
-        assert loudest(spoken.samples[n - 4800..]) > 0.001
-        assert spoken.first_audio_ms > 0.0 && spoken.first_audio_ms <= spoken.total_ms
+        let n = spoken.len()
+        assert loudest(spoken[n - 2400..]) < 0.01
+        assert loudest(spoken[n - 4800..]) > 0.001
 
         // The numbers take time to say, so they were not skipped.
         let names = s.speak("Read Colossians and Romans.")?
-        assert spoken.samples.len() > names.samples.len() + SAMPLE_RATE.to_u64()
+        assert spoken.len() > names.len() + SAMPLE_RATE.to_u64()
 
         // A refusal leaves no trace: the next phrase is the same as before it, sample for sample.
         assert refusal(mut s, "").contains("empty")
         assert refusal(mut s, "Amen\0").contains("NUL")
-        assert s.speak("Read Colossians 3:16 and Romans 15:5.")?.samples == spoken.samples
+        assert s.speak("Read Colossians 3:16 and Romans 15:5.")? == spoken
 
         let other = Speaker.open(model, "Hadley")?
         defer other.close()
-        assert other.speak("Read Colossians and Romans.")?.samples != names.samples
+        assert other.speak("Read Colossians and Romans.")? != names
     }
 }
 

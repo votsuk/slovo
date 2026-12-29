@@ -61,7 +61,6 @@ typedef struct {
     ma_linear_resampler to_heard_rate;
     uint32_t channel;             // from 0
     atomic_flag moving_oldest;    // held by whoever is moving the oldest end of the ring
-    _Atomic uint64_t dropped;
 } Microphone;
 
 typedef struct {
@@ -196,9 +195,8 @@ static void keep(Microphone *m, const float *heard, uint32_t n) {
     if (n > room && !atomic_flag_test_and_set_explicit(&m->moving_oldest, memory_order_acquire)) {
         ma_pcm_rb_seek_read(ring, n - room);
         atomic_flag_clear_explicit(&m->moving_oldest, memory_order_release);
-        atomic_fetch_add(&m->dropped, n - room);
     }
-    atomic_fetch_add(&m->dropped, n - put(ring, heard, n));
+    put(ring, heard, n);
 }
 
 static void on_heard(ma_device *device, void *unused, const void *input, ma_uint32 frames) {
@@ -280,10 +278,6 @@ void sound_microphone_read(void *handle, float *out, size_t n) {
     while (atomic_flag_test_and_set_explicit(&m->moving_oldest, memory_order_acquire)) {}
     take(&m->line.ring, out, (uint32_t)n);
     atomic_flag_clear_explicit(&m->moving_oldest, memory_order_release);
-}
-
-uint64_t sound_microphone_dropped(void *handle) {
-    return atomic_load(&((Microphone *)handle)->dropped);
 }
 
 // --- Loudspeaker

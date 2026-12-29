@@ -30,6 +30,8 @@ priv fn u32_at(b: [u8], at: u64) -> u64 {
     b[at].to_u64() | (b[at + 1].to_u64() << 8) | (b[at + 2].to_u64() << 16) | (b[at + 3].to_u64() << 24)
 }
 
+priv fn ms_since(began: u64) -> f64 { (std.perf.now_ns() - began).to_f64() / 1000000.0 }
+
 priv fn text_of(words: [Word]) -> str { std.text.join([w.text.clone() for w in words], " ") }
 
 test "every word has its time" {
@@ -62,14 +64,17 @@ test "writes down the same words as transcribe-cli" {
         defer l.close()
         std.sys.Stdio.eprintln("open: ${ms_since(began)} ms")
         for name in ["cold", "warm"] {
+            began = std.perf.now_ns()
             let short = text_of(l.transcribe(clip[0..5 * RATE])?)
-            std.sys.Stdio.eprintln("5 s $name: ${l.last_ms()} ms")
+            std.sys.Stdio.eprintln("5 s $name: ${ms_since(began)} ms")
             assert short == "Некоторыми — это единство всей Церкви."
+            began = std.perf.now_ns()
             let long = text_of(l.transcribe(clip[5 * RATE..17 * RATE])?)
-            std.sys.Stdio.eprintln("12 s $name: ${l.last_ms()} ms")
+            std.sys.Stdio.eprintln("12 s $name: ${ms_since(began)} ms")
             assert long == "Бог же терпения да и утешение дарует вам быть в единомыслии между собою по учению Христа Иисуса, дабы вы единодушно едиными устами славили Бо"
+            began = std.perf.now_ns()
             let longest = text_of(l.transcribe(clip[20 * RATE..45 * RATE])?)
-            std.sys.Stdio.eprintln("25 s $name: ${l.last_ms()} ms")
+            std.sys.Stdio.eprintln("25 s $name: ${ms_since(began)} ms")
             assert longest == "Дабы вы единодушно едиными устами — это то, что хочет Бог от нас, когда человек поёт. Знаете, что происходит вообще, как хор называется? Что такое хор? Если вы учебник откроете там по"
         }
     }
@@ -91,8 +96,10 @@ test "voice does not depend on how the audio is split or on transcribing in betw
         let from: u64 = 300
         while from < clip.len() {
             let to = std.num.min(from + 700, clip.len())
-            got.append_copy(live.voice(clip[from..to])?)
-            slowest = std.num.max(slowest, live.last_ms())
+            let began = std.perf.now_ns()
+            let fresh = live.voice(clip[from..to])?
+            slowest = std.num.max(slowest, ms_since(began))
+            got.append_copy(fresh)
             if from == 300 + 700 * 500 { let _ = live.transcribe(clip[0..2 * RATE])? }
             from = to
         }

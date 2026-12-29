@@ -14,14 +14,6 @@ pub struct Error {
     pub reason: str
 }
 
-/// One spoken phrase: 24 kHz mono samples in [-1, 1], with about 0.12 s of silence after the last
-/// sound. Both times run from the call to `speak`.
-pub struct Spoken {
-    pub samples: Vec<f32>
-    pub first_audio_ms: f64
-    pub total_ms: f64
-}
-
 /// A loaded Phonon model speaking in one voice. Loading is slow, so keep one for the whole sermon.
 pub linear struct Speaker {
     priv handle: std.ffi.MutPtr<u8>
@@ -30,7 +22,7 @@ pub linear struct Speaker {
 /// The calls into `voice_shim.c`. Private, so other packages reach C only through `Speaker`.
 pub shareable extern service Native {
     priv fn open(dir: std.ffi.CStr, voice: std.ffi.CStr, mut error: [u8]) -> Option<std.ffi.MutPtr<u8>> = "sermon_voice_open"
-    priv fn speak(handle: std.ffi.MutPtr<u8>, text: std.ffi.CStr, mut first_audio_ms: f64, mut total_ms: f64, mut error: [u8]) -> i64 = "sermon_voice_speak"
+    priv fn speak(handle: std.ffi.MutPtr<u8>, text: std.ffi.CStr, mut error: [u8]) -> i64 = "sermon_voice_speak"
     priv fn take(handle: std.ffi.MutPtr<u8>, mut out: [f32]) = "sermon_voice_take"
     priv fn close(handle: std.ffi.MutPtr<u8>) = "sermon_voice_close"
 }
@@ -48,20 +40,19 @@ pub fn Speaker.open(model_dir: str, voice: str) -> Speaker needs { Native } fail
     }
 }
 
-/// Speaks `text` and returns when all of it is ready. The same text always gives the same audio.
-pub fn Speaker.speak(mut s: Speaker, text: str) -> Spoken needs { Native } fails { Error } {
+/// Speaks `text` and returns when all of it is ready: 24 kHz mono samples in [-1, 1], with about
+/// 0.12 s of silence after the last sound. The same text always gives the same audio.
+pub fn Speaker.speak(mut s: Speaker, text: str) -> Vec<f32> needs { Native } fails { Error } {
     let error: Vec<u8> = Vec.filled(512, 0)
-    let first_audio_ms: f64 = 0.0
-    let total_ms: f64 = 0.0
     let count = provide { std.mem.Arena } {
-        Native.speak(s.handle, c_text(text)?, mut first_audio_ms, mut total_ms, mut error.items.slice_mut(0, 512))
+        Native.speak(s.handle, c_text(text)?, mut error.items.slice_mut(0, 512))
     }
     if count < 0 { fail Error { reason: reason_in(error) } }
     let n = count.to_u64()
     let samples: Vec<f32> = Vec.filled(n, 0.0)
     if n > 0 { Native.take(s.handle, mut samples.items.slice_mut(0, n)) }
     samples.truncate(spoken_len(samples))
-    Spoken { samples, first_audio_ms, total_ms }
+    samples
 }
 
 /// 10 ms at 24 kHz.

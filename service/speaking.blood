@@ -63,7 +63,7 @@ needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs } fails { voice.Error, 
         }
         if phrase.silence.is_none() {
             match move try speaker.speak(phrase.english) {
-                .Ok(spoken) => { samples = spoken.samples.clone() }
+                .Ok(spoken) => { samples = spoken }
                 .Err(e) => { phrase.silence = .Some(.Broken("speech failed: ${e.reason}")) }
             }
         }
@@ -97,7 +97,7 @@ needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs } fails { voice.Error, 
 pub fn sample(models_folder: str, voice_name: str, text: str) -> Vec<f32> needs { voice.Native } fails { voice.Error } {
     let speaker = voice.Speaker.open("$models_folder/${phonon()}", voice_name)?
     defer speaker.close()
-    speaker.speak(text)?.samples.clone()
+    speaker.speak(text)?
 }
 
 /// Every phrase ends here, so here it shows whether they get through, whichever stage failed.

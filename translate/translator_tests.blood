@@ -27,9 +27,9 @@ test "only a finished answer becomes a translation" {
     assert cut == "cut off"
 }
 
-test "roles are spelled the way the server knows them" {
-    let chat = [core.Message { role: .User, content: "Мир \"вам\"" }, core.Message { role: .Assistant, content: "Peace" }]
-    assert std.json.encode([wire(m) for m in chat]) == r#"[{"role":"user","content":"Мир \"вам\""},{"role":"assistant","content":"Peace"}]"#
+test "a message goes out as the user's, with its quotes and line breaks escaped" {
+    let chat = [core.Message { content: "Мир \"вам\"\nАминь" }]
+    assert std.json.encode([wire(m) for m in chat]) == r#"[{"role":"user","content":"Мир \"вам\"\nАминь"}]"#
 }
 
 test "the server starts, translates, survives a timeout and never outlives us" {
@@ -113,11 +113,11 @@ needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } 
 }
 
 priv fn user(russian: str) -> Vec<core.Message> {
-    [core.Message { role: .User, content: "Translate the following text into English. Only output the translated result without any additional explanation.\n\n$russian" }]
+    [core.Message { content: "Translate the following text into English. Only output the translated result without any additional explanation.\n\n$russian" }]
 }
 
 priv fn long_job() -> Vec<core.Message> {
-    [core.Message { role: .User, content: "Count from 1 to 1000 in words, one number per line." }]
+    [core.Message { content: "Count from 1 to 1000 in words, one number per line." }]
 }
 
 priv fn answer(mut t: Translator, messages: Vec<core.Message>, limit_ms: u64, max_tokens: u64) -> str needs { std.sys.Net, std.sys.Clock } {

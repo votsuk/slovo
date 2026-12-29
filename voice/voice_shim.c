@@ -69,13 +69,12 @@ void *sermon_voice_open(const char *dir, const char *voice, char *error, size_t 
 }
 
 // Returns how many samples are ready for sermon_voice_take, or -1.
-int64_t sermon_voice_speak(void *handle, const char *text, double *first_audio_ms, double *total_ms,
-                           char *error, size_t error_size) {
+int64_t sermon_voice_speak(void *handle, const char *text, char *error, size_t error_size) {
     Speaker *s = handle;
-    PttsResult result;
+    PttsResult unused; // ptts_speak always writes it
     s->len = 0;
     s->out_of_memory = false;
-    if (!ptts_speak(s->phonon, text, collect, s, &result)) {
+    if (!ptts_speak(s->phonon, text, collect, s, &unused)) {
         explain(error, error_size, ptts_last_error(s->phonon));
         return -1;
     }
@@ -83,8 +82,6 @@ int64_t sermon_voice_speak(void *handle, const char *text, double *first_audio_m
         explain(error, error_size, "out of memory");
         return -1;
     }
-    *first_audio_ms = result.ttfa_ms;
-    *total_ms = result.total_ms;
     return (int64_t)s->len;
 }
 

@@ -67,7 +67,7 @@ Delay for a listener is `play_start_ms - spoken_start_ms`. Also report `play_sta
 ### voice
 
     Speaker.open(model_dir: str, voice: str) -> Speaker
-    Speaker.speak(mut s, text: str) -> Spoken { samples: Vec<f32>, first_audio_ms: f64, total_ms: f64 }  // 24 kHz mono, 0.12 s of silence at the end
+    Speaker.speak(mut s, text: str) -> Vec<f32>             // 24 kHz mono, 0.12 s of silence at the end
     Speaker.close(move s)
 
 ### service

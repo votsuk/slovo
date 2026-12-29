@@ -38,7 +38,6 @@ pub const FRAME: u64 = 512
 /// Both loaded models and the running state of voice detection. Use it from one thread at a time.
 pub linear struct Listener {
     priv handle: std.ffi.MutPtr<u8>
-    priv last_ms: f64
 }
 
 /// Loads both models. Slow, so open one listener before the sermon and keep it.
@@ -48,7 +47,7 @@ pub fn Listener.open(vad_model: str, speech_model: str) -> Listener needs { Nati
         let vad = std.ffi.CStr.from_str(vad_model) catch { _ => fail Error { message: "bad path: $vad_model" } }
         let words = std.ffi.CStr.from_str(speech_model) catch { _ => fail Error { message: "bad path: $speech_model" } }
         let .Some(handle) = Native.open(vad, words, mut error) else { fail engine_error(error) }
-        Listener { handle, last_ms: 0.0 }
+        Listener { handle }
     }
 }
 
@@ -56,10 +55,8 @@ pub fn Listener.open(vad_model: str, speech_model: str) -> Listener needs { Nati
 /// probability per completed frame of `FRAME` samples. An incomplete frame waits for the next call.
 pub fn Listener.voice(mut l: Listener, samples: [f32]) -> Vec<f32> needs { Native } fails { Error } {
     let error: [u8; 512] = [0; 512]
-    let began = std.perf.now_ns()
     let probabilities: Vec<f32> = Vec.filled(samples.len() / FRAME + 1, 0.0)
     let count = Native.voice(l.handle, samples, mut probabilities, mut error)
-    l.last_ms = ms_since(began)
     if count < 0 { fail engine_error(error) }
     probabilities.truncate(count.to_u64())
     probabilities
@@ -69,9 +66,7 @@ pub fn Listener.voice(mut l: Listener, samples: [f32]) -> Vec<f32> needs { Nativ
 /// Audio without words gives none. Does not disturb voice detection.
 pub fn Listener.transcribe(mut l: Listener, samples: [f32]) -> Vec<Word> needs { Native } fails { Error } {
     let error: [u8; 512] = [0; 512]
-    let began = std.perf.now_ns()
     let length = Native.transcribe(l.handle, samples, mut error)
-    l.last_ms = ms_since(began)
     if length < 0 { fail engine_error(error) }
     let bytes: Vec<u8> = Vec.filled(length.to_u64(), 0)
     // A word takes at least one byte and one space.
@@ -87,16 +82,11 @@ pub fn Listener.transcribe(mut l: Listener, samples: [f32]) -> Vec<Word> needs {
     words
 }
 
-/// How long the last `voice` or `transcribe` call took, in milliseconds.
-pub fn Listener.last_ms(l: Listener) -> f64 { l.last_ms }
-
 /// Frees both models.
 pub fn Listener.close(move l: Listener) needs { Native } {
-    let Listener { handle, .. } = move l
+    let Listener { handle } = move l
     Native.close(handle)
 }
-
-priv fn ms_since(began: u64) -> f64 { (std.perf.now_ns() - began).to_f64() / 1000000.0 }
 
 priv fn engine_error(message: [u8]) -> Error {
     let end: u64 = 0

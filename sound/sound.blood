@@ -55,7 +55,6 @@ pub shareable extern service Native {
 
     priv fn microphone_open(how: u32, id: std.ffi.CStr, channel: u64, channels: u32, rate: u32, mut error: [u8]) -> Option<std.ffi.MutPtr<u8>> = "sound_microphone_open"
     priv fn microphone_read(microphone: std.ffi.MutPtr<u8>, mut out: [f32]) = "sound_microphone_read"
-    priv fn microphone_dropped(microphone: std.ffi.MutPtr<u8>) -> u64 = "sound_microphone_dropped"
     priv fn microphone_close(microphone: std.ffi.MutPtr<u8>) = "sound_microphone_close"
 
     priv fn loudspeaker_open(how: u32, id: std.ffi.CStr, mut error: [u8]) -> Option<std.ffi.MutPtr<u8>> = "sound_loudspeaker_open"
@@ -134,11 +133,6 @@ pub fn Microphone.read(mut m: Microphone, mut into: Vec<f32>) needs { Native } {
     let fresh: Vec<f32> = Vec.filled(n, 0.0)
     Native.microphone_read(m.handle, mut fresh.items.slice_mut(0, n))
     into.append_copy(fresh)
-}
-
-/// How much sound was dropped because nobody read it in time.
-pub fn Microphone.dropped_ms(m: Microphone) -> u64 needs { Native } {
-    Native.microphone_dropped(m.handle) * 1000 / HEARD_RATE.to_u64()
 }
 
 /// Whether the device was unplugged or has stopped, or the system default is now another one.

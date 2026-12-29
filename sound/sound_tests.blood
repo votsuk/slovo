@@ -62,7 +62,8 @@ priv fn through_channel_17(rate: u32, one: [f32]) -> Vec<f32> needs { Native, Sy
         at = end
         size = size * 7 % 1201 + 1
     }
-    assert m.dropped_ms() == 0
+    // Nothing was lost on the way.
+    assert near(heard.len().to_f64(), one.len().to_f64() * 16000.0 / rate.to_f64(), 2.0)
     heard
 }
 
@@ -71,7 +72,6 @@ test "one channel of 32 keeps its pitch and level at every sample rate, without 
         for rate in [8000u32, 16000u32, 24000u32, 44100u32, 48000u32, 96000u32] {
             let tone = [0.5 * sine(1000.0, rate, i) for i in 0..rate.to_u64() / 2]
             let heard = through_channel_17(rate, tone)?
-            assert near(heard.len().to_f64(), 8000.0, 2.0)
             let steady: view [f32] = heard[1600..6400]
             assert near(level(steady, 1000.0), 0.5, 0.02)
             assert level(steady, 3000.0) < 0.002
@@ -109,7 +109,7 @@ test "sound between two silences starts and ends clean" {
     }
 }
 
-test "a slow reader loses the oldest sound, and it is counted" {
+test "a slow reader loses the oldest sound and keeps the newest" {
     provide { Native, System } {
         let m = open_microphone(BY_HAND, "", 1, 1, HEARD_RATE)?
         defer m.close()
@@ -121,7 +121,6 @@ test "a slow reader loses the oldest sound, and it is counted" {
         assert heard[0] == -1.0
         // The conversion holds back one sample.
         assert heard[1..] == ramp[15999..31 * 16000 - 1]
-        assert m.dropped_ms() == 1000
 
         m.read(mut heard)
         assert heard.len() == 1 + 30 * 16000
@@ -129,7 +128,6 @@ test "a slow reader loses the oldest sound, and it is counted" {
         heard.clear()
         m.read(mut heard)
         assert heard[1..] == ramp[0..99]
-        assert m.dropped_ms() == 1000
     }
 }
 

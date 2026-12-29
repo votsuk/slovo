@@ -8,16 +8,9 @@ pub struct Pair {
     pub english: str
 }
 
-@derive(Copy, Eq, Show)
-pub enum Role {
-    User
-    Assistant
-}
-
-/// One chat message.
+/// One chat message from the user.
 @derive(Eq, Show)
 pub struct Message {
-    pub role: Role
     pub content: str
 }
 
@@ -43,5 +36,5 @@ pub fn messages(russian_text: str, previous: [Pair], terms: [Term]) -> Vec<Messa
     }
     text.push("\n\nPlease translate the following text into English, taking the provided background information into consideration. Only output the translated result without any additional explanation.\n\n[Source Text]\n")
     text.push(russian_text)
-    [Message { role: .User, content: text }]
+    [Message { content: text }]
 }
