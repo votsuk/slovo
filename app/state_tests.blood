@@ -704,13 +704,17 @@ test "no order of clicks and events reaches an impossible state" (seed: u64, mut
 
 test "three hours of phrases cost no more at the end than at the start" {
     let s = live()?
-    for i in 0..4000 {
+    // What one more phrase and one look take after 100 phrases, and after 4000.
+    let costs: Vec<u64> = []
+    for i in 0..4001 {
+        let before = std.perf.heap_bytes()
         let _ = event(mut s, phrase(i * 2700, 9000, ""))
+        if i == 100 || i == 4000 {
+            let _ = look_at(s)
+            costs.push(std.perf.heap_bytes() - before)
+        }
     }
-    let before = std.perf.heap_bytes()
-    let _ = event(mut s, phrase(10_800_000, 9000, ""))
-    let _ = look_at(s)
-    assert s.transcript.len() == 4001 && std.perf.heap_bytes() - before < 200_000
+    assert s.transcript.len() == 4001 && costs[1] < costs[0] + 10_000
 }
 
 test "a recording that cannot be played is converted first, and the last choice wins" {
