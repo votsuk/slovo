@@ -19,7 +19,7 @@ case $package in
         ;;
 esac
 /usr/lib/slovo/Helpers/llama-server --version
-for file in /usr/share/applications/slovo.desktop /usr/share/icons/hicolor/256x256/apps/slovo.png; do [ -s $file ]; done
+for file in /usr/share/applications/slovo.desktop /usr/share/icons/hicolor/256x256/apps/slovo.png /usr/lib/slovo/Resources/bibles/kjv.txt; do [ -s $file ]; done
 
 export DISPLAY=:9
 Xvfb $DISPLAY -screen 0 1280x900x24 2> /dev/null &

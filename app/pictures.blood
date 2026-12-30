@@ -33,6 +33,7 @@ pub enum Scene {
     AllModels
     SpeechModels
     AllSpeechModels
+    Bibles
     ModelsComing
     ModelFailed
     Vocabulary
@@ -125,9 +126,9 @@ pub fn state(scene: Scene, said: [app.Line]) -> app.State {
         }
         .Languages | .VoiceMenu => send(mut s, .Show(.Languages))
         .FirstModels => send(mut s, .Show(.Languages))
-        .TranslationModels | .AllModels | .SpeechModels | .AllSpeechModels | .ModelFailed => {
+        .TranslationModels | .AllModels | .SpeechModels | .AllSpeechModels | .Bibles | .ModelFailed => {
             send(mut s, .Show(.Languages))
-            send(mut s, .OpenModels(if scene is .SpeechModels | .AllSpeechModels { .Speech } else { .Translation }))
+            send(mut s, .OpenModels(match scene { .SpeechModels | .AllSpeechModels => .Speech, .Bibles => .Bible, _ => .Translation }))
             s.memory = 17_179_869_184
             if scene is .AllModels | .AllSpeechModels { send(mut s, .ShowAllModels(true)) }
             if scene is .ModelFailed {
@@ -198,7 +199,7 @@ priv fn listen(mut s: app.State, said: [app.Line], peak: f32) {
     for i in 0..said.len() {
         let l = said[i]
         tick(mut s, l.at_ms + 9000)
-        send(mut s, .Service(.Phrase { id: i, at_ms: l.at_ms, russian: l.russian.clone(), english: l.english.clone(), delay_ms: 6400, problem: if l.spoken { "" } else { "refused: TooLong" } }))
+        send(mut s, .Service(.Phrase { id: i, at_ms: l.at_ms, russian: l.russian.clone(), english: l.english.clone(), reference: l.reference.clone(), delay_ms: 6400, problem: if l.spoken { "" } else { "refused: TooLong" } }))
     }
     let from_ms: u64 = 600_000
     for i in 0..300 {

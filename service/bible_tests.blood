@@ -1,0 +1,44 @@
+/// The Bible that comes with the app, as tools/make-bibles.py made it.
+namespace service
+
+test "the King James Version is whole and stands in the right place" {
+    provide { std.sys.Host } {
+        let i = Installation { models: "", server: "", bible: .Some(KJV.clone()) }
+        let lines = std.text.lines(std.sys.Fs.read_text(i.bible_file() ?? "none")?)
+        let (verses, unknown): (u64, u64) = (0, 0)
+        let last = ""
+        let places = Map.new<str, str>()
+        for line in lines.slice(1, lines.len()) {
+            let parts = line.split("\t")
+            assert parts.len() == 4 && !parts[2].is_empty() && parts[1].is_empty() == parts[3].is_empty()
+            assert !line.contains("[") && !line.contains("¶")
+            if parts[0] == last { continue }
+            last = parts[0].clone()
+            verses += 1
+            if parts[1].is_empty() { unknown += 1 }
+            places.insert(parts[0].clone(), parts[1].clone())
+        }
+        assert verses == 31_169 && places.len() == verses && unknown == 6
+        for (russian, english) in [
+            ("GEN 1:1", "Genesis 1:1"), ("LEV 14:56", "Leviticus 14:57"), ("PSA 9:22", "Psalm 10:1"), ("PSA 22:1", "Psalm 23"),
+            ("PSA 50:3", "Psalm 51:1"), ("PSA 113:9", "Psalm 115:1"), ("PSA 147:1", "Psalm 147:12"), ("PRO 13:15", "Proverbs 13:14"),
+            ("ISA 64:1", "Isaiah 64:1"), ("ROM 14:24", "Romans 16:25"), ("2CO 13:13", "2 Corinthians 13:14"), ("REV 22:21", "Revelation 22:21"),
+        ] {
+            assert (places.lookup(russian) ?? "none") == english
+        }
+        let reader = core.Reader.new()
+        let said = reader.read(core.Bible.new(std.text.join(lines, "\n")), "Ибо так возлюбил Бог мир, что отдал Сына Своего Единородного")
+        assert said == [core.Piece.Verse { reference: "John 3:16", english: "For God so loved the world, that he gave his only begotten Son," }]
+    }
+}
+
+test "only a Bible that was chosen has to be there" {
+    provide { std.sys.MemFs } {
+        let i = Installation { models: "/models", server: "/server", bibles: "/app/bibles" }
+        assert i.bible_file().is_none()
+        i.bible = .Some(KJV.clone())
+        assert i.missing(voice.DEFAULT_VOICE).contains("/app/bibles/kjv.txt")
+        i.bible = .Some(WEB.clone())
+        assert i.missing(voice.DEFAULT_VOICE).contains("/models/web.txt")
+    }
+}

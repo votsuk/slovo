@@ -33,6 +33,8 @@ pub enum News {
 pub enum Silence {
     /// Coughs, music and the like: there was nothing to translate, so nothing went wrong.
     NoWords
+    /// The verse was spoken in whole clauses, so its English came with the phrase before.
+    SaidBefore
     /// On its way when the service was stopped.
     Stopped
     TooLate
@@ -53,6 +55,8 @@ pub struct Phrase {
     pub translating_ms: u64
     pub russian: str
     pub english: str = ""
+    /// Where in the Bible `english` is from, wholly or in part: "John 3:16, KJV".
+    pub reference: str = ""
     pub verdict: core.Verdict = .Empty
     pub retried: bool = false
     pub refused: str = ""
@@ -63,11 +67,15 @@ pub struct Phrase {
     pub silence: Option<Silence> = .None
 }
 
+/// The `problem` of a phrase that needed no English of its own.
+pub const SAID_BEFORE: str = "spoken with the phrase before"
+
 /// For the results and the log; "" for a phrase that was heard.
 pub fn Phrase.problem(p: Phrase) -> str {
     match p.silence {
         .None => ""
         .Some(.NoWords) => "no words"
+        .Some(.SaidBefore) => SAID_BEFORE.clone()
         .Some(.Stopped) => "stopped"
         .Some(.TooLate) => "too late"
         .Some(.NoLoudspeaker) => "no loudspeaker"

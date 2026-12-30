@@ -111,6 +111,7 @@ pub enum Msg {
     CancelDownload { id: str }
     UseModel { id: str }
     DeleteModel { id: str }
+    UseVerses { on: bool }
     AddTerm
     EditTerm { russian: str }
     TypeRussian { text: str }
@@ -187,6 +188,8 @@ pub struct Start {
     /// Models by their `service.Model.id`.
     pub translation: str
     pub speech: str
+    /// `.None`: verses are translated like everything else.
+    pub bible: Option<str>
     pub voice: str
     pub muted: bool
 }
@@ -422,6 +425,12 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
         .CancelDownload { id } => return s.cancel_download(id)
         .UseModel { id } => return s.use_model(id)
         .DeleteModel { id } => return s.delete_model(id)
+        .UseVerses { on } => {
+            if s.can_change_sound() && on != s.settings.speaks_verses {
+                s.settings.speaks_verses = on
+                return [.Save]
+            }
+        }
         .Show { screen } => {
             s.screen = screen
             s.picker = .None
@@ -652,11 +661,10 @@ priv fn State.hear_from_service(mut s: State, move event: service.Event) -> Vec<
             }
         }
         .Level { peak } => hear_level(mut s.ear, s.now_ms, peak)
-        .Phrase { at_ms, russian, english, delay_ms, problem, .. } => {
-            let spoken = problem.is_empty()
-            if spoken { s.got_through(at_ms, delay_ms) }
+        .Phrase { at_ms, russian, english, reference, delay_ms, problem, .. } => {
+            if problem.is_empty() { s.got_through(at_ms, delay_ms) }
             // Without words it was a cough or music.
-            if !russian.is_empty() { s.transcript.push(Line { at_ms, russian, english, spoken }) }
+            if !russian.is_empty() { s.transcript.push(Line { at_ms, russian, english, reference, spoken: was_heard(problem) }) }
         }
         .Trouble { about, .. } => s.report(trouble(about))
         .Solved { about } => s.problems.retain { p => p.origin != .Running(about) }
@@ -752,6 +760,7 @@ priv fn State.start(mut s: State) -> Vec<Ask> {
     asks.push(.Start(Start {
         folder: s.running.clone(), source, output_id, glossary: s.settings.terms.clone()
         translation: s.chosen(.Translation), speech: s.chosen(.Speech), voice: s.voice(), muted: s.muted
+        bible: if s.settings.speaks_verses { .Some(s.chosen(.Bible)) } else { .None }
     }))
     asks
 }
@@ -886,12 +895,12 @@ priv fn failure(what: Failure) -> Problem {
         .OpenDownload => ("The download page could not be opened.", "Try again.")
         .InstallUpdate => ("The new version could not be installed.", "Click Download and install it by hand.")
         .DownloadModel { why, .. } => match why {
-            .NoSpace => ("There is not enough room on the disk for this model.", "Free some space, then try again.")
+            .NoSpace => ("There is not enough room on the disk for this download.", "Free some space, then try again.")
             .NoConnection => ("The download stopped.", "Check the internet connection, then try again. It goes on where it stopped.")
             .Damaged => ("The download was damaged.", "Try again.")
-            .NotSaved => ("The model could not be saved.", "Restart Slovo, then try again.")
+            .NotSaved => ("The download could not be saved.", "Restart Slovo, then try again.")
         }
-        .TrashModel => ("This model could not be moved to the ${trash_name()}.", "Try again.")
+        .TrashModel => ("This could not be moved to the ${trash_name()}.", "Try again.")
     }
     Problem { origin: if what is .DownloadModel { .. } | .TrashModel { .Download } else { .App }, what: happened, advice }
 }

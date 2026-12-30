@@ -149,7 +149,8 @@ priv fn lines(said: [Line], from: u64, mut v: ui.View<Msg>) {
             v.row("time", ui.Box { w: .Fixed { pt: TIME_WIDTH } }) { mut v => words(mut v, "at", said[i].time_text(), .Note) }
             v.col("words", ui.Box { gap: SPACE_TIGHT }) { mut v =>
                 words(mut v, "russian", said[i].russian, .Muted)
-                words(mut v, "english", said[i].english_text(), if said[i].spoken { .Large } else { .Note })
+                words(mut v, "english", said[i].english_text(), if said[i].spoken && !said[i].english.is_empty() { .Large } else { .Note })
+                if said[i].spoken && !said[i].reference.is_empty() { words(mut v, "reference", said[i].reference, .Note) }
             }
         }
     }
@@ -202,8 +203,22 @@ priv fn languages_page(s: State, mut v: ui.View<Msg>) {
             divider(mut v)
             model_row(s, "hearing", .Audio, "Speech-to-text model", .Hearing, mut v)
         }
+        section_title(mut v, "Bible")
+        card(mut v, "bible") { mut v =>
+            if s.can_change_sound() {
+                switch_row(mut v, "verses", .Speaker, "Read verses from the Bible", VERSES_NOTE, .Info, s.settings.speaks_verses, .UseVerses(!s.settings.speaks_verses))
+            } else {
+                row(mut v, "verses", .Speaker, "Read verses from the Bible", VERSES_NOTE) { mut v => short(mut v, "text", if s.settings.speaks_verses { "On" } else { "Off" }, .Body) }
+            }
+            divider(mut v)
+            row(mut v, "russian", .Audio, "Russian Bible", "") { mut v => short(mut v, "text", "Synodal", .Body) }
+            divider(mut v)
+            model_row(s, "english", .Vocabulary, "English Bible", .Bible, mut v)
+        }
     }
 }
+
+priv const VERSES_NOTE: str = "When the speaker reads the Russian Bible, listeners hear the same verse from the English one."
 
 /// Why the choices below cannot be opened.
 priv fn locked(s: State, mut v: ui.View<Msg>) {

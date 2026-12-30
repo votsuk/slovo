@@ -9,6 +9,49 @@ pub struct Interpretation {
     pub retried: bool
     /// That first answer, for the log.
     pub refused: str
+    /// The place of the verse that is in it.
+    pub reference: str = ""
+}
+
+/// The English of a phrase of which `pieces` is made. Verses are taken as they are. The rest is
+/// interpreted, and what cannot be is left out beside a verse, so that at least the verse is heard.
+pub fn interpret_all(
+    pieces: [core.Piece],
+    previous: [core.Pair],
+    terms: [core.Term],
+    ask: [core.Message] -> std.Result<Option<str>, translate.Error>,
+) -> Interpretation fails { translate.Error } {
+    let whole = Interpretation { english: "", verdict: .Empty, retried: false, refused: "" }
+    let has_verse = pieces.any({ p => p is .Verse { .. } })
+    for piece in pieces {
+        match piece {
+            .Verse { reference, english } => {
+                whole.add(english)
+                whole.reference = reference.clone()
+                whole.verdict = .Good
+            }
+            .Talk(russian) => {
+                let done = try interpret<translate.Error>(core.without_fillers(russian), previous, terms, { chat => ask(chat)? })
+                match move done {
+                    .Ok(i) => {
+                        if i.verdict == .Good || !has_verse {
+                            whole.add(i.english)
+                            whole.verdict = i.verdict
+                        }
+                        whole.retried = whole.retried || i.retried
+                        if !i.refused.is_empty() { whole.refused = i.refused.clone() }
+                    }
+                    .Err(e) => { if !has_verse { fail e } }
+                }
+            }
+        }
+    }
+    whole
+}
+
+priv fn Interpretation.add(mut i: Interpretation, english: str) {
+    if !i.english.is_empty() { i.english.push(" ") }
+    i.english.push(english)
 }
 
 /// Asks once with context. A refused answer is asked for again without, because a wrong answer
@@ -38,9 +81,12 @@ priv fn attempt(russian: str, previous: [core.Pair], answer: Option<str>) -> (st
 }
 
 /// Translates what `hear` sends until there is no more.
-pub fn translate_all(setup: Setup, wires: Wires) needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } {
+pub fn translate_all(setup: Setup, wires: Wires) needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } {
     defer std.sync.Channel.close(wires.translated)
     defer std.sync.Channel.close(wires.heard)
+    let bible = open_bible(setup.installed)?
+    let reader = core.Reader.new()
+    let mark = if setup.installed.bible is .Some(id) && model(id) is .Some(m) { m.mark } else { "" }
     let server = Server.start(setup, wires)?
     defer server.stop()
     let _ = server.ask(wires, core.messages("Благодать вам и мир.", [], []))?
@@ -55,12 +101,14 @@ pub fn translate_all(setup: Setup, wires: Wires) needs { std.sys.Net, std.sys.Pr
                 phrase.silence = .Some(.TooLate)
             }
         }
+        // A phrase that nobody will hear is not read, or its verse would count as spoken.
+        let pieces = if phrase.silence.is_none() { reader.read(bible, phrase.russian) } else { [] }
+        if phrase.silence.is_none() && pieces.is_empty() { phrase.silence = .Some(.SaidBefore) }
         if phrase.silence.is_none() {
             phrase.translating_ms = began.ms()
             let restarts = server.restarts
             phrase.terms = core.matching_terms(setup.glossary, phrase.russian)
-            let russian = core.without_fillers(phrase.russian)
-            let done: std.Result<Interpretation, translate.Error> = try interpret<translate.Error>(russian, previous, phrase.terms, { chat => server.ask(wires, chat)? })
+            let done: std.Result<Interpretation, translate.Error> = try interpret_all(pieces, previous, phrase.terms, { chat => try server.ask(wires, chat) })
             match move done {
                 .Ok(i) => {
                     if i.verdict == .Good {
@@ -70,6 +118,7 @@ pub fn translate_all(setup: Setup, wires: Wires) needs { std.sys.Net, std.sys.Pr
                         phrase.silence = .Some(.Refused)
                     }
                     phrase.english = i.english.clone()
+                    if !i.reference.is_empty() { phrase.reference = "${i.reference}, $mark" }
                     phrase.verdict = i.verdict
                     phrase.retried = i.retried
                     phrase.refused = i.refused.clone()
@@ -82,6 +131,15 @@ pub fn translate_all(setup: Setup, wires: Wires) needs { std.sys.Net, std.sys.Pr
             phrase.times.translated_ms = began.ms()
         }
         if wires.translated.send(move phrase).is_err() { return }
+    }
+}
+
+/// An empty one when verses are to be translated like everything else.
+priv fn open_bible(installed: Installation) -> core.Bible needs { std.sys.Fs } fails { translate.Error } {
+    let .Some(path) = installed.bible_file() else { return core.Bible.new("") }
+    try { core.Bible.new(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { kind, .. } => fail .NotStarted("the Bible $path cannot be read: $kind")
+        std.Malformed { .. } => fail .NotStarted("the Bible $path is damaged")
     }
 }
 

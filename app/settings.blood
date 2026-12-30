@@ -52,6 +52,10 @@ pub struct Settings {
     /// The `service.Model.id` of the chosen ones.
     pub translation: str = service.HY_7B
     pub speech: str = service.PHONON
+    pub bible: str = service.KJV
+    /// Whether listeners hear the words of that Bible when the preacher reads. Otherwise verses are
+    /// translated like everything else.
+    pub speaks_verses: bool = true
     /// Of Phonon. Each speech model has voices of its own.
     pub voice: str = FIRST_VOICE
     /// Of the other speech models, by their `service.Model.id`.

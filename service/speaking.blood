@@ -63,7 +63,7 @@ needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.P
         }
         if phrase.silence.is_none() {
             let restarts = speaker.restarts
-            let said = provide { Hurry(wires.halting.share()) } { try speaker.speak(phrase.english) }
+            let said = provide { Hurry(wires.halting.share()) } { try speaker.speak(core.aloud(phrase.english)) }
             if speaker.restarts > restarts && said is .Ok(_) { wires.trouble(.Restart, "The English voice stopped working and was started again.") }
             match move said {
                 .Ok(spoken) => { samples = spoken }
@@ -120,7 +120,7 @@ fn Lost.note(mut l: Lost, phrase: Phrase, wires: Wires) {
             l.in_a_row += 1
             if l.in_a_row >= TOO_MANY { l.tell("the last ${l.in_a_row} phrases were left out", wires) }
         }
-        .Some(.NoWords | .Stopped | .NoLoudspeaker) => {}
+        .Some(.NoWords | .SaidBefore | .Stopped | .NoLoudspeaker) => {}
     }
 }
 
@@ -143,6 +143,7 @@ priv fn phrase_event(p: Phrase) -> Event {
         at_ms: p.times.spoken_start_ms,
         russian: p.russian.clone(),
         english: p.english.clone(),
+        reference: p.reference.clone(),
         delay_ms: std.u64.saturating_sub(p.times.play_start_ms, p.times.spoken_start_ms),
         problem: p.problem(),
     }

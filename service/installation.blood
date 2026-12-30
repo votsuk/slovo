@@ -13,6 +13,10 @@ pub struct Installation {
     /// The `Model.id` of the chosen ones.
     pub translation: str = HY_7B
     pub speech: str = PHONON
+    /// The Bible whose words are spoken when the preacher reads. `.None`: verses are translated too.
+    pub bible: Option<str> = .None
+    /// The folder of the Bible that comes with the app.
+    pub bibles: str = "bibles"
 }
 
 priv const VOICE_ENDING: str = ".safetensors"
@@ -59,6 +63,13 @@ pub fn Installation.has(i: Installation, m: Model) -> bool needs { std.sys.Fs } 
     true
 }
 
+/// The file of the chosen Bible.
+pub fn Installation.bible_file(i: Installation) -> Option<str> {
+    let id = i.bible.clone()?
+    let is_built_in = model(id) is .Some(m) && m.files.is_empty()
+    .Some("${if is_built_in { i.bibles } else { i.models }}/$id")
+}
+
 /// Files that a service with this voice would need and that are not there.
 pub fn Installation.missing(i: Installation, voice_name: str) -> Vec<str> needs { std.sys.Fs } {
     let wanted: Vec<str> = [i.server.clone()]
@@ -71,6 +82,7 @@ pub fn Installation.missing(i: Installation, voice_name: str) -> Vec<str> needs 
     } else if voice_name != voice.DEFAULT_VOICE || std.os.target() is .MacOs {
         wanted.push("${i.phonon()}/voices/$voice_name$VOICE_ENDING")
     }
+    if i.bible_file() is .Some(path) { wanted.push(path) }
     [path.clone() for path in wanted if !(std.sys.Fs.exists(path) ?? false)]
 }
 

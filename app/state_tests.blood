@@ -587,7 +587,7 @@ priv fn any_msg(mut t: std.Tape, s: State, now_ms: u64, clock: std.time.DateTime
     let retention = std.Variants.values<Retention>()[t.pick(5)]
     let word = ["", "хор", "Хор ", "псалом", "новое"][t.pick(5)].clone()
     let chosen = Chosen { id: ["", "mixer", "gone"][t.pick(3)].clone(), name: "It" }
-    match t.pick(55) {
+    match t.pick(56) {
         0 | 1 | 2 => .Start
         3 | 4 => .Stop
         5 => .Mute(t.bool())
@@ -632,6 +632,7 @@ priv fn any_msg(mut t: std.Tape, s: State, now_ms: u64, clock: std.time.DateTime
         48 => .Update(if t.bool() { .Current } else { .Ready(semver.Version.new(0, 0, 2)) })
         49 => .Download
         50 => .RestartToUpdate
+        51 => .UseVerses(t.bool())
         _ => .Tick { now_ms: now_ms + t.pick(5000), clock }
     }
 }

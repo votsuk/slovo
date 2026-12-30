@@ -26,6 +26,8 @@ mkdir -p "$contents/${program%/*}" "$contents/Helpers" "$licenses"
 blood --frozen build --release app.main -o "$contents/$program"
 rm -f "$contents/${program%.exe}.pdb"
 cp -R app/fonts "$contents/Resources/fonts"
+mkdir "$contents/Resources/bibles"
+cp bibles/kjv.txt "$contents/Resources/bibles/"
 if [ -n "$version" ]; then echo "$version" > "$contents/Resources/version"; fi
 cp LICENSE "$licenses/slovo-LICENSE"
 cp COPYRIGHT "$licenses/slovo-COPYRIGHT"

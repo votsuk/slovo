@@ -1,0 +1,294 @@
+/// Hears when a preacher reads or quotes the Russian Bible and answers with the words of an English one,
+/// clause by clause. What is not clearly Scripture stays Russian, for the translator: listeners lose
+/// less by a translated verse than by a verse that nobody read.
+namespace core
+
+/// An English Bible next to the Russian Synodal one.
+pub struct Bible {
+    priv clauses: Vec<Clause>
+    /// The clause of every Russian word.
+    priv clause_of: Vec<u32>
+    /// The clauses from the first up to the end of "PSA 46:7", and of the chapter "PSA 46".
+    priv places: Map<str, (u64, u64)>
+    priv finder: Finder
+}
+
+priv struct Clause {
+    /// Its first Russian word.
+    begin: u64
+    /// "Psalm 47:6", or "Psalm 51" for its title. "" with an empty `english`: this Bible does not have it.
+    reference: str
+    english: str
+}
+
+/// `text` is a file made by tools/make-bibles.py: the place in the Synodal Bible, the place in this
+/// one, the Russian and the English of a clause on each line, with tabs between. Other lines are skipped.
+pub fn Bible.new(text: str) -> Bible {
+    let b = Bible { clauses: [], clause_of: [], places: Map.new(), finder: Finder.new() }
+    for line in std.text.lines(text) {
+        let parts = line.split("\t")
+        if parts.len() != 4 { continue }
+        let spoken = words(parts[2])
+        if spoken.is_empty() { continue }
+        let at = b.clauses.len()
+        b.clauses.push(Clause { begin: b.clause_of.len(), reference: parts[1].clone(), english: parts[3].clone() })
+        for word in spoken {
+            b.finder.add(word)
+            b.clause_of.push(at.to_u32())
+        }
+        for place in [parts[0].clone(), parts[0].split(":")[0].clone()] {
+            let first = if b.places.lookup(place) is .Some((first, _)) { first } else { at }
+            b.places.insert(place.clone(), (first, at + 1))
+        }
+    }
+    b.finder.finish()
+    b
+}
+
+/// The word after the last one of a clause.
+priv fn Bible.end_of(b: Bible, clause: u64) -> u64 {
+    if clause + 1 < b.clauses.len() { b.clauses[clause + 1].begin } else { b.clause_of.len() }
+}
+
+/// The place where the English begins, for "PSA 46" or "PSA 46:7": "Psalm 47:6". A title gives only the
+/// psalm.
+priv fn Bible.reference_of(b: Bible, place: str) -> Option<str> {
+    let (first, end) = b.places.lookup(place)?
+    let title: Option<str> = .None
+    for clause in b.clauses.slice(first, end) {
+        if clause.reference.contains(":") { return .Some(clause.reference.clone()) }
+        if !clause.reference.is_empty() { title = .Some(clause.reference.clone()) }
+    }
+    title
+}
+
+/// The Russian words among which a preacher who names this place will read.
+priv fn Bible.words_around(b: Bible, m: Mention) -> Option<(u64, u64)> {
+    let (first, end) = b.places.lookup(m.chapter_place())?
+    let (from, to) = (b.clauses[first].begin, b.end_of(end - 1))
+    if m.verses.is_empty() { return .Some((from, to)) }
+    let (clause, _) = b.places.lookup(m.verse_place(m.verses[0].value))?
+    let verse = b.clauses[clause].begin
+    .Some((std.num.max(from, std.u64.saturating_sub(verse, 10)), std.num.min(to, verse + 80)))
+}
+
+/// Something to say in English.
+@derive(Eq, Show)
+pub enum Piece {
+    /// Words of the English Bible, to be spoken as they are. `reference` is "John 3:16-17".
+    Verse { reference: str, english: str }
+    /// The preacher's own words, still to be translated. Places in the Bible are already numbered as
+    /// in English: "псалом 47" where "псалом 46" was said.
+    Talk { russian: str }
+}
+
+/// Follows a preacher through the Bible, from phrase to phrase.
+pub struct Reader {
+    /// The Russian word with which the preacher would read on.
+    priv place: Option<u64> = .None
+    /// How many phrases ago that was.
+    priv strayed: u64 = 0
+    /// The words read near there, and the clauses spoken in English. Going back, or on to another
+    /// place, clears them, so that a verse that is read again is spoken again.
+    priv heard: Set<u64>
+    priv spoken: Set<u64>
+    /// The words around the place that was named last, and how many phrases ago.
+    priv named: Option<(u64, u64)> = .None
+    priv since_named: u64 = 0
+}
+
+pub fn Reader.new() -> Reader { Reader { heard: Set.new(), spoken: Set.new() } }
+
+/// A place is forgotten after this many phrases about something else.
+priv const PATIENCE: u64 = 8
+/// Reading on may skip this many words, or go back as many.
+priv const NEAR: u64 = 60
+
+/// How much of a clause must have been heard before it is spoken, from a preacher who reads on.
+priv const READING: f64 = 0.4
+/// So many words of it are enough in any case: whoever stops in a long clause would go unheard.
+priv const PLENTY: u64 = 5
+
+/// The English of one more phrase, in the order of speaking. Nothing at all when the preacher only
+/// finished a clause whose English was spoken with the phrase before.
+pub fn Reader.read(mut r: Reader, bible: Bible, russian: str) -> Vec<Piece> {
+    let said = spots(russian)
+    let mention = read_mention(russian, { place => bible.places.contains(place) })
+    r.since_named += 1
+    if mention is .Some(m) {
+        r.named = bible.words_around(m)
+        r.since_named = 0
+    }
+    let changes = if mention is .Some(m) { bible.new_numbers(russian, m) } else { [] }
+    let .Some((found, share)) = r.find(bible, bible.finder.look_up([s.word.clone() for s in said])) else {
+        r.strayed += 1
+        if r.strayed > PATIENCE { r.forget() }
+        return [.Talk(changed(russian, changes, 0, russian.len()))]
+    }
+    let (clauses, was_spoken) = r.take(bible, found, said.len(), share)
+    if clauses.is_empty() {
+        return if was_spoken { [] } else { [.Talk(changed(russian, changes, 0, russian.len()))] }
+    }
+    let pieces: Vec<Piece> = []
+    let (first, last) = (found.hits[0].spoken, found.hits[found.hits.len() - 1].spoken)
+    // One or two words beside a verse are the recognizer's mistakes about the verse, unless they name it.
+    let before = said[first].start
+    if first > 2 || is_named_in(mention, 0, before) {
+        // Without the quotation mark that opens the verse.
+        pieces.push(.Talk(without_end_marks(changed(russian, changes, 0, before), "\"«“( ").clone()))
+    }
+    pieces.push(.Verse {
+        reference: joined(bible.clauses[clauses[0]].reference, bible.clauses[clauses[clauses.len() - 1]].reference)
+        english: std.text.join([bible.clauses[c].english.clone() for c in clauses], " ")
+    })
+    if last + 1 < said.len() {
+        let after = said[last + 1].start
+        if said.len() - last - 1 > 2 || is_named_in(mention, after, russian.len()) { pieces.push(.Talk(changed(russian, changes, after, russian.len()))) }
+    }
+    pieces
+}
+
+priv fn is_named_in(mention: Option<Mention>, from: u64, to: u64) -> bool { mention is .Some(m) && m.stands_in(from, to) }
+
+priv fn Reader.forget(mut r: Reader) {
+    r.place = .None
+    r.heard.clear()
+    r.spoken.clear()
+}
+
+/// Where the phrase comes from, and how much of a clause must have been heard before it is spoken:
+/// less from a reader who reads on than from words that may only sound like the Bible.
+priv fn Reader.find(r: Reader, bible: Bible, said: [Spoken]) -> Option<(Match, f64)> {
+    let f = bible.finder
+    let end = bible.clause_of.len()
+    if said.is_empty() || end == 0 { return .None }
+    if r.place is .Some(place) {
+        // Exactly the next words, however few. The recognizer may have added or lost one between phrases.
+        for at in [place, place + 1, std.u64.saturating_sub(place, 1)] {
+            if at + said.len() > end { continue }
+            let all = true
+            for i in 0..said.len() { all = all && f.is_same(said[i], at + i) }
+            if all { return .Some((Match { score: 0.0, hits: [Hit { spoken: i, at: at + i } for i in 0..said.len()] }, READING)) }
+        }
+        let m = f.compare(said, std.u64.saturating_sub(place, NEAR), std.num.min(end, place + said.len() + NEAR))
+        if !m.hits.is_empty() && m.share_of_spoken() >= 0.6 {
+            let reads_on = m.begin() <= place + 4 && place <= m.begin() + 4 && m.score >= 14.0 && m.hits.len() >= 3
+            if reads_on || m.score >= 25.0 && m.hits.len() >= 4 && m.run() >= 3 { return .Some((m, READING)) }
+        }
+    }
+    if r.named is .Some((from, to)) && r.since_named <= PATIENCE {
+        let m = f.compare(said, from, to)
+        if m.score >= 14.0 && m.hits.len() >= 3 && m.share_of_spoken() >= 0.6 && m.run() >= 2 { return .Some((m, 0.6)) }
+    }
+    let sure: Vec<Match> = [m.clone() for m in f.search(said) if m.score >= 38.0 && m.hits.len() >= 5 && m.share_of_spoken() >= 0.7 && m.share_of_written() >= 0.6 && m.run() >= 4]
+    if sure.is_empty() { return .None }
+    let best: u64 = 0
+    for i in 1..sure.len() {
+        if sure[i].score > sure[best].score || sure[i].score == sure[best].score && sure[i].begin() < sure[best].begin() { best = i }
+    }
+    // Many verses are nearly the same as another one. A longer phrase tells them apart.
+    if sure[best].score < 60.0 {
+        for m in sure {
+            if m.score >= sure[best].score - 4.0 && bible.verse_at(m.begin()) != bible.verse_at(sure[best].begin()) { return .None }
+        }
+    }
+    .Some((sure[best].clone(), 0.6))
+}
+
+/// Notes what was read. Returns the clauses to speak now, and whether some of it was spoken before.
+priv fn Reader.take(mut r: Reader, bible: Bible, found: Match, said: u64, share: f64) -> (Vec<u64>, bool) {
+    let begin = found.begin()
+    let first = bible.clause_of[begin].to_u64()
+    if r.place is .Some(place) {
+        if begin > place + said + NEAR || begin + NEAR + said < place {
+            r.forget()
+        } else if begin + 1 < place {
+            for clause in r.spoken.items() { if clause >= first { let _ = r.spoken.remove(clause) } }
+            for word in r.heard.items() { if word >= bible.clauses[first].begin { let _ = r.heard.remove(word) } }
+        }
+    }
+    r.place = .Some(found.end())
+    r.strayed = 0
+    for hit in found.hits { let _ = r.heard.insert(hit.at) }
+    let now: Vec<u64> = []
+    let was_spoken = false
+    for clause in first..=bible.clause_of[found.end() - 1].to_u64() {
+        if r.spoken.contains(clause) {
+            was_spoken = true
+            continue
+        }
+        let (from, to) = (bible.clauses[clause].begin, bible.end_of(clause))
+        let heard: u64 = 0
+        for word in from..to { if r.heard.contains(word) { heard += 1 } }
+        let is_enough = heard.to_f64() >= share * (to - from).to_f64() || (share == READING && heard >= PLENTY)
+        if !bible.clauses[clause].english.is_empty() && is_enough {
+            now.push(clause)
+            let _ = r.spoken.insert(clause)
+        }
+    }
+    (now, was_spoken)
+}
+
+/// The Russian verse of a word, by its first clause.
+priv fn Bible.verse_at(b: Bible, word: u64) -> str { b.clauses[b.clause_of[word].to_u64()].reference.clone() }
+
+/// Two references as one: "Psalm 47:6" and "Psalm 47:7" are "Psalm 47:6-7".
+priv fn joined(first: str, last: str) -> str {
+    if first == last { return first.clone() }
+    let (.Some((chapter, verse)), .Some((_, last_verse))) = (chapter_and_verse(first), chapter_and_verse(last)) else {
+        // The title of a psalm, and its first verses.
+        return last.clone()
+    }
+    if last.starts_with("$chapter:") { "$chapter:$verse-$last_verse" } else { "$first-${last[(std.text.rfind(last, " ") ?? 0) + 1..]}" }
+}
+
+/// "Psalm 47" and "6" for "Psalm 47:6".
+priv fn chapter_and_verse(reference: str) -> Option<(str, str)> {
+    let parts = reference.split(":")
+    if parts.len() == 2 { .Some((parts[0].clone(), parts[1].clone())) } else { .None }
+}
+
+/// Another number for a part of the text.
+priv struct Change {
+    start: u64
+    end: u64
+    text: str
+}
+
+/// What has to change so that `m` names the same place in an English Bible.
+priv fn Bible.new_numbers(b: Bible, russian: str, m: Mention) -> Vec<Change> {
+    // "102-й псалом, по-английски 103-й" is right already.
+    if std.text.lower(russian).contains("английск") { return [] }
+    let changes: Vec<Change> = []
+    let place = if m.verses.is_empty() { m.chapter_place() } else { m.verse_place(m.verses[0].value) }
+    if m.chapter is .Some(chapter) && b.reference_of(place) is .Some(reference) {
+        let name = if chapter_and_verse(reference) is .Some((name, _)) { name } else { reference }
+        let number = std.num.parse_u64(name[(std.text.rfind(name, " ") ?? 0) + 1..]) ?? chapter.value
+        note_change(mut changes, russian, chapter, number)
+    }
+    for v in m.verses {
+        if b.reference_of(m.verse_place(v.value)) is .Some(reference) && chapter_and_verse(reference) is .Some((_, verse)) {
+            note_change(mut changes, russian, v, std.num.parse_u64(verse) ?? v.value)
+        }
+    }
+    changes.sort_by_key { c => c.start }
+    changes
+}
+
+priv fn note_change(mut changes: Vec<Change>, russian: str, old: Named, new: u64) {
+    if new != old.value { changes.push(Change { start: old.start, end: old.end, text: renumbered(russian[old.start..old.end], new) }) }
+}
+
+/// The bytes `from..to` of `text`, with the changes that lie in them.
+priv fn changed(text: str, changes: [Change], from: u64, to: u64) -> str {
+    let out: str = ""
+    let at = from
+    for c in changes {
+        if c.start < from || c.end > to { continue }
+        out.push(text[at..c.start])
+        out.push(c.text)
+        at = c.end
+    }
+    out.push(text[at..to])
+    out.trim()
+}

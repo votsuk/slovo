@@ -61,6 +61,16 @@ Measured on a MacBook with an M5 and 16 GB of memory. Other computers are slower
 - Drama 3 did not fit into 16 GB. A [smaller copy](https://huggingface.co/pentacoxian-dev/drama3-small-GGUF) spoke four lines without a mistake through the same engine, reading itself from the disk, which took about a minute for each. The 28 GB are an estimate from the size of the file.
 - Of Kokoro's voices only the better ones are offered, by the grades of those who made it, and of Pocket's the English ones that may be used for anything. The first start on a computer takes up to ten seconds longer.
 
+## The Bibles
+
+| English Bible | Download | License |
+|---|---|---|
+| **King James Version** (recommended) | in the app | public domain; in the United Kingdom it belongs to the Crown |
+| World English Bible | [12 MB](https://github.com/votsuk/slovo/releases/download/bibles-1/web.txt) | public domain |
+| Majority Standard Bible | [12 MB](https://github.com/votsuk/slovo/releases/download/bibles-1/msb.txt) | public domain |
+
+Each file has the Russian Synodal Bible beside it, clause by clause. `docs/design.md` says how a verse is found, and `COPYRIGHT` where the texts are from. Which English words belong to which Russian ones was counted by a program and checked by samples, not read through by a person.
+
 ## What was left out
 
 - **Chatterbox**, the larger one, is slower than Chatterbox Turbo: 8.6 s for the five seconds.

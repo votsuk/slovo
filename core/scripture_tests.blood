@@ -1,0 +1,157 @@
+namespace core
+
+/// Each line: the Synodal place, the English one, the Russian, the English, with `|` for the tabs.
+priv const LINES: [str; 36] = [
+    "# A comment is no clause."
+    "JHN 3:15|John 3:15|дабы всякий, верующий в Него, не погиб,|That whosoever believeth in him should not perish,"
+    "JHN 3:15|John 3:15|но имел жизнь вечную.|but have eternal life."
+    "JHN 3:16|John 3:16|Ибо так возлюбил Бог мир,|For God so loved the world,"
+    "JHN 3:16|John 3:16|что отдал Сына Своего Единородного,|that he gave his only begotten Son,"
+    "JHN 3:16|John 3:16|дабы всякий, верующий в Него, не погиб,|that whosoever believeth in him should not perish,"
+    "JHN 3:16|John 3:16|но имел жизнь вечную.|but have everlasting life."
+    "JHN 3:17|John 3:17|Ибо не послал Бог Сына Своего в мир,|For God sent not his Son into the world"
+    "JHN 3:17|John 3:17|чтобы судить мир,|to condemn the world;"
+    "JHN 3:17|John 3:17|но чтобы мир спасен был чрез Него.|but that the world through him might be saved."
+    "ROM 12:11|Romans 12:11|в усердии не ослабевайте;|Not slothful in business;"
+    "ROM 12:11|Romans 12:11|духом пламенейте;|fervent in spirit;"
+    "ROM 12:11|Romans 12:11|Господу служите;|serving the Lord;"
+    "PSA 9:22|Psalm 10:1|Для чего, Господи, стоишь вдали,|Why standest thou afar off, O LORD?"
+    "PSA 46:1|Psalm 47|Начальнику хора. Сынов Кореевых. Псалом.|To the chief Musician, A Psalm for the sons of Korah."
+    "PSA 46:2|Psalm 47:1|Восплещите руками все народы,|O clap your hands, all ye people;"
+    "PSA 46:7|Psalm 47:6|Пойте Богу нашему,|Sing praises to God,"
+    "PSA 46:7|Psalm 47:6|пойте;|sing praises:"
+    "PSA 46:7|Psalm 47:6|пойте Царю нашему,|sing praises unto our King,"
+    "PSA 46:7|Psalm 47:6|пойте,|sing praises."
+    "PSA 46:8|Psalm 47:7|ибо Бог - Царь всей земли;|For God is the King of all the earth:"
+    "PSA 46:8|Psalm 47:7|пойте все разумно.|sing ye praises with understanding."
+    "PSA 135:1|Psalm 136:1|Славьте Господа,|O give thanks unto the LORD;"
+    "PSA 135:1|Psalm 136:1|ибо Он благ,|for he is good:"
+    "PSA 135:1|Psalm 136:1|ибо вовек милость Его.|for his mercy endureth for ever."
+    "PSA 135:2|Psalm 136:2|Славьте Бога богов,|O give thanks unto the God of gods:"
+    "PSA 135:2|Psalm 136:2|ибо вовек милость Его.|for his mercy endureth for ever."
+    "PSA 135:3|Psalm 136:3|Славьте Господа господствующих,|O give thanks to the Lord of lords:"
+    "PSA 135:3|Psalm 136:3|ибо вовек милость Его.|for his mercy endureth for ever."
+    "PRO 13:14||Сыну лукавому ничего доброго не будет, а у разумного раба дела благоуспешны, и путь его прямой.|"
+    "MRK 13:31|Mark 13:31|Небо и земля прейдут, но слова Мои не прейдут.|Heaven and earth shall pass away: but my words shall not pass away."
+    "LUK 21:33|Luke 21:33|небо и земля прейдут, но слова Мои не прейдут.|Heaven and earth shall pass away; but my words shall not pass away."
+    "COL 3:16|Colossians 3:16|Слово Христово да вселяется в вас обильно, со всякою премудростью;|Let the word of Christ dwell in you richly in all wisdom;"
+    "COL 3:16|Colossians 3:16|научайте и вразумляйте друг друга псалмами, славословием и духовными песнями, во благодати воспевая в сердцах ваших Господу.|teaching and admonishing one another in psalms and hymns and spiritual songs, singing with grace in your hearts to the Lord."
+    "JAS 1:1|James 1:1|Иаков, раб Бога и Господа Иисуса Христа, двенадцати коленам, находящимся в рассеянии, радоваться.|James, a servant of God and of the Lord Jesus Christ, to the twelve tribes which are scattered abroad, greeting."
+    "broken line"
+]
+
+priv fn bible() -> Bible { Bible.new(std.text.join(LINES.to_vec(), "\n").replace("|", "\t")) }
+
+/// What a new reader makes of these phrases. A verse is "John 3:16: For God", talk is Russian, and a
+/// phrase that gives nothing is "".
+priv fn read_all(phrases: [str]) -> Vec<str> {
+    let (b, r) = (bible(), Reader.new())
+    [std.text.join([shown(p) for p in r.read(b, phrase)], " + ") for phrase in phrases]
+}
+
+/// The same for one phrase without any before it.
+priv fn read_one(phrase: str) -> str { read_all([phrase.clone()])[0].clone() }
+
+priv fn shown(p: Piece) -> str {
+    match p {
+        .Verse { reference, english } => "$reference: $english"
+        .Talk { russian } => russian.clone()
+    }
+}
+
+test "a verse is spoken in the words of the English Bible, however it is cut" {
+    assert read_all([
+        "Ибо так возлюбил Бог мир, что отдал Сына Своего",
+        "Единородного дабы всякий верующий в Него",
+        "не погиб, но имел жизнь вечную. Ибо не послал Бог Сына Своего в мир",
+        "чтобы судить мир",
+    ]) == [
+        "John 3:16: For God so loved the world, that he gave his only begotten Son,",
+        "John 3:16: that whosoever believeth in him should not perish,",
+        "John 3:16-17: but have everlasting life. For God sent not his Son into the world",
+        "John 3:17: to condemn the world;",
+    ]
+}
+
+test "ordinary speech stays Russian, whatever it speaks about" {
+    for phrase in ["Бог любит этот мир.", "Мы верим в Него и имеем жизнь.", "Дорогие братья и сёстры, сегодня хорошая погода.", "Аминь.", "", "—"] {
+        assert read_one(phrase) == phrase
+    }
+}
+
+test "the preacher's words around a verse are translated, and mistakes beside it are not" {
+    assert read_one("Послушайте, что говорит Писание: \"Ибо так возлюбил Бог мир, что отдал Сына Своего Единородного\". Какая это любовь!")
+        == "Послушайте, что говорит Писание: + John 3:16: For God so loved the world, that he gave his only begotten Son, + Какая это любовь!"
+    assert read_one("Ибо так возлюбил Бог мир, что отдал Сына Своего Единородного тамщение.")
+        == "John 3:16: For God so loved the world, that he gave his only begotten Son,"
+}
+
+test "a comment between verses does not lose the place" {
+    assert read_all([
+        "Ибо так возлюбил Бог мир, что отдал Сына Своего Единородного",
+        "Подумайте об этом сегодня вечером.",
+        "дабы всякий верующий в Него не погиб",
+    ])[2] == "John 3:16: that whosoever believeth in him should not perish,"
+}
+
+test "a verse that is read again is spoken again" {
+    let verse = "Ибо так возлюбил Бог мир, что отдал Сына Своего Единородного"
+    let said = read_all([verse.clone(), "Послушайте ещё раз.", verse])
+    assert said[0] == said[2]
+}
+
+test "the end of a clause that was already spoken gives nothing" {
+    assert read_all(["Ибо так возлюбил Бог мир, что отдал Сына Своего", "Единородного"])
+        == ["John 3:16: For God so loved the world, that he gave his only begotten Son,", ""]
+}
+
+test "who stops in the middle of a long clause is heard" {
+    let said = read_all([
+        "Колоссянам 3:16. Слово Христово да вселяется в вас обильно", "со всякою премудростью научайте и вразумляйте друг друга псалмами"
+        "славословием и духовными песнями", "Мы много раз читали эти слова."
+    ])
+    assert said[1..] == [
+        "Colossians 3:16: teaching and admonishing one another in psalms and hymns and spiritual songs, singing with grace in your hearts to the Lord."
+        "", "Мы много раз читали эти слова."
+    ]
+}
+
+test "a refrain belongs to the verse that was reached" {
+    assert read_all(["Псалом 135, первый стих. Славьте Господа, ибо Он благ", "ибо вовек милость Его", "Славьте Бога богов", "ибо вовек милость Его"])[1..]
+        == ["Psalm 136:1: for his mercy endureth for ever.", "Psalm 136:2: O give thanks unto the God of gods:", "Psalm 136:2: for his mercy endureth for ever."]
+}
+
+test "a short quotation counts only after its place was named" {
+    assert read_one("В усердии не ослабевайте") == "В усердии не ослабевайте"
+    assert read_all(["Римлянам двенадцатая глава, одиннадцатый стих", "В усердии не ослабевайте"])[1] == "Romans 12:11: Not slothful in business;"
+}
+
+test "places are renumbered for listeners with an English Bible" {
+    assert read_one("псалом 46 говорит 7-й, восьмой стих: \"Пойте Богу нашему, пойте\".")
+        == "псалом 47 говорит 6-й, 7-й стих: + Psalm 47:6: Sing praises to God, sing praises:"
+    for (said, english) in [
+        ("Откроем псалом 9, двадцать второй стих.", "Откроем псалом 10, 1-й стих."),
+        ("Псалом сорок шестой.", "Псалом 47-й."),
+        ("46-й псалом, по-английски 47-й", "46-й псалом, по-английски 47-й"),
+        ("Иоанна 3:16", "Иоанна 3:16"),
+        ("псалом 77", "псалом 77"),
+    ] {
+        assert read_one(said) == english
+    }
+}
+
+test "words that two books share are translated unless one was named" {
+    let verse = "Небо и земля прейдут, но слова Мои не прейдут"
+    assert read_one(verse) == verse
+    assert read_all(["Луки 21 глава, 33 стих", verse])[1].starts_with("Luke 21:33: ")
+}
+
+test "a verse that the English Bible does not have is translated" {
+    let verse = "Сыну лукавому ничего доброго не будет, а у разумного раба дела благоуспешны, и путь его прямой."
+    assert read_one(verse) == verse
+}
+
+test "an empty Bible translates everything" {
+    let r = Reader.new()
+    assert r.read(Bible.new(""), "Псалом 46, седьмой стих") == [Piece.Talk("Псалом 46, седьмой стих")]
+}
