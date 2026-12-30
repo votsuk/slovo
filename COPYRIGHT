@@ -1,0 +1,39 @@
+Slovo, live translation of spoken Russian into spoken English
+Copyright (C) 2026 Steven (https://github.com/votsuk)
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with
+this program, in the file LICENSE. If not, see <https://www.gnu.org/licenses/>.
+
+This notice applies to every file of Slovo, except those listed at the end.
+
+
+Additional permission under GNU GPL version 3 section 7
+
+If you modify this Program, or any covered work, by linking or combining it with
+the Microsoft Visual C++ Runtime (or a modified version of that library),
+containing parts covered by the terms of the Microsoft Software License Terms,
+the licensors of this Program grant you additional permission to convey the
+resulting work.
+
+
+Parts by others, under licenses of their own
+
+desktop/                       Blood, MIT License: desktop/LICENSE
+app/look_icons.blood           drawings from Hex, Rune and Lucide: app/icons-LICENSE.txt
+app/fonts/                     Inter, SIL Open Font License: app/fonts/Inter-LICENSE.txt
+site/public/fonts/             site/public/fonts/LICENSE.txt
+site/public/sounds/            site/public/sounds/LICENSE.txt
+sound/vendor/miniaudio.h       miniaudio: at the end of that file
+
+The finished app also contains libraries that are downloaded when it is built.
+Their licenses are inside it, in Resources/licenses. The models are separate
+works that people download themselves, each with a license of its own.

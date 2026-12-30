@@ -149,3 +149,9 @@ Two more programs check the window, both without showing it:
 - `app.rehearsal.main` clicks through whole services with a recording and no sound. Give it another `HOME` with a `models` folder, because it changes the settings. `tools/test-app.sh` does that.
 
 How to call them is at the top of `app/pictures.blood` and `app/rehearsal.blood`.
+
+## License
+
+Slovo is free software under the GNU General Public License, version 3 or any later version; the text is in `LICENSE`. You may use, change and share it, also for money. Whoever shares it, changed or not, must pass on the source code under the same license.
+
+`COPYRIGHT` has the notice, one additional permission, which lets the Windows installer include Microsoft's C++ runtime, and the parts that others wrote. The models are not part of Slovo and have licenses of their own.

@@ -27,6 +27,8 @@ blood --frozen build --release app.main -o "$contents/$program"
 rm -f "$contents/${program%.exe}.pdb"
 cp -R app/fonts "$contents/Resources/fonts"
 if [ -n "$version" ]; then echo "$version" > "$contents/Resources/version"; fi
+cp LICENSE "$licenses/slovo-LICENSE"
+cp COPYRIGHT "$licenses/slovo-COPYRIGHT"
 cd .deps
 for file in transcribe.cpp/{LICENSE,THIRD-PARTY-LICENSES.md,ggml/LICENSE,src/third_party/*/LICENSE} xn-ptts/LICENSE-MIT \
     llama.cpp/{LICENSE,licenses/LICENSE-jsonhpp,vendor/*/LICENSE,vendor/hash/*/LICENSE*}; do

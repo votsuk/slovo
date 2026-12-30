@@ -5,6 +5,7 @@ version: ${VERSION}
 section: sound
 maintainer: Slovo
 homepage: https://github.com/votsuk/slovo
+license: GPL-3.0-or-later
 description: |-
   Translates a Russian service into spoken English
   Runs on this computer, without the internet. The models it needs are not included.
