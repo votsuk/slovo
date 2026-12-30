@@ -113,7 +113,7 @@ priv const PORTS: u16 = 20
 
 pub fn Server.start(setup: Setup, wires: Wires) -> Server
 needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } {
-    let (program, model) = (setup.installed.server.clone(), setup.installed.translation())
+    let (program, model) = (setup.installed.server.clone(), "${setup.installed.models}/${setup.installed.translation}")
     let first = start_translator(program, model, wires)?
     Server { running: .Some(first), program, model, restarts: 0, in_service: false }
 }

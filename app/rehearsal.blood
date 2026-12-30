@@ -1,18 +1,19 @@
 /// Uses the whole app like a volunteer, with mouse events and a recording in place of a microphone,
 /// and makes no sound. The window is drawn but not shown, so that nobody clicks into it meanwhile:
-/// `rehearsal first|second|update <recording> <folder for the pictures>`. `second` expects what
-/// `first` left behind, and `update` needs no recording. It works in the folder of the user's own app, so give it another HOME.
+/// `rehearsal first|second|models|update <recording> <folder for the pictures>`. `second` expects what
+/// `first` left behind, `models` begins without any and downloads 1.9 GB, and `update` needs no
+/// recording. It works in the folder of the user's own app, so give it another HOME.
 namespace app.rehearsal
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, service.Engines, app.Bell, ui.WindowHost, desktop.Host.Memory } {
         let args = std.os.args()
         if args.len() != 3 { return 2 }
-        let script = Script { steps: match args[0] { "first" => first(), "second" => second(), _ => update() }, pictures: args[2].clone(), since_ns: std.sys.Clock.now() }
+        let script = Script { steps: match args[0] { "first" => first(), "second" => second(), "models" => models(), _ => update() }, pictures: args[2].clone(), since_ns: std.sys.Clock.now() }
         // The dialog for choosing a file is the system's, so a click cannot reach into it.
-        for _ in 0..2 { desktop.MemoryDesktopCtrl.push_open_reply(.Some([args[1].clone()])) }
+        for _ in 0..3 { desktop.MemoryDesktopCtrl.push_open_reply(.Some([args[1].clone()])) }
         let status = drive(mut script)
-        script.say("closed; the window never stood still for more than ${script.longest_ns / 1_000_000} ms")
+        script.say("closed; the window never stood still for more than ${script.longest_ns / 1_000_000} ms, in ${script.longest_in}")
         if status != 0 { status } else if script.at < script.steps.len() { 1 } else { 0 }
     }
 }
@@ -47,6 +48,9 @@ priv enum Step {
     PastServices { count: u64 }
     Keeps { retention: app.Retention }
     HasRead
+    /// So much of the model is there, in percent.
+    IsComing { id: str, percent: u64 }
+    Uses { id: str }
 }
 
 /// Needs no microphone and no loudspeaker, so it also runs on the computers of GitHub.
@@ -75,11 +79,27 @@ priv fn second() -> Vec<Step> {
     ]
 }
 
+/// From nothing to a service, with a download that is canceled and goes on, and both voices.
+priv fn models() -> Vec<Step> {
+    [
+    // `speak` says "???" for a quotation mark too.
+    .Picture("1-nothing"), .Click("Languages, button"), .Click("Choose the translation model"), .Picture("2-translation"),
+    .Click("Download Hy-MT3 1.8B"), .IsComing { id: service.HY_SMALL, percent: 20 }, .Picture("3-coming"), .Click("Cancel the download of Hy-MT3 1.8B"),
+    .Click("Download Hy-MT3 1.8B"), .IsComing { id: service.HY_SMALL, percent: 20 }, .Click("Close ???Translation"),
+    .Click("Choose the speech model"), .Click("Download Phonon 31M"), .Click("Download Kokoro 82M"), .Picture("4-waiting"), .Click("Close ???Speech"),
+    .Click("Download GigaAM v4"), .Picture("5-languages"), .Uses(service.HY_SMALL), .Uses(service.KOKORO), .Uses(service.GIGAAM), .Picture("6-there"),
+    .Click("Audio, button"), .Click("Play English through, button"), .Click("No output, button"), .Click("Choose a file"), .CanStart,
+    .Click("Live, button"), .Click("Start, button"), .Phrases(3), .Picture("7-kokoro"), .Click("Stop, button"), .IsReady,
+    .Click("Languages, button"), .Click("Change the speech model"), .Click("Use Phonon 31M"), .Uses(service.PHONON), .Picture("8-speech"), .Click("Close ???Speech"),
+    .Click("Live, button"), .Click("Start, button"), .Phrases(3), .Click("Stop, button"), .IsReady, .Close,
+    ]
+}
+
 /// The app closes by itself.
 priv fn update() -> Vec<Step> { [.Click("Restart to update, button")] }
 
-/// Loading takes a while, and so does a recording of a minute.
-priv const PATIENCE_NS: u64 = 150_000_000_000
+/// Loading takes a while, and so does a recording of a minute or a download.
+priv const PATIENCE_NS: u64 = 300_000_000_000
 
 struct Script {
     steps: Vec<Step>
@@ -89,11 +109,15 @@ struct Script {
     since_ns: u64
     turned_ns: u64 = 0
     longest_ns: u64 = 0
+    longest_in: str = "nothing"
 }
 
 fn Script.turn(mut t: Script, mut r: ui.app.Runner<ui.app.Main, app.Msg>, s: app.State) needs { app.Bell, ui.WindowHost, std.sys.Clock, std.sys.Stdio } {
     let now = std.sys.Clock.now()
-    if t.turned_ns > 0 { t.longest_ns = std.num.max(t.longest_ns, now - t.turned_ns) }
+    if t.turned_ns > 0 && now - t.turned_ns > t.longest_ns {
+        t.longest_ns = now - t.turned_ns
+        t.longest_in = if t.at < t.steps.len() { "${t.steps[t.at]}" } else { "closing" }
+    }
     t.turned_ns = now
     if t.at == t.steps.len() { return }
     let step = t.steps[t.at].clone()
@@ -144,6 +168,8 @@ priv fn Script.is_done(t: Script, step: Step, mut r: ui.app.Runner<ui.app.Main, 
         .HasWord { russian } => s.settings.terms.any({ term => term.russian == russian })
         .PastServices { count } => s.past.len() == count
         .Keeps { retention } => s.settings.retention == retention
+        .IsComing { id, percent } => s.standing(id) is .Coming(part) && part * 100.0 >= percent.to_f32()
+        .Uses { id } => s.standing(id) is .InUse
         .HasRead => s.opened is .Some(o) && !o.lines.is_empty()
     }
 }

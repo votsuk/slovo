@@ -15,10 +15,6 @@
 
 **Updates.** Slovo finds newer versions by itself. Click **Restart to update** at the bottom left, best not right before a service: until Slovo is signed, the Mac may ask for the microphone again. The `.deb` and `.rpm` are updated by hand.
 
-**Models.** They are 5.5 GB and not included. The README lists them with links, under "Add the models". They go into this folder:
-
-- Mac: `~/Library/Application Support/Slovo/models`
-- Windows: `%LOCALAPPDATA%\Slovo\models`
-- Linux: `~/.local/share/Slovo/models`
+**Models.** They are not included. Open **Languages** in Slovo and download a translation model, a speech model and the Russian recognition; the recommended ones are 5.5 GB together. Those you already have are found by themselves.
 
 The Windows and Linux versions are new. They have been tried only on test computers without a graphics card, microphone or loudspeaker.

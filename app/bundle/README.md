@@ -1,6 +1,6 @@
 # The app as a file to install
 
-`tools/build-deps.sh`, once, and then `tools/make-app.sh` make the app in `.work/`. Inside are the program, its own `llama-server` in `Helpers`, and in `Resources` the fonts, the version and the licenses of everything it is made of. These lie the same way on every system. What people download is made from it:
+`tools/build-deps.sh`, once, and then `tools/make-app.sh` make the app in `.work/`. Inside are the program, its own `llama-server` in `Helpers`, on a Mac also `audiocpp_server` for the voice model Kokoro, and in `Resources` the fonts, the version and the licenses of everything it is made of. These lie the same way on every system. What people download is made from it:
 
 | System | Made by |
 |---|---|
@@ -29,7 +29,7 @@ The app is dark because `ui.app` opens a dark window. macOS has no `Info.plist` 
 Windows 10 or 11 on an Intel or AMD processor. Open the `.exe`. It installs for you alone and asks for no administrator.
 
 1. Because the installer is not signed, Windows may say "Windows protected your PC". Click **More info**, then **Run anyway**.
-2. Put the models in `%LOCALAPPDATA%\Slovo\models`. Paste `%LOCALAPPDATA%` into the address bar of the Explorer to get there.
+2. Open **Languages** in Slovo and download the models. They go into `%LOCALAPPDATA%\Slovo\models`.
 3. If Slovo hears nothing, open Settings, Privacy & security, Microphone, and let desktop apps use it.
 
 To update, open the newer installer. Removing Slovo in Settings, Apps keeps the models and past services.
@@ -45,7 +45,7 @@ Take the files with `x64` in the name for an Intel or AMD processor. They need U
 | openSUSE | `sudo zypper --no-gpg-checks install ./Slovo-*.rpm` | `sudo zypper remove slovo` |
 | Others | nothing to install: `chmod +x Slovo-*.AppImage`, then open it | delete the file |
 
-Put the models in `~/.local/share/Slovo/models`. They and past services stay when Slovo is removed. To update, install the newer file the same way.
+Open **Languages** in Slovo and download the models. They go into `~/.local/share/Slovo/models`. They and past services stay when Slovo is removed. To update, install the newer file the same way.
 
 If the AppImage says that FUSE is missing, start it with `--appimage-extract-and-run`.
 
@@ -63,7 +63,7 @@ Slovo draws and translates through Vulkan, which needs the driver of the graphic
 It needs an Apple silicon Mac with macOS 15 or newer and 16 GB of memory, and:
 
 1. **The app**, from the DMG of a release.
-2. **The models**, about 5.5 GB, in `~/Library/Application Support/Slovo/models`. The list is in the main README.
+2. **The models**, about 5.5 GB, which you choose and download in the app under **Languages**.
 
 A version that is not signed with an Apple Developer ID is blocked the first time:
 

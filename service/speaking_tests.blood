@@ -22,3 +22,23 @@ test "phrases that do not get through are told once, until one is spoken again" 
     }
     assert told == ["About.Broken: Nobody hears what is said now: a", "About.Behind: This was left out, because it came too late: Мир вам", "About.Broken is over", "About.Broken: Nobody hears what is said now: the last 3 phrases were left out", "About.Broken is over"]
 }
+
+/// Kokoro itself, where both its server and its model are there.
+@target(os: "macos")
+test "Kokoro speaks without silence around it, and is started again when it breaks" {
+    provide { std.sys.Host, voice.Native } {
+        let installed = Installation { speech: KOKORO, ..Installation.find(model_folder(), ".deps/audio.cpp/build/bin") }
+        if !installed.missing("am_michael").is_empty() { return }
+        let speaker = Speaker.open(installed, "am_michael")?
+        defer speaker.close()
+        let said = speaker.speak("Let us open Colossians 3:16.")?
+        let seconds = said.len().to_f64() / 24_000.0
+        assert seconds > 1.5 && seconds < 5.0 && speaker.restarts == 0
+        let _ = std.sys.Process.run(std.sys.argv_command(["pkill", "-9", "-f", "audiocpp_server.*--port 84"]))?
+        assert speaker.speak("Let us open Colossians 3:16.")?.len() == said.len() && speaker.restarts == 1
+        // A voice that it does not know is an error, and leaves no server behind.
+        let wrong = Speaker.open(installed, "nobody")?
+        defer wrong.close()
+        assert (try wrong.speak("Amen.")) is .Err(_)
+    }
+}

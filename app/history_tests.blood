@@ -60,7 +60,7 @@ test "lengths and times read naturally" {
 
 test "a folder name cannot break out of the Windows command" {
     let command = trash_command(.Windows, "C:\\it's $$HOME")
-    assert command[3].contains("DeleteDirectory('C:\\it''s $$HOME', 'OnlyErrorDialogs', 'SendToRecycleBin')")
+    assert command[3].contains("::$$what('C:\\it''s $$HOME', 'OnlyErrorDialogs', 'SendToRecycleBin')")
     assert trash_command(.MacOs, "/a b") == ["/usr/bin/trash", "-s", "/a b"] && trash_command(.Linux, "/a b") == ["gio", "trash", "/a b"]
 }
 
@@ -75,11 +75,11 @@ test "the list says the day and the time apart, and keeps a name that someone ga
     assert (PastService { folder: "Rehearsal with Anna", ..p.clone() }).short_title() == ("Rehearsal with Anna", "")
 }
 
-test "missing files are named by their place among the models, and character voices are left out" {
+test "models are found once all of their files are there, and character voices are left out" {
     provide { std.sys.MemFs } {
-        let installed = service.Installation { models: "/models", server: "/opt/llama-server", translation_model: "big.gguf" }
+        let installed = service.Installation { models: "/models", server: "/opt/llama-server", }
         let bad = find_models(installed)
-        assert bad.missing.contains("llama-server") && bad.missing.contains("big.gguf") && bad.missing.any({ file => file.contains("phonon-31m-en") }) && bad.translation == "" && bad.voices == [BUILT_IN_VOICE]
+        assert bad.programs == ["llama-server"] && bad.installed.is_empty() && bad.unfit == [service.KOKORO] && bad.voices == [BUILT_IN_VOICE]
         let voices = "/models/${if std.os.target() is .MacOs { "phonon-coreml/phonon-31m-en" } else { "phonon-31m-en" }}/voices"
         for file in installed.missing(BUILT_IN_VOICE) {
             if file.ends_with("-en") { continue }
@@ -91,7 +91,7 @@ test "missing files are named by their place among the models, and character voi
             std.sys.write_text("$voices/$voice.safetensors", "")?
         }
         let all = find_models(installed)
-        assert all.missing.is_empty() && all.translation == "big.gguf"
+        assert all.programs.is_empty() && all.installed == [service.GIGAAM, service.HY_7B, service.PHONON]
         // By name and with the accent, which is not known of a voice that someone added.
         assert [voice_label(v) for v in all.voices] == ["Alfie (British)", "Hadley (American)", "Our Pastor", "Reuben (British)", "Zoey (American)"]
         assert all.voices.contains(BUILT_IN_VOICE)

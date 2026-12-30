@@ -31,11 +31,11 @@ priv fn Output.works(mut o: Output, began: Began, controls: Controls, wires: Wir
 priv const LOOK_NS: u64 = 200_000_000
 
 pub fn speak_all(setup: Setup, controls: Controls, wires: Wires)
-needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs } fails { voice.Error, std.sys.IoError } {
+needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process } fails { voice.Error, std.sys.IoError } {
     defer std.sync.Channel.close(wires.translated)
-    let speaker = voice.Speaker.open(setup.installed.phonon(), setup.voice)?
+    let speaker = provide { Hurry(wires.halting.share()) } { Speaker.open(setup.installed, setup.voice)? }
     defer speaker.close()
-    let _ = speaker.speak("Grace and peace to you.")?
+    let _ = provide { Hurry(wires.halting.share()) } { speaker.speak("Grace and peace to you.")? }
     let .Some(began) = wires.wait_for_start(.Voice) else { return }
     let results = Results.new(setup.results_folder)
     defer results.close()
@@ -62,7 +62,10 @@ needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs } fails { voice.Error, 
             }
         }
         if phrase.silence.is_none() {
-            match move try speaker.speak(phrase.english) {
+            let restarts = speaker.restarts
+            let said = provide { Hurry(wires.halting.share()) } { try speaker.speak(phrase.english) }
+            if speaker.restarts > restarts && said is .Ok(_) { wires.trouble(.Restart, "The English voice stopped working and was started again.") }
+            match move said {
                 .Ok(spoken) => { samples = spoken }
                 .Err(e) => { phrase.silence = .Some(.Broken("speech failed: ${e.reason}")) }
             }

@@ -1,0 +1,86 @@
+/// Runs `audiocpp_server` beside this process and asks it to speak.
+namespace narrate
+
+@derive(std.Eq, std.Show)
+pub enum Error {
+    /// Something already listens on the port. It is not ours, so it is left alone.
+    PortBusy { port: u16 }
+    /// The server could not start; `reason` ends with what it printed.
+    NotStarted { reason: str }
+    /// The server exited, was too slow or answered with an error. Start a new `Narrator`.
+    Broken { reason: str }
+}
+
+/// A server that has loaded Kokoro and speaks in one voice. Must be given to `Narrator.stop`.
+pub linear struct Narrator {
+    priv server: helper.Server
+    priv voice: str
+}
+
+/// The first start on a computer prepares the graphics processor, which takes about ten seconds.
+priv const START_LIMIT_MS: u64 = 60_000
+/// A phrase this late is no use to a listener.
+priv const ANSWER_LIMIT_MS: u64 = 15_000
+
+@derive(std.Json)
+priv struct Request {
+    model: str = MODEL_ID
+    input: str
+    voice: str
+    language: str
+    /// The same text always gives the same audio.
+    seed: u64 = 1
+}
+
+priv const MODEL_ID: str = "voice"
+
+/// Starts `server_path` with the Kokoro file `model`. `voice` is one of Kokoro's names, such as
+/// `am_michael`: an American man. A wrong one is only noticed by `speak`.
+pub fn Narrator.start(server_path: str, model: str, voice: str, port: u16) -> Narrator
+needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { Error } {
+    let words = [
+        "--no-ui", "--host", "127.0.0.1", "--port", "$port", "--backend", if std.os.target() is .MacOs { "metal" } else { "cpu" },
+        "--model", model.clone(), "--family", "kokoro_tts", "--model-id", MODEL_ID, "--task", "tts", "--mode", "offline",
+    ]
+    try { Narrator { server: helper.Server.start(server_path, words, port, START_LIMIT_MS)?, voice: voice.clone() } } catch {
+        helper.Error.PortBusy { port: taken } => fail .PortBusy { port: taken }
+        helper.Error.NotStarted { reason } => fail .NotStarted { reason }
+    }
+}
+
+/// Speaks `text` and returns when all of it is ready: 24 kHz mono samples in [-1, 1], with a lot of
+/// silence at both ends.
+pub fn Narrator.speak(mut n: Narrator, text: str) -> Vec<f32> needs { std.sys.Net, std.sys.Clock } fails { Error } {
+    let request = Request { input: text.clone(), voice: n.voice.clone(), language: if n.voice.starts_with("b") { "en-gb" } else { "en-us" } }
+    let reply = try { n.server.post("/v1/audio/speech", std.json.encode(request), ANSWER_LIMIT_MS)? } catch {
+        e => fail .Broken { reason: "$e" }
+    }
+    if reply.status != 200 { fail .Broken { reason: "status ${reply.status}: ${reply.text()}" } }
+    if samples_in(reply.body) is .Some(samples) { samples } else { fail .Broken { reason: "the answer is not 24 kHz speech" } }
+}
+
+/// Kills the server and waits until it is gone.
+pub fn Narrator.stop(move n: Narrator) needs { std.sys.Process } {
+    let Narrator { server, .. } = move n
+    server.stop()
+}
+
+/// The header that Kokoro's answers have: 16-bit mono at 24 kHz, and nothing but samples behind it.
+priv const HEADER: u64 = 44
+
+priv fn samples_in(wav: [u8]) -> Option<Vec<f32>> {
+    if wav.len() < HEADER || std.text.from_utf8_lossy(wav[..4]) != "RIFF" || std.text.from_utf8_lossy(wav[36..40]) != "data" { return .None }
+    if number(wav, 20) != 0x1_0001 || number(wav, 24) != 24_000 || number(wav, 34) & 0xffff != 16 { return .None }
+    let samples: Vec<f32> = Vec.with_capacity((wav.len() - HEADER) / 2)
+    for i in 0..(wav.len() - HEADER) / 2 {
+        let at = HEADER + i * 2
+        let bits = wav[at].to_i32() | wav[at + 1].to_i32() << 8
+        samples.push((if bits >= 0x8000 { bits - 0x1_0000 } else { bits }).to_f32() / 32768.0)
+    }
+    .Some(samples)
+}
+
+/// Four bytes, the lowest first.
+priv fn number(wav: [u8], at: u64) -> u64 {
+    wav[at].to_u64() | wav[at + 1].to_u64() << 8 | wav[at + 2].to_u64() << 16 | wav[at + 3].to_u64() << 24
+}

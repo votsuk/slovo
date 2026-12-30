@@ -28,6 +28,12 @@ pub enum Scene {
     Rehearsal
     Languages
     VoiceMenu
+    FirstModels
+    TranslationModels
+    AllModels
+    SpeechModels
+    ModelsComing
+    ModelFailed
     Vocabulary
     Editing
     NoHistory
@@ -57,8 +63,8 @@ pub fn state(scene: Scene, said: [app.Line]) -> app.State {
     send(mut s, .Devices { inputs: [device("MacBook Pro Microphone", 1, true), device("SQ-5 Mixer", 32, false)], outputs: [device("MacBook Pro Speakers", 2, true), device("External Headphones", 2, false)], access })
     send(mut s, .ModelsFound(app.Models {
         folder: "/Users/anna/Library/Application Support/Slovo/models"
-        missing: if scene is .Missing { ["Hy-MT3-7B-Q4_K_M.gguf"] } else { [] },
-        translation: "Hy-MT3-7B-Q4_K_M.gguf", voices: ["Alfie", "Brooklyn", "Elodie-Rose", "Hadley", "Miles", "Preston", "default", "Trevor", "Zoey"],
+        installed: if scene is .Missing | .FirstModels { [] } else { [service.GIGAAM, service.HY_7B, service.PHONON, service.HY_SMALL] },
+        voices: ["Alfie", "Brooklyn", "Elodie-Rose", "Hadley", "Miles", "Preston", "default", "Trevor", "Zoey"],
     }))
     send(mut s, .UseInput(app.Chosen { id: "SQ-5 Mixer", name: "SQ-5 Mixer" }))
     send(mut s, .UseChannel(17))
@@ -117,6 +123,23 @@ pub fn state(scene: Scene, said: [app.Line]) -> app.State {
             send(mut s, .RecordingPicked("/Users/anna/Sermons/2026-12-20 Колоссянам 3.mp3"))
         }
         .Languages | .VoiceMenu => send(mut s, .Show(.Languages))
+        .FirstModels => send(mut s, .Show(.Languages))
+        .TranslationModels | .AllModels | .SpeechModels | .ModelFailed => {
+            send(mut s, .Show(.Languages))
+            send(mut s, .OpenModels(if scene is .SpeechModels { .Speech } else { .Translation }))
+            if scene is .AllModels { send(mut s, .ShowAllModels(true)) }
+            if scene is .ModelFailed {
+                send(mut s, .DownloadModel(service.INDEX))
+                send(mut s, .Failed(.DownloadModel { id: service.INDEX, why: .NoConnection }))
+            }
+        }
+        .ModelsComing => {
+            send(mut s, .Show(.Languages))
+            send(mut s, .OpenModels(.Translation))
+            send(mut s, .DownloadModel(service.INDEX))
+            send(mut s, .DownloadModel(service.HY_7B_LARGE))
+            send(mut s, .ModelComing { id: service.INDEX, bytes: 2_430_000_000 })
+        }
         .Vocabulary => send(mut s, .Show(.Vocabulary))
         .Editing => {
             send(mut s, .Show(.Vocabulary))

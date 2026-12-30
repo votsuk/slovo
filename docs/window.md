@@ -39,7 +39,7 @@ Names and meaning are fixed. `needs`, `fails`, `mut` and `move` may be added as 
 ### service
 
     pub enum Source { Device { id: str, channel: u64 }, Recording { path: str } }
-    pub struct Installation { models: str, server: str, translation_model: str }  // where the files are: find(), missing(voice), voices(), sample(voice, text)
+    pub struct Installation { models: str, server: str, narrator: str, translation: str, speech: str }  // where the files are and which are chosen: find(), missing(voice), voices(), sample(voice, text)
     pub struct Setup { installed: Installation, source, output_id: Option<str>, results_folder: str, glossary: Vec<core.Term>, voice: str }
     pub enum Event {
         Loading { what: str }
@@ -70,7 +70,7 @@ Settings live in `~/Library/Application Support/Slovo/settings.json` (`%LOCALAPP
 
 - **Live** (opens first). Start/Stop button in the header, and beside it the one thing that matters now: that it translates, or that nobody hears anything. A card with rows: Speaker (level meter and Good / Quiet / No sound), Delay, English sound (mute switch; a click anywhere on the row flips it), Time running. Below it the transcript, newest at the bottom and kept in view unless the user scrolled up: Russian in muted text, English beneath in bright text. Trouble shows as a colored strip above the card in plain words with what to do, the two most urgent only. What keeps listeners from hearing comes first and cannot be dismissed. Loading shows which model is loading.
 - **Audio.** Input: a device and its channel, or a recording for a rehearsal. English output: a device, or none. A note that a loudspeaker near the microphone will be heard by it, so use headphones.
-- **Languages.** From Russian, to English, the voice (ordinary voices only, by name and with their accent, Miles at first; choosing one lets it say "Hi, I'm Alfie." through the English output), the translation model found on disk. No controls that do nothing.
+- **Languages.** From Russian, to English, the voice (ordinary voices only, by name and with their accent, Miles at first; choosing one lets it say "Hi, I'm Alfie." through the English output), and the models. The translation and the speech model each open a sheet as in Hex: up to three side by side with the recommended one marked, what was measured, and In use, Use, or Download with its size and then its progress. "More models" lists all of them. The Russian recognition has only one, so it is a plain row. No controls that do nothing.
 - **Vocabulary.** The church terms: Russian, English. Add, edit, delete, and restore the originals.
 - **History.** Past services by date with length and phrase count. They are a list on the left, and the one that is open shows both transcripts on the right, with buttons to show it in Finder and to delete it. That asks on the page, not in a dialog, because the Trash can give it back.
 - **Settings.** How long past services are kept: off, 24 hours, 7 days, 30 days (at first) or forever. Older ones go to the Trash when the app opens, once an hour, and when the period is shortened. A folder that someone renamed stays. With "off", a service is still written while it runs, so that a crash loses nothing, and goes to the Trash when it ends. "Clear history" moves all of them there, after asking.
@@ -85,6 +85,8 @@ Words on screen are plain, in sentence case, and say what to do. No model names 
 
 ## Safety
 
-- Start is refused, with the reason, when a model file is missing.
+- Start is refused, with the reason, when a model is missing.
+- During a service models cannot be downloaded, changed or deleted, and a running download waits.
+- A model in use cannot be deleted.
 - Closing the window while live asks first, then stops the service cleanly.
 - A failure in one part never closes the window.

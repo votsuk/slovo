@@ -80,7 +80,7 @@ needs { speech.Native, sound.Native, Devices, std.sys.Clock } fails { speech.Err
 
 /// Also warms recognition.
 priv fn open_listener(models: str) -> speech.Listener needs { speech.Native } fails { speech.Error } {
-    speech.Listener.open("$models/$VOICE_DETECTION", "$models/$RECOGNITION")?
+    speech.Listener.open("$models/$VOICE_DETECTION", "$models/$GIGAAM")?
 }
 
 /// Does `job`, and once more with a new listener if it fails: after one failed command, Metal refuses

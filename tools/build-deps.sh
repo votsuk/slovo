@@ -97,8 +97,19 @@ case $target in
             -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DLLAMA_OPENSSL=OFF \
             -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_IS_DEV=OFF
         cmake --build .deps/llama.cpp/build --target llama-server -j "$jobs"
+        # v0.9.9 of audio.cpp, for the voice model Kokoro alone. Its own programs lack eSpeak, without
+        # which it cannot say a name that is not in its word list.
+        fetch audio.cpp https://github.com/0xShug0/audio.cpp 488cdc6f4b2e16ce01f000c5d93e717e70c0ff76
+        cmake -S .deps/audio.cpp -B .deps/audio.cpp/build "${portable[@]}" \
+            -DAUDIOCPP_DEPLOYMENT_BUILD=ON -DAUDIOCPP_MODEL_SET=custom -DAUDIOCPP_MODELS=kokoro_tts -DAUDIOCPP_STATIC_ESPEAK=ON \
+            -DENGINE_ENABLE_METAL=ON -DENGINE_ENABLE_OPENMP=OFF -DENGINE_ENABLE_NATIVE_CPU=OFF -DGGML_METAL_EMBED_LIBRARY=ON
+        cmake --build .deps/audio.cpp/build --target audiocpp_server -j "$jobs"
+        # What it looks for beside itself. Of the words of 100 languages it only needs the English ones.
+        words=.deps/audio.cpp/build/bin/espeak-ng-data
+        rm -rf "$words" && mkdir -p "$words/lang/gmw"
+        (cd .deps/audio.cpp/build/_deps/espeak-static/build/espeak-ng-data && cp phondata phonindex phontab intonations en_dict ../../../../bin/espeak-ng-data/ && cp lang/gmw/en* ../../../../bin/espeak-ng-data/lang/gmw/)
         # The linker only warns about this, and the app would quit at launch on an older Mac.
-        for file in speech/vendor/lib/*.a voice/vendor/lib/*.a .deps/llama.cpp/build/bin/llama-server; do
+        for file in speech/vendor/lib/*.a voice/vendor/lib/*.a .deps/llama.cpp/build/bin/llama-server .deps/audio.cpp/build/bin/audiocpp_server; do
             if otool -l "$file" | awk -v most="$MACOSX_DEPLOYMENT_TARGET" '$1 == "minos" && $2 + 0 > most + 0 { found = 1 } END { exit !found }'; then
                 echo "build-deps: $file needs a newer macOS than $MACOSX_DEPLOYMENT_TARGET" >&2
                 exit 1

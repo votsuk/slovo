@@ -1,0 +1,14 @@
+namespace helper
+
+test "a reply is read only when all of it arrived" {
+    assert read("HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\r\nдa!") == "200 дa!"
+    assert read("HTTP/1.1 503 Busy\r\n\r\n") == "503 "
+    for cut in ["", "HTTP/1.1 200 OK\r\nContent-Le", "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{\"a\""] {
+        assert read(cut) == "0 "
+    }
+}
+
+priv fn read(text: str) -> str {
+    let reply = parse(std.bytes.of_str(text)) ?? Reply { status: 0, body: [] }
+    "${reply.status} ${reply.text()}"
+}

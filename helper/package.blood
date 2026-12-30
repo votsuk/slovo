@@ -1,0 +1,6 @@
+/// Programs of ours that run beside this one and answer on a port of this computer: how they are
+/// started, asked and ended.
+Package {
+    name: "helper"
+    caps: [.Net, .Process, .Clock]
+}

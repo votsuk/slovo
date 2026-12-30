@@ -55,6 +55,21 @@ pub fn Speaker.speak(mut s: Speaker, text: str) -> Vec<f32> needs { Native } fai
     samples
 }
 
+/// Speech of another engine without the silence around it, but for 0.12 s at each end.
+pub fn without_silence(samples: [f32]) -> Vec<f32> {
+    let end = spoken_len(samples)
+    let from: u64 = 0
+    while from + WINDOW <= end {
+        let energy: f32 = 0.0
+        for x in samples[from..from + WINDOW] { energy += x * x }
+        if energy > SILENCE * WINDOW.to_f32() { break }
+        from += WINDOW
+    }
+    let kept: Vec<f32> = []
+    for x in samples[std.u64.saturating_sub(from, KEPT_SILENCE)..end] { kept.push(x) }
+    kept
+}
+
 /// 10 ms at 24 kHz.
 priv const WINDOW: u64 = 240
 priv const KEPT_SILENCE: u64 = 12 * WINDOW

@@ -1,0 +1,162 @@
+/// Downloads models, on a thread of its own because one may take an hour. What arrived of a file is
+/// kept beside its place as `.part`, so a download goes on where it stopped, also after the app was
+/// closed. Only a file with the right checksum gets its name.
+namespace app
+
+/// How often it tries again when nothing more comes.
+priv const TRIES: u64 = 4
+/// What should be left on the disk for the services.
+priv const SPARE_BYTES: u64 = 500_000_000
+
+/// Brings one model after the other, until `wanted` is closed. Whatever comes next, another one or
+/// `.None`, ends the one before.
+pub fn run_downloads(places: Places, wanted: std.sync.Channel<Option<str>>, mail: Mail) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Bell } {
+    let folder = "${places.folder}/models"
+    while (try wanted.recv()).ok() is .Some(wish) {
+        let .Some(id) = wish else { continue }
+        let .Some(m) = service.model(id) else { continue }
+        match bring_model(folder, m, wanted, mail) {
+            .Done => mail.send(.ModelArrived(id))
+            .Superseded => {}
+            .Failed(why) => mail.send(.Failed(.DownloadModel { id, why }))
+        }
+    }
+}
+
+@derive(Copy, Eq, Show)
+enum Ending {
+    Done
+    Superseded
+    Failed { why: Mishap }
+}
+
+fn bring_model(folder: str, m: service.Model, wanted: std.sync.Channel<Option<str>>, mail: Mail) -> Ending
+needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Bell } {
+    if (try std.sys.Fs.make_dir_all(folder)) is .Err(_) { return .Failed(.NotSaved) }
+    let here: u64 = 0
+    for f in m.files { here += std.num.min(bytes_of("$folder/${f.path}") + bytes_of(part_of("$folder/${f.path}")), f.bytes) }
+    // An archive needs its room twice.
+    let wants = m.bytes() - std.num.min(here, m.bytes()) + if m.unpacks_into.is_empty() { 0 } else { m.bytes() }
+    if free_bytes(folder) is .Some(free) && free < wants + SPARE_BYTES { return .Failed(.NoSpace) }
+    let before: u64 = 0
+    for f in m.files {
+        let ending = bring_file(folder, m, f, before, wanted, mail)
+        if ending != .Done { return ending }
+        before += f.bytes
+    }
+    if m.unpacks_into.is_empty() { return .Done }
+    let done = unpack_model(folder, m, wanted)
+    if is_superseded(wanted) { .Superseded } else if done { .Done } else { .Failed(.NotSaved) }
+}
+
+/// `before` is how much of the model came with the files before this one.
+priv fn bring_file(folder: str, m: service.Model, f: service.File, before: u64, wanted: std.sync.Channel<Option<str>>, mail: Mail) -> Ending
+needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Bell } {
+    let path = "$folder/${f.path}"
+    let part = part_of(path)
+    if bytes_of(path) == f.bytes { return .Done }
+    if (try std.sys.Fs.make_dir_all(std.path.parent(path) ?? folder)) is .Err(_) { return .Failed(.NotSaved) }
+    // Of another version of the file.
+    if bytes_of(part) > f.bytes { let _ = (try std.sys.Fs.remove(part)).ok() }
+    let told: u64 = 0
+    let failed: u64 = 0
+    mail.send(.ModelComing { id: m.id.clone(), bytes: before + bytes_of(part) })
+    while bytes_of(part) < f.bytes {
+        let had = bytes_of(part)
+        let _ = finishes_while([
+            // "-q" has to be the first. It gives up when almost nothing comes for a while.
+            if std.os.target() is .MacOs { "/usr/bin/curl" } else { "curl" }, "-q", "-sSfL", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "10",
+            "--speed-limit", "1000", "--speed-time", "20", "--max-filesize", "${f.bytes}", "-A", "Slovo", "-C", "-", "-o", part.clone(), f.url.clone(),
+        ], wanted) { =>
+            let now = bytes_of(part)
+            // Each one draws the window.
+            if now >= told + m.bytes() / 500 {
+                told = now
+                mail.send(.ModelComing { id: m.id.clone(), bytes: before + now })
+            }
+        }
+        if is_superseded(wanted) { return .Superseded }
+        if bytes_of(part) >= f.bytes { break }
+        failed = if bytes_of(part) > had { 0 } else { failed + 1 }
+        if failed >= TRIES {
+            return .Failed(if (free_bytes(folder) ?? SPARE_BYTES) < 10_000_000 { .NoSpace } else { .NoConnection })
+        }
+        std.sys.Clock.sleep(std.time.millis(1000))
+    }
+    mail.send(.ModelComing { id: m.id.clone(), bytes: before + f.bytes })
+    match checksum(part, wanted) {
+        .Some(sum) => {
+            if sum != f.sha256 {
+                let _ = (try std.sys.Fs.remove(part)).ok()
+                return .Failed(.Damaged)
+            }
+        }
+        .None => return if is_superseded(wanted) { .Superseded } else { .Failed(.NotSaved) }
+    }
+    if (try std.sys.Fs.rename(part, path)) is .Ok(_) { .Done } else { .Failed(.NotSaved) }
+}
+
+/// The archive holds a folder called like the model. One that is there already is broken, or nobody
+/// would have downloaded it again, but it may hold voices that someone added.
+priv fn unpack_model(folder: str, m: service.Model, wanted: std.sync.Channel<Option<str>>) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let archive = "$folder/${m.files[0].path}"
+    let into = part_of("$folder/${m.unpacks_into}")
+    let _ = (try std.sys.Fs.remove_tree(into)).ok()
+    if (try std.sys.Fs.make_dir_all(into)) is .Err(_) || (try std.sys.Fs.make_dir_all("$folder/${m.unpacks_into}")) is .Err(_) { return false }
+    let done = finishes(["/usr/bin/ditto", "-x", "-k", archive.clone(), into.clone()], wanted)
+        && is_trashed("$folder/${m.unpacks_into}/${m.id}")
+        && (try std.sys.Fs.rename("$into/${m.id}", "$folder/${m.unpacks_into}/${m.id}")) is .Ok(_)
+    let _ = (try std.sys.Fs.remove_tree(into)).ok()
+    if done { let _ = (try std.sys.Fs.remove(archive)).ok() }
+    done
+}
+
+priv fn is_trashed(path: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    try { trash_service(path)?; true } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => false }
+}
+
+priv fn part_of(path: str) -> str { "$path.part" }
+
+/// 0 when it is not there.
+priv fn bytes_of(path: str) -> u64 needs { std.sys.Fs } {
+    let stat = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return 0 }
+    stat.len
+}
+
+/// `.None` when it cannot be read or is not wanted any more.
+priv fn checksum(path: str, wanted: std.sync.Channel<Option<str>>) -> Option<str> needs { std.sys.Fs } {
+    let file = std.sys.Fs.open(path, .Read) catch { std.sys.IoError { .. } => return .None }
+    let sum = std.crypto.Sha256.new()
+    let some = std.bytes.Bytes.new()
+    let at: u64 = 0
+    let whole = loop {
+        if is_superseded(wanted) { break false }
+        some.clear()
+        match try std.sys.Fs.read_at(file, at, 4_194_304, mut some) {
+            .Ok(0) => break true
+            .Ok(n) => { sum.update(some.view_of()); at += n }
+            .Err(_) => break false
+        }
+    }
+    std.sys.Fs.close_quiet(move file)
+    if whole { .Some(std.enc.hex_str(sum.finish())) } else { .None }
+}
+
+/// How much room the disk has where `folder` is; `.None` when nobody knows.
+priv fn free_bytes(folder: str) -> Option<u64> needs { std.sys.Process } {
+    let words: Vec<str> = if std.os.target() is .Windows {
+        ["powershell", "-NoProfile", "-Command", "(Get-Item -LiteralPath '${folder.replace("'", "''")}').PSDrive.Free"]
+    } else { ["df", "-Pk", folder.clone()] }
+    let output = std.sys.Process.run(std.sys.Command { stdout: .Capture, ..std.sys.argv_command(words) }) catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => return .None }
+    free_in(std.os.target(), output.stdout)
+}
+
+/// `df` says it in kilobytes, in the fourth column of its second line.
+fn free_in(os: std.os.Os, said: str) -> Option<u64> {
+    if os is .Windows { return (try std.num.parse_u64(said.trim())).ok() }
+    let lines = said.trim().split("\n")
+    if lines.len() < 2 { return .None }
+    let columns = [word.clone() for word in lines[lines.len() - 1].split(" ") if !word.is_empty()]
+    if columns.len() < 4 { return .None }
+    if (try std.num.parse_u64(columns[3])).ok() is .Some(kilobytes) { .Some(kilobytes * 1024) } else { .None }
+}

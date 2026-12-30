@@ -103,6 +103,8 @@ priv fn least(scene: app.pictures.Scene) -> u64 {
     match scene {
         // The two buttons and the dimmed window.
         .Leaving => 3
+        // The cross and the dimmed window, and what can be done with each model.
+        .TranslationModels | .AllModels | .SpeechModels | .ModelsComing | .ModelFailed => 3
         // Only the sidebar: there is nothing to do, or nothing may be changed.
         .AudioLive | .NoHistory => 6
         .AudioMenu | .VoiceMenu | .OutputMenu => 9

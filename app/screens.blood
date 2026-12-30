@@ -27,6 +27,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 .History => history_page(s, mut v)
                 .Settings => settings_page(s, mut v)
             })
+        if s.picker is .Some(p) { model_picker(s, p, mut v) }
         if s.question() is .Some(q) { confirm(mut v, q.title, q.body, q.yes, .No, .Yes) }
     }
 }
@@ -189,11 +190,17 @@ priv fn languages_page(s: State, mut v: ui.View<Msg>) {
             divider(mut v)
             row(mut v, "to", .Languages, "Listeners hear", "") { mut v => short(mut v, "text", "English", .Body) }
             divider(mut v)
-            row(mut v, "voice", .Speaker, "English voice", "") { mut v => menu_of(s, .Voice, "English voice", mut v) }
+            row(mut v, "voice", .Speaker, "English voice", "") { mut v =>
+                if s.is_ready(.Speech) { menu_of(s, .Voice, "English voice", mut v) } else { short(mut v, "text", "Comes with the speech model", .Muted) }
+            }
         }
         section_title(mut v, "Translation")
         card(mut v, "translation") { mut v =>
-            row(mut v, "model", .Vocabulary, "Translation model", "Found on this computer") { mut v => short(mut v, "text", s.translation_text(), .Body) }
+            model_row(s, "model", .Vocabulary, "Translation model", .Translation, mut v)
+            divider(mut v)
+            model_row(s, "speech", .Speaker, "Speech model", .Speech, mut v)
+            divider(mut v)
+            model_row(s, "hearing", .Audio, "Russian recognition", .Hearing, mut v)
         }
     }
 }

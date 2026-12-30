@@ -69,7 +69,7 @@ server.serve_forever()
 /// Asks a new server twice. Each answer comes with the number of restarts so far.
 priv fn ask_twice(program: str, folder: str, model: str) -> str
 needs { std.sys.Env, std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } {
-    let setup = Setup { installed: Installation { models: folder.clone(), server: program.clone(), translation_model: model.clone() }, ..setup_for(.Recording(""), "") }
+    let setup = Setup { installed: Installation { models: folder.clone(), server: program.clone(), translation: model.clone() }, ..setup_for(.Recording(""), "") }
     let log = ""
     with_wires<(), translate.Error>({ wires =>
         let s = Server.start(setup, wires)?

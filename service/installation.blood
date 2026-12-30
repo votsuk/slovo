@@ -6,49 +6,76 @@ pub struct Installation {
     pub models: str
     /// `llama-server`. A path: an app that was opened with a double click has a `PATH` without Homebrew.
     pub server: str
-    /// A file in `models`. The small model gets Bible verses wrong, so it is never chosen here.
-    pub translation_model: str = "Hy-MT3-7B-Q4_K_M.gguf"
+    /// `audiocpp_server`, which Kokoro needs; "" when it is not there.
+    pub narrator: str = ""
+    /// The `Model.id` of the chosen ones.
+    pub translation: str = HY_7B
+    pub speech: str = PHONON
 }
 
-priv const VOICE_DETECTION: str = "silero-vad-v6.2-F32.gguf"
-priv const RECOGNITION: str = "gigaam-v4-e2e-rnnt-Q8_0.gguf"
 priv const VOICE_ENDING: str = ".safetensors"
 
-/// `path` is the `PATH`, in which the server is looked for.
+/// `path` is the `PATH`, in which the programs are looked for.
 pub fn Installation.find(models: str, path: str) -> Installation needs { std.sys.Fs } {
-    Installation { models: models.clone(), server: find_program("llama-server", path) ?? "llama-server" }
+    Installation { models: models.clone(), server: find_program("llama-server", path) ?? "llama-server", narrator: find_program("audiocpp_server", path) ?? "" }
 }
-
-fn Installation.translation(i: Installation) -> str { "${i.models}/${i.translation_model}" }
 
 /// Phonon comes as another file for each system.
 fn Installation.phonon(i: Installation) -> str {
-    "${i.models}/${if std.os.target() is .MacOs { "phonon-coreml/phonon-31m-en" } else { "phonon-31m-en" }}"
+    "${i.models}/${if std.os.target() is .MacOs { "phonon-coreml/$PHONON" } else { PHONON }}"
+}
+
+/// Whether this model can work here, once it is downloaded.
+pub fn Installation.can_run(i: Installation, id: str) -> bool { id != KOKORO || !i.narrator.is_empty() }
+
+/// What a model needs in the folder `models`: its files, or the folder it was unpacked to.
+fn Installation.places(models: str, m: Model) -> Vec<str> {
+    if m.unpacks_into.is_empty() { ["$models/${f.path}" for f in m.files if !f.is_extra] } else { ["$models/${m.unpacks_into}/${m.id}"] }
+}
+
+/// The files and folders in the folder `models` that belong to this model alone.
+pub fn Installation.belongings(models: str, m: Model) -> Vec<str> {
+    if !m.unpacks_into.is_empty() { return Installation.places(models, m) }
+    let all: Vec<str> = []
+    for f in m.files {
+        let path = "$models/${f.path.split("/")[0]}"
+        if !all.contains(path) { all.push(path) }
+    }
+    all
+}
+
+/// Whether a model is there and works.
+pub fn Installation.has(i: Installation, m: Model) -> bool needs { std.sys.Fs } {
+    for path in Installation.places(i.models, m) { if !(std.sys.Fs.exists(path) ?? false) { return false } }
+    true
 }
 
 /// Files that a service with this voice would need and that are not there.
 pub fn Installation.missing(i: Installation, voice_name: str) -> Vec<str> needs { std.sys.Fs } {
-    let wanted: Vec<str> = [i.server.clone(), "${i.models}/$VOICE_DETECTION", "${i.models}/$RECOGNITION", i.translation()]
-    let phonon = i.phonon()
-    if std.os.target() is .MacOs { wanted.push(phonon.clone()) } else {
-        for file in ["config.json", "tokenizer.json", "model.q8.gguf"] { wanted.push("$phonon/$file") }
+    let wanted: Vec<str> = [i.server.clone()]
+    for id in [GIGAAM, i.translation.clone(), i.speech.clone()] {
+        if model(id) is .Some(m) { wanted.append_move(Installation.places(i.models, m)) } else { wanted.push("${i.models}/$id") }
     }
-    let built_in = voice_name == voice.DEFAULT_VOICE && !(std.os.target() is .MacOs)
-    wanted.push(if built_in { "$phonon/default-voice$VOICE_ENDING" } else { "$phonon/voices/$voice_name$VOICE_ENDING" })
+    if i.speech == KOKORO {
+        wanted.push(if i.narrator.is_empty() { "audiocpp_server" } else { i.narrator.clone() })
+    } else if voice_name != voice.DEFAULT_VOICE || std.os.target() is .MacOs {
+        wanted.push("${i.phonon()}/voices/$voice_name$VOICE_ENDING")
+    }
     [path.clone() for path in wanted if !(std.sys.Fs.exists(path) ?? false)]
 }
 
-/// The voices that were added, which may include the default one. None where their folder cannot be
-/// read.
+/// The voices of Phonon that were added, which may include the default one. None where their folder
+/// cannot be read.
 pub fn Installation.voices(i: Installation) -> Vec<str> needs { std.sys.Fs } {
     let files = std.sys.Fs.list("${i.phonon()}/voices") ?? []
     [file.name.replace(VOICE_ENDING, "") for file in files if file.name.ends_with(VOICE_ENDING)]
 }
 
-/// `text` as this voice says it, 24 kHz mono, for someone who is choosing one. Loads the voice each
-/// time, which takes about half a second.
-pub fn Installation.sample(i: Installation, voice_name: str, text: str) -> Vec<f32> needs { voice.Native } fails { voice.Error } {
-    let speaker = voice.Speaker.open(i.phonon(), voice_name)?
+/// `text` as this voice of the chosen model says it, 24 kHz mono, for someone who is choosing one.
+/// Loads the voice each time, which takes about half a second, but the first time with Kokoro ten.
+pub fn Installation.sample(i: Installation, voice_name: str, text: str) -> Vec<f32>
+needs { voice.Native, std.sys.Net, std.sys.Process, std.sys.Clock } fails { voice.Error } {
+    let speaker = Speaker.open(i, voice_name)?
     defer speaker.close()
     speaker.speak(text)?
 }

@@ -49,7 +49,12 @@ pub struct Settings {
     pub channel: u64 = 1
     /// `.None` when nobody should hear English in the room.
     pub output: Option<Chosen> = .Some(Chosen {})
+    /// The `service.Model.id` of the chosen ones.
+    pub translation: str = service.HY_7B
+    pub speech: str = service.PHONON
+    /// Each speech model has voices of its own.
     pub voice: str = FIRST_VOICE
+    pub kokoro_voice: str = FIRST_KOKORO_VOICE
     pub terms: Vec<core.Term> = core.church_terms()
     pub retention: Retention = .Month
 }

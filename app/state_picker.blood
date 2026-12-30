@@ -1,0 +1,339 @@
+/// Choosing and downloading models: the queue of downloads, what is in use, and what the picker shows.
+namespace app
+
+/// The picker that is open, for the models of one job.
+@derive(Copy, Eq, Show)
+pub struct Picker {
+    pub job: service.Job
+    /// The list of all of them, instead of the best side by side.
+    pub all: bool = false
+}
+
+/// Why a download did not end well.
+@derive(Copy, Eq, Show)
+pub enum Mishap {
+    NoSpace
+    NoConnection
+    /// What came is not what was asked for.
+    Damaged
+    /// The folder of the models cannot be written to.
+    NotSaved
+}
+
+/// A model on its way. The first in the queue is being downloaded, and the others wait.
+pub struct Fetching {
+    id: str
+    bytes: u64 = 0
+    /// Use it as soon as it is there, unless another one was chosen since.
+    wanted: bool = true
+}
+
+/// The one state a model shows.
+@derive(Copy, Eq, Show)
+pub enum Standing {
+    InUse
+    Installed
+    NotInstalled
+    /// How much is here, from 0 to 1.
+    Coming { part: f32 }
+    /// Behind another download, or until the service ends.
+    Waiting
+}
+
+/// A model as the picker shows it.
+pub struct OfferedModel {
+    pub model: service.Model
+    pub standing: Standing
+    pub recommended: bool
+}
+
+// What is chosen.
+
+/// The model in the settings, or the recommended one when that cannot run here.
+pub fn State.chosen(s: State, job: service.Job) -> str {
+    let set = match job {
+        .Hearing => service.GIGAAM
+        .Translation => s.settings.translation
+        .Speech => s.settings.speech
+    }
+    if service.model(set) is .Some(m) && m.job == job && s.can_run(set) { return set.clone() }
+    first_of(job)
+}
+
+/// The recommended model.
+fn first_of(job: service.Job) -> str {
+    match job {
+        .Hearing => service.GIGAAM
+        .Translation => service.HY_7B
+        .Speech => service.PHONON
+    }
+}
+
+fn State.can_run(s: State, id: str) -> bool { if s.models is .Some(m) { !m.unfit.contains(id) } else { true } }
+
+pub fn State.has_model(s: State, id: str) -> bool { s.models is .Some(m) && m.installed.contains(id) }
+
+pub fn State.is_ready(s: State, job: service.Job) -> bool { s.has_model(s.chosen(job)) }
+
+/// The jobs that no model is there for.
+fn State.jobs_open(s: State) -> Vec<service.Job> { [job for job in [service.Job.Translation, .Speech, .Hearing] if !s.is_ready(job)] }
+
+/// What keeps Start from working while models are not there.
+fn State.models_strip(s: State) -> Option<Strip> {
+    let open = s.jobs_open()
+    if open.is_empty() { return .None }
+    if open.all({ job => s.queue.any({ f => service.model(f.id) is .Some(m) && m.job == job }) }) {
+        return .Some(Strip { tone: .Info, what: "The models are being downloaded.", advice: "Start works as soon as they are here. ${s.queue_text()}" })
+    }
+    let names = [match job {
+        .Translation => "a translation model"
+        .Speech => "a speech model"
+        .Hearing => "the Russian recognition"
+    } for job in open]
+    .Some(Strip { tone: .Warning, what: "Slovo needs its models before it can translate.", advice: "Download them in Languages: ${std.text.join(names, ", ")}." })
+}
+
+// What the clicks do.
+
+fn State.download(mut s: State, id: str) -> Vec<Ask> {
+    let .Some(m) = service.model(id) else { return [] }
+    if !s.can_change_sound() || !s.can_run(id) || s.has_model(id) || s.is_queued(id) { return [] }
+    s.forget_wish(m.job)
+    s.problems.retain { p => p.origin != .Download }
+    s.queue.push(Fetching { id: id.clone() })
+    if s.queue.len() == 1 { [.Download(id.clone())] } else { [] }
+}
+
+fn State.cancel_download(mut s: State, id: str) -> Vec<Ask> {
+    let was_first = s.queue.len() > 0 && s.queue[0].id == id
+    s.queue.retain { f => f.id != id }
+    if !was_first || !(s.phase is .Ready) { return [] }
+    let asks: Vec<Ask> = [.StopDownload]
+    asks.append_move(s.go_on())
+    asks
+}
+
+/// Begins with the first in the queue, or goes on with it.
+fn State.go_on(s: State) -> Vec<Ask> { if s.queue.is_empty() { [] } else { [.Download(s.queue[0].id.clone())] } }
+
+fn State.arrived(mut s: State, id: str) -> Vec<Ask> {
+    if s.models is .Some(models) && !models.installed.contains(id) {
+        let now = models.clone()
+        now.installed.push(id.clone())
+        s.models = .Some(now)
+    }
+    let wanted = s.phase is .Ready && s.queue.any({ f => f.id == id && f.wanted })
+    s.queue.retain { f => f.id != id }
+    let asks: Vec<Ask> = if wanted { s.take_model(id) } else { [] }
+    // The voices came with it.
+    asks.push(.LookAround)
+    if s.phase is .Ready { asks.append_move(s.go_on()) }
+    asks
+}
+
+fn State.download_failed(mut s: State, id: str) -> Vec<Ask> {
+    s.queue.retain { f => f.id != id }
+    if s.phase is .Ready { s.go_on() } else { [] }
+}
+
+fn State.use_model(mut s: State, id: str) -> Vec<Ask> {
+    if !s.can_change_sound() || !s.has_model(id) || !s.can_run(id) { return [] }
+    if service.model(id) is .Some(m) { s.forget_wish(m.job) }
+    s.take_model(id)
+}
+
+fn State.take_model(mut s: State, id: str) -> Vec<Ask> {
+    let .Some(m) = service.model(id) else { return [] }
+    if s.chosen(m.job) == id { return [] }
+    match m.job {
+        .Hearing => return []
+        .Translation => { s.settings.translation = id.clone() }
+        .Speech => { s.settings.speech = id.clone() }
+    }
+    [.Save]
+}
+
+/// One that is in use stays: without it nothing can start.
+pub fn State.can_delete(s: State, id: str) -> bool {
+    let .Some(m) = service.model(id) else { return false }
+    s.can_change_sound() && s.has_model(id) && s.chosen(m.job) != id
+}
+
+fn State.delete_model(mut s: State, id: str) -> Vec<Ask> {
+    if !s.can_delete(id) { return [] }
+    if s.models is .Some(models) {
+        let now = models.clone()
+        now.installed.retain { other => other != id }
+        s.models = .Some(now)
+    }
+    [.TrashModel(id.clone())]
+}
+
+/// Whoever chooses another model for this job does not want the one on its way to replace it.
+fn State.forget_wish(mut s: State, job: service.Job) {
+    for f in mut s.queue { if service.model(f.id) is .Some(m) && m.job == job { f.wanted = false } }
+}
+
+fn State.is_queued(s: State, id: str) -> bool { s.queue.any({ f => f.id == id }) }
+
+// What the picker says.
+
+pub fn State.standing(s: State, id: str) -> Standing {
+    for i in 0..s.queue.len() {
+        if s.queue[i].id != id { continue }
+        return if i > 0 || !(s.phase is .Ready) { .Waiting } else { .Coming(s.part_of(s.queue[i])) }
+    }
+    if !s.has_model(id) { return .NotInstalled }
+    if service.model(id) is .Some(m) && s.chosen(m.job) == id { .InUse } else { .Installed }
+}
+
+fn State.part_of(_s: State, f: Fetching) -> f32 {
+    let .Some(m) = service.model(f.id) else { return 0.0 }
+    ui.clamp01(f.bytes.to_f32() / m.bytes().to_f32())
+}
+
+/// The models of a job that can run on this computer, the recommended one first.
+pub fn State.offers(s: State, job: service.Job) -> Vec<OfferedModel> {
+    [OfferedModel { model: m.clone(), standing: s.standing(m.id), recommended: first_of(job) == m.id }
+        for m in service.models() if m.job == job && s.can_run(m.id)]
+}
+
+/// How many stand side by side.
+pub const COLUMNS: u64 = 3
+
+/// Those that stand side by side: the first three, or one on its way or in use in place of the third.
+pub fn State.compared(s: State, job: service.Job) -> Vec<OfferedModel> {
+    let all = s.offers(job)
+    let shown: Vec<OfferedModel> = []
+    let extra: Option<OfferedModel> = .None
+    for at in 0..all.len() {
+        let o = OfferedModel { model: all[at].model.clone(), standing: all[at].standing, recommended: all[at].recommended }
+        if at < COLUMNS { shown.push(o) } else if o.standing is .Coming(_) || (o.standing is .InUse && extra.is_none()) { extra = .Some(o) }
+    }
+    if move extra is .Some(o) {
+        let _ = (try shown.pop()).ok()
+        shown.push(o)
+    }
+    shown
+}
+
+/// "Hy-MT3 7B", or that there is none yet.
+pub fn State.model_text(s: State, job: service.Job) -> str {
+    let id = s.chosen(job)
+    if !s.has_model(id) { return "Not downloaded" }
+    if service.model(id) is .Some(m) { m.name.clone() } else { id }
+}
+
+/// Under the title of a job: what is on its way for it.
+pub fn State.coming_text(s: State, job: service.Job) -> str {
+    for f in s.queue {
+        if service.model(f.id) is .Some(m) && m.job == job { return "${m.name}: ${standing_text(s.standing(f.id))}" }
+    }
+    ""
+}
+
+priv fn standing_text(standing: Standing) -> str {
+    match standing {
+        .Coming(part) => if part >= 1.0 { "checking the download" } else { "${percent(part)} downloaded" }
+        _ => "waits to be downloaded"
+    }
+}
+
+fn State.queue_text(s: State) -> str {
+    if s.queue.is_empty() { return "" }
+    let name = if service.model(s.queue[0].id) is .Some(m) { m.name.clone() } else { "" }
+    "$name: ${standing_text(s.standing(s.queue[0].id))}."
+}
+
+/// Never 100 before all of it is there.
+pub fn percent(part: f32) -> str { "${(part * 100.0).to_u64()}%" }
+
+/// As a shop would write it: "5.1 GB", "96 MB".
+pub fn size_text(bytes: u64) -> str {
+    if bytes >= 1_000_000_000 {
+        let tenths = (bytes + 50_000_000) / 100_000_000
+        "${tenths / 10}.${tenths % 10} GB"
+    } else { "${(bytes + 500_000) / 1_000_000} MB" }
+}
+
+// What is known about each model.
+
+/// One row of the comparison.
+pub struct Measure {
+    pub label: str
+    pub values: Vec<str>
+    /// The column that is better than every other.
+    pub best: Option<u64>
+}
+
+/// One value and how good it is: more is better.
+priv struct Fact {
+    text: str
+    score: Option<f64>
+}
+
+/// One plain line on why someone would pick it, for every model of `service.models`.
+pub fn blurb(id: str) -> str {
+    for (known, line) in BLURBS { if known == id { return line.clone() } }
+    ""
+}
+
+priv const BLURBS: [(str, str); 7] = [
+    (service.HY_7B, "Careful with Bible verses and church words"),
+    (service.INDEX, "As accurate, and a little freer with words"),
+    (service.HY_SMALL, "Quick and small, but it gets Bible verses wrong"),
+    (service.HY_7B_LARGE, "Less compressed, but no better in our test, and slower"),
+    (service.HY_SMALL_LARGE, "A bit better than the small one, but it gets Bible verses wrong too"),
+    (service.PHONON, "The quickest, with the most voices. Uses little memory"),
+    (service.KOKORO, "Other voices, American and British. Speaks a little later"),
+]
+
+/// Measured on a MacBook with an M5 and 16 GB. `docs/models.md` says how. A memory of 0 is unknown.
+priv fn facts(id: str) -> Vec<Fact> {
+    if id == service.HY_7B { translation_facts(1, 8, 11, 58) }
+    else if id == service.INDEX { translation_facts(0, 7, 11, 59) }
+    else if id == service.HY_SMALL { translation_facts(10, 23, 3, 18) }
+    else if id == service.HY_7B_LARGE { translation_facts(1, 9, 15, 0) }
+    else if id == service.HY_SMALL_LARGE { translation_facts(6, 15, 3, 23) }
+    else if id == service.PHONON { speech_facts(1, 1106, AMERICANS.len() + BRITONS.len(), 3) }
+    else if id == service.KOKORO { speech_facts(4, 1062, KOKORO_VOICES.len(), 10) }
+    else { [] }
+}
+
+priv fn translation_facts(wrong: u64, small: u64, tenths: u64, memory: u64) -> Vec<Fact> { [mistakes(wrong), mistakes(small), fewer(tenths, "${decimal(tenths)} s"), if memory == 0 { Fact { text: "Not measured", score: .None } } else { fewer(memory, "${decimal(memory)} GB") }] }
+
+priv fn speech_facts(tenths: u64, liked: u64, voices: u64, memory: u64) -> Vec<Fact> {
+    [fewer(tenths, "${decimal(tenths)} s"), Fact { text: "$liked", score: .Some(liked.to_f64()) }, Fact { text: "$voices", score: .Some(voices.to_f64()) }, fewer(memory, "${decimal(memory)} GB")]
+}
+
+/// One more or less among 99 phrases is chance, so only a clear difference counts.
+priv fn mistakes(n: u64) -> Fact { Fact { text: "$n of 99", score: .Some(0.0 - (n / 5).to_f64()) } }
+
+priv fn fewer(n: u64, text: str) -> Fact { Fact { text: text.clone(), score: .Some(0.0 - n.to_f64()) } }
+
+priv fn decimal(tenths: u64) -> str { "${tenths / 10}.${tenths % 10}" }
+
+/// The rows of the comparison for models that stand side by side.
+pub fn measures(job: service.Job, ids: [str]) -> Vec<Measure> {
+    let labels: Vec<str> = if job is .Speech { ["Time per phrase", "Listeners' score", "Voices", "Memory"] } else { ["Wrong meaning", "Small mistakes", "Time per phrase", "Memory"] }
+    let known = [facts(id) for id in ids]
+    let rows: Vec<Measure> = []
+    for row in 0..labels.len() {
+        let best: Option<u64> = .None
+        let top: f64 = -1.0e9
+        let values: Vec<str> = []
+        for at in 0..ids.len() {
+            if row >= known[at].len() {
+                values.push("Not measured")
+                continue
+            }
+            values.push(known[at][row].text.clone())
+            if known[at][row].score is .Some(score) {
+                if score > top { best = .Some(at) } else if score == top { best = .None }
+                top = std.num.max<f64>(top, score)
+            }
+        }
+        rows.push(Measure { label: labels[row].clone(), values, best })
+    }
+    rows
+}

@@ -18,6 +18,16 @@ test "the silence after the last sound is cut to 0.12 s and the sound is whole" 
     assert spoken_len([]) == 0
 }
 
+test "the silence on both sides of speech is cut to 0.12 s, and silence alone stays" {
+    let x: Vec<f32> = Vec.filled(9600, 0.0)
+    for i in 0..24000 { x.push(0.3 * std.f32.sin(i.to_f32() * 0.05)) }
+    for _ in 0..9600 { x.push(0.0) }
+    let kept = without_silence(x)
+    assert kept.len() >= 24000 + 2 * KEPT_SILENCE - WINDOW && kept.len() <= 24000 + 2 * KEPT_SILENCE + WINDOW
+    assert kept[0] == 0.0 && kept[KEPT_SILENCE + WINDOW] != 0.0
+    assert without_silence([]).is_empty() && without_silence(x[..9600]).len() <= 9600
+}
+
 /// Loads the real Phonon bundle from the app's model folder, so it needs a Mac that has it. All in
 /// one test on purpose: `blood test` forks when a package has several native tests, and Core ML
 /// refuses to load in a forked process.

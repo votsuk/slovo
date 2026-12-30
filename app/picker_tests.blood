@@ -1,0 +1,127 @@
+namespace app
+
+priv fn with(installed: [str]) -> State {
+    let s = State.new(Loaded { settings: Settings {}, kept_as: "" })
+    let _ = on(mut s, .Tick { now_ms: 1000, clock: std.time.utc(std.time.Timestamp { ns: 1_798_365_604_000_000_000 }) })
+    let _ = on(mut s, .Devices { inputs: [sound.Device { id: "mixer", name: "Mixer", channels: 2, is_default: true }], outputs: [sound.Device { id: "phones", name: "Phones", channels: 2, is_default: true }] })
+    let _ = on(mut s, .ModelsFound(Models { installed: [id.clone() for id in installed] }))
+    s
+}
+
+/// What `main` is asked to do about models.
+priv fn done(asks: [Ask]) -> str {
+    std.text.join([match ask {
+        .Download { id } => "get $id"
+        .StopDownload => "stop"
+        .TrashModel { id } => "trash $id"
+        .Save => "save"
+        .LookAround => "look"
+        .Start { chosen } => "start with ${chosen.translation} and ${chosen.speech} as ${chosen.voice}"
+        .Sample { speech, voice, .. } => "$voice of $speech"
+        _ => "other"
+    } for ask in asks], ", ")
+}
+
+test "without models the first start says which are needed, and Start works once all three came" {
+    let s = with([])
+    assert !s.can_start() && s.strips()[0].tone is .Warning && s.strips()[0].advice == "Download them in Languages: a translation model, a speech model, the Russian recognition."
+    assert s.model_text(.Speech) == "Not downloaded" && !s.can_open(.Voice)
+    assert done(on(mut s, .DownloadModel(service.HY_7B))) == "get ${service.HY_7B}"
+    // One after the other.
+    assert done(on(mut s, .DownloadModel(service.PHONON))) == "" && s.standing(service.PHONON) is .Waiting
+    assert s.strips()[0].tone is .Warning
+    assert done(on(mut s, .DownloadModel(service.GIGAAM))) == ""
+    let _ = on(mut s, .ModelComing { id: service.HY_7B, bytes: 5_145_531_232 / 2 })
+    assert s.strips()[0].tone is .Info && s.strips()[0].advice.contains("Hy-MT3 7B: 50% downloaded") && s.coming_text(.Speech) == "Phonon 31M: waits to be downloaded"
+    assert done(on(mut s, .ModelArrived(service.HY_7B))) == "look, get ${service.PHONON}"
+    assert done(on(mut s, .ModelArrived(service.PHONON))) == "look, get ${service.GIGAAM}" && !s.can_start()
+    assert done(on(mut s, .ModelArrived(service.GIGAAM))) == "look" && s.can_start() && s.standing(service.HY_7B) is .InUse
+}
+
+test "a model that was downloaded is used, unless another one was chosen meanwhile" {
+    let s = with([service.GIGAAM, service.HY_7B, service.HY_SMALL, service.PHONON])
+    let _ = on(mut s, .DownloadModel(service.INDEX))
+    assert s.chosen(.Translation) == service.HY_7B
+    assert done(on(mut s, .ModelArrived(service.INDEX))) == "save, look" && s.chosen(.Translation) == service.INDEX
+    assert done(on(mut s, .DownloadModel(service.HY_7B_LARGE))) == "get ${service.HY_7B_LARGE}"
+    assert done(on(mut s, .UseModel(service.HY_SMALL))) == "save"
+    assert done(on(mut s, .ModelArrived(service.HY_7B_LARGE))) == "look" && s.chosen(.Translation) == service.HY_SMALL && s.standing(service.HY_7B_LARGE) is .Installed
+    assert done(on(mut s, .UseModel(service.HY_SMALL))) == "" && done(on(mut s, .UseModel(service.KOKORO))) == ""
+}
+
+test "a service stops the download, which goes on after it, and models stay as they are" {
+    let s = with([service.GIGAAM, service.HY_7B, service.HY_SMALL, service.PHONON])
+    let _ = on(mut s, .OpenModels(.Translation))
+    let _ = on(mut s, .DownloadModel(service.INDEX))
+    let _ = on(mut s, .Show(.Live))
+    assert s.picker.is_none()
+    assert done(on(mut s, .Start)) == "stop, start with ${service.HY_7B} and ${service.PHONON} as default"
+    assert s.standing(service.INDEX) is .Waiting
+    let clicks: Vec<Msg> = [.UseModel(service.HY_SMALL), .DeleteModel(service.HY_SMALL), .DownloadModel(service.HY_7B_LARGE), .OpenModels(.Speech)]
+    for msg in clicks { assert on(mut s, msg.clone()).is_empty() }
+    assert s.picker.is_none() && !s.can_delete(service.HY_SMALL)
+    assert done(on(mut s, .Service(.Stopped("")))) == "get ${service.INDEX}"
+}
+
+test "a download can be canceled, and one that failed says why and lets the next one go on" {
+    let s = with([service.GIGAAM, service.HY_7B, service.PHONON])
+    for id in [service.INDEX, service.HY_SMALL, service.KOKORO] { let _ = on(mut s, .DownloadModel(id.clone())) }
+    assert done(on(mut s, .CancelDownload(service.HY_SMALL))) == "" && s.standing(service.HY_SMALL) is .NotInstalled
+    assert done(on(mut s, .Failed(.DownloadModel { id: service.INDEX, why: .NoSpace }))) == "get ${service.KOKORO}"
+    assert s.picker_strips()[0].what == "There is not enough room on the disk for this model."
+    assert done(on(mut s, .CancelDownload(service.KOKORO))) == "stop"
+    // It failed because it was canceled.
+    assert on(mut s, .Failed(.DownloadModel { id: service.KOKORO, why: .NoConnection })).is_empty() && s.picker_strips().len() == 1
+    let _ = on(mut s, .DownloadModel(service.INDEX))
+    assert s.picker_strips().is_empty()
+}
+
+test "a model that is not in use can go to the Trash" {
+    let s = with([service.GIGAAM, service.HY_7B, service.HY_SMALL, service.PHONON])
+    assert on(mut s, .DeleteModel(service.HY_7B)).is_empty() && on(mut s, .DeleteModel(service.GIGAAM)).is_empty()
+    assert done(on(mut s, .DeleteModel(service.HY_SMALL))) == "trash ${service.HY_SMALL}" && s.standing(service.HY_SMALL) is .NotInstalled
+}
+
+test "each speech model has its own voices and keeps the one that was chosen" {
+    let s = with([service.GIGAAM, service.HY_7B, service.PHONON, service.KOKORO])
+    let _ = on(mut s, .UseModel(service.KOKORO))
+    assert s.voice() == "am_michael" && voice_label(s.voice()) == "Michael (American)" && voice_label("bf_emma") == "Emma (British)" && introduction("af_bella") == "Hi, I'm Bella."
+    assert done(on(mut s, .UseVoice("bf_emma"))) == "bf_emma of ${service.KOKORO}, save"
+    assert done(on(mut s, .Start)) == "start with ${service.HY_7B} and ${service.KOKORO} as bf_emma"
+    let _ = on(mut s, .Service(.Stopped("")))
+    let _ = on(mut s, .UseModel(service.PHONON))
+    assert s.voice() == BUILT_IN_VOICE && on(mut s, .UseVoice("bf_emma")).is_empty()
+}
+
+test "what cannot run here is not offered, and settings that name it fall back" {
+    let s = with([service.GIGAAM, service.HY_7B, service.PHONON, service.KOKORO])
+    s.settings.speech = service.KOKORO
+    s.settings.translation = "gone.gguf"
+    let _ = on(mut s, .ModelsFound(Models { installed: [service.PHONON, service.KOKORO], unfit: [service.KOKORO] }))
+    assert s.offers(.Speech).len() == 1 && s.chosen(.Speech) == service.PHONON && s.chosen(.Translation) == service.HY_7B
+}
+
+priv fn side_names(s: State) -> str { std.text.join([o.model.name.clone() for o in s.compared(.Translation)], ", ") }
+
+test "three stand side by side, and one in use from further down takes the last place" {
+    let s = with([service.HY_7B_LARGE])
+    assert side_names(s) == "Hy-MT3 7B, Index-Translate 9B, Hy-MT3 1.8B"
+    s.settings.translation = service.HY_7B_LARGE
+    assert side_names(s) == "Hy-MT3 7B, Index-Translate 9B, Hy-MT3 7B Q8"
+}
+
+test "only a clear difference between models stands out" {
+    let rows = measures(.Translation, [service.HY_7B, service.INDEX, service.HY_SMALL])
+    assert [row.best for row in rows] == [.None, .None, .Some(2), .Some(2)]
+    assert measures(.Translation, [service.HY_7B_LARGE])[3].values[0] == "Not measured"
+}
+
+test "sizes are written as people know them, and no model is without its line" {
+    assert size_text(5_145_531_232) == "5.1 GB" && size_text(95_743_095) == "96 MB" && size_text(1_999_999_999) == "2.0 GB"
+    for m in service.models() { assert m.job is .Hearing || !blurb(m.id).is_empty() }
+}
+
+test "the free space is read as each system says it" {
+    assert free_in(.MacOs, "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 482797652 440000000 20971520 96% /System/Volumes/Data\n") == .Some(21_474_836_480)
+    assert free_in(.Windows, "107374182400\r\n") == .Some(107_374_182_400) && free_in(.Linux, "df: no such file") == .None
+}

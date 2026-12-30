@@ -161,7 +161,7 @@ fails { sound.Error, std.sys.IoError } {
     std.sync.Shared.with_mutex(desk, { mut h => h.sermon = sound.decode(CLIP)? })
 
     let without = live.clone()
-    without.installed.translation_model = "none.gguf"
+    without.installed.translation = "none.gguf"
     without.source = .Recording("/no/such/sermon.mp3")
     let refused = watch(without, 5_000, { _, _ => })
     assert refused.seen.len() == 1 && reason(refused) == "These files are missing: ${model_folder()}/none.gguf, /no/such/sermon.mp3"

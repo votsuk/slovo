@@ -1,0 +1,160 @@
+/// The models for one job, as in Hex: the best side by side, and a list of all of them.
+namespace app
+
+priv const LABEL_WIDTH: f32 = 148.0
+priv const HEAD_HEIGHT: f32 = 104.0
+priv const MEASURE_HEIGHT: f32 = 40.0
+priv const ACTION_HEIGHT: f32 = 56.0
+priv const CELL_PAD: f32 = 14.0
+/// Holds the bar still while the digits grow.
+priv const PERCENT_WIDTH: f32 = 32.0
+priv const LIST_PROGRESS: f32 = 200.0
+/// The cross that cancels.
+priv const CROSS_WIDTH: f32 = 28.0
+
+pub fn model_picker(s: State, p: Picker, mut v: ui.View<Msg>) {
+    let title = if p.job is .Speech { "Speech model" } else { "Translation model" }
+    sheet(mut v, "models", title, SHEET_WIDTH, .CloseModels) { mut v =>
+        sheet_header(mut v, title, .CloseModels, if p.all { .Some(.ShowAllModels(false)) } else { .None })
+        let strips = s.picker_strips()
+        if !strips.is_empty() {
+            v.col("strips", ui.Box { pad: ui.Insets { left: SPACE_MEDIUM, top: SPACE_MEDIUM, right: SPACE_MEDIUM } }) { mut v =>
+                notice(mut v, "strip", strips[0].tone, strips[0].what, strips[0].advice, strips[0].dismiss.clone())
+            }
+        }
+        if p.all { every_model(s, p.job, mut v) } else { side_by_side(s, p.job, mut v) }
+    }
+}
+
+priv fn side_by_side(s: State, job: service.Job, mut v: ui.View<Msg>) {
+    let shown = s.compared(job)
+    let rows = measures(job, [o.model.id.clone() for o in shown])
+    let w = (SHEET_WIDTH - 2.0 * SHEET_PAD - LABEL_WIDTH) / shown.len().to_f32()
+    v.row("compare", ui.Box { pad: ui.Insets { left: SHEET_PAD, top: SPACE_SMALL, right: SHEET_PAD, bottom: SPACE_SMALL } }) { mut v =>
+        v.col("labels", ui.Box { w: .Fixed { pt: LABEL_WIDTH } }) { mut v =>
+            v.spacer("head", .Fill, .Fixed { pt: HEAD_HEIGHT })
+            for i in 0..rows.len() {
+                v.col_ix(i, ui.Box {}) { mut v => cell(mut v, MEASURE_HEIGHT, 0.0) { mut v => words(mut v, "label", rows[i].label, .Muted) } }
+            }
+            cell(mut v, ACTION_HEIGHT, 0.0) { mut _v => }
+        }
+        for at in 0..shown.len() {
+            let o = shown[at]
+            // A group with the model's name, so that what is in it reads with it.
+            let st = v.style(ui.Style { radius: RADIUS_CARD, bg: .Some(if o.standing is .InUse { RAISED } else { ui.Color.clear() }) })
+            v.col(o.model.id, ui.Box { w: .Fixed { pt: w }, style: st }) { mut v =>
+                v.describe_label(o.model.name)
+                v.col("head", ui.Box { h: .Fixed { pt: HEAD_HEIGHT }, gap: SPACE_TIGHT, pad: ui.Insets { left: CELL_PAD, top: SPACE, right: CELL_PAD } }) { mut v =>
+                    let mark = v.style(ui.Style { color: .Some(ACCENT_INK), font: ui.Font.sized(SIZE_NOTE, FACE_MEDIUM) })
+                    v.text_box("mark", if o.recommended { "Recommended" } else { " " }, .Fill, .Hug, mark)
+                    words(mut v, "name", o.model.name, .Large)
+                    // As high as there is room: without that, half a point is missing below the last line.
+                    v.text_box("blurb", blurb(o.model.id), .Fill, .Fill, v.style(Voice.Note.style()))
+                }
+                for i in 0..rows.len() {
+                    v.col_ix(i, ui.Box {}) { mut v => cell(mut v, MEASURE_HEIGHT, CELL_PAD) { mut v =>
+                        words(mut v, "value", rows[i].values[at], if rows[i].best == .Some(at) { .Body } else { .Muted })
+                    } }
+                }
+                cell(mut v, ACTION_HEIGHT, CELL_PAD) { mut v => model_action(s, o, w - 2.0 * CELL_PAD, mut v) }
+            }
+        }
+    }
+    let more = s.offers(job).len() - shown.len()
+    if more > 0 {
+        divider(mut v)
+        v.row("more", ui.Box { pad: ui.Insets.all(SPACE_SMALL) }) { mut v =>
+            let st = v.style(ui.Style { radius: RADIUS_CONTROL, bg: .Some(ui.Color.clear()), hover_bg: .Some(RAISED), focus_for: v.scope_id().child("all") })
+            v.row("all", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center, pad: ui.Insets.xy(SPACE_MEDIUM, 0.0), style: st }) { mut v =>
+                let name = if more == 1 { "1 more model" } else { "$more more models" }
+                press(mut v, name, .ShowAllModels(true))
+                words(mut v, "name", name, .Muted)
+                v.decorative()
+                icon(mut v, "icon", .ChevronRight, ICON_SIZE, DIM)
+            }
+        }
+    }
+}
+
+/// A line over something in the middle of the height that is left.
+priv fn cell(mut v: ui.View<Msg>, h: f32, pad: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.col("cell", ui.Box { h: .Fixed { pt: h } }) { mut v =>
+        divider(mut v)
+        v.row("in", ui.Box { h: .Fill, gap: SPACE_SMALL, align: .Center, pad: ui.Insets.xy(pad, 0.0) }) { mut v => body(mut v) }
+    }
+}
+
+priv fn every_model(s: State, job: service.Job, mut v: ui.View<Msg>) {
+    let all = s.offers(job)
+    v.col("list", ui.Box { pad: ui.Insets { left: SHEET_PAD, top: SPACE_TIGHT, right: SHEET_PAD, bottom: SPACE_SMALL } }) { mut v =>
+        for i in 0..all.len() {
+            if i > 0 { divider(mut v) }
+            let o = all[i]
+            v.row(o.model.id, ui.Box { min_h: 60.0, gap: SPACE, align: .Center }) { mut v =>
+                v.describe_label(o.model.name)
+                v.col("words", ui.Box { gap: SPACE_TIGHT }) { mut v =>
+                    v.row("title", ui.Box { gap: SPACE_SMALL, align: .Center }) { mut v =>
+                        short(mut v, "name", o.model.name, .Body)
+                        if o.recommended {
+                            let mark = v.style(ui.Style { color: .Some(ACCENT_INK), font: ui.Font.sized(SIZE_NOTE, FACE_MEDIUM) })
+                            v.text_box("mark", "Recommended", .Hug, .Hug, mark)
+                        }
+                    }
+                    words(mut v, "blurb", blurb(o.model.id), .Note)
+                }
+                v.row("action", ui.Box { w: .Hug, gap: SPACE_SMALL, align: .Center }) { mut v => model_action(s, o, LIST_PROGRESS, mut v) }
+            }
+        }
+    }
+}
+
+/// What can be done with a model now, or how far it is. `w` is the room for it.
+priv fn model_action(s: State, o: OfferedModel, w: f32, mut v: ui.View<Msg>) {
+    let id = o.model.id
+    match o.standing {
+        .InUse => {
+            v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: v.style(ui.Style { radius: 4.0, bg: .Some(ACCENT_INK) }) })
+            v.decorative()
+            short(mut v, "in-use", "In use", .Body)
+        }
+        .Installed => {
+            button_for(mut v, "use", "Use", "Use ${o.model.name}", .Plain, .UseModel(id.clone()))
+            if s.can_delete(id) { icon_button(mut v, "delete", .Trash, "Move ${o.model.name} to the ${trash_name()}", .DeleteModel(id.clone())) }
+        }
+        .NotInstalled => button_for(mut v, "get", "Download ${size_text(o.model.bytes())}", "Download ${o.model.name}, ${size_text(o.model.bytes())}", if o.recommended { .Primary } else { .Plain }, .DownloadModel(id.clone()))
+        .Coming(part) => coming(o.model, part, w, mut v)
+        .Waiting => {
+            short(mut v, "waiting", "Waiting", .Muted)
+            icon_button(mut v, "cancel", .Close, "Cancel the download of ${o.model.name}", .CancelDownload(id.clone()))
+        }
+    }
+}
+
+/// How far a download is, on one line, with a cross that ends it.
+priv fn coming(m: service.Model, part: f32, w: f32, mut v: ui.View<Msg>) {
+    // Then the checksum is taken, for some seconds.
+    if part >= 1.0 {
+        v.row("checking", ui.Box { w: .Fixed { pt: w - CROSS_WIDTH - SPACE_SMALL } }) { mut v => words(mut v, "text", "Checking…", .Muted) }
+    } else {
+        v.row("percent", ui.Box { w: .Fixed { pt: PERCENT_WIDTH } }) { mut v => words(mut v, "text", percent(part), .Note) }
+        progress_bar(mut v, "bar", "Download of ${m.name}", part, w - PERCENT_WIDTH - CROSS_WIDTH - 2.0 * SPACE_SMALL)
+    }
+    icon_button(mut v, "cancel", .Close, "Cancel the download of ${m.name}", .CancelDownload(m.id.clone()))
+}
+
+/// The row of a job on Languages. There is only one model for the Russian, so it has no picker.
+pub fn model_row(s: State, key: str, sign: Icon, title: str, job: service.Job, mut v: ui.View<Msg>) {
+    let on_its_way = s.coming_text(job)
+    row(mut v, key, sign, title, on_its_way) { mut v =>
+        if job is .Hearing {
+            let all = s.offers(job)
+            if all[0].standing is .InUse || (all[0].standing is .NotInstalled && !s.can_change_sound()) { short(mut v, "text", s.model_text(job), .Body) } else { model_action(s, all[0], LIST_PROGRESS, mut v) }
+        } else {
+            short(mut v, "text", s.model_text(job), if s.is_ready(job) { .Body } else { .Muted })
+            if s.can_change_sound() {
+                let verb = if s.is_ready(job) { "Change" } else { "Choose" }
+                button_for(mut v, "choose", "$verb…", "$verb the ${std.text.lower(title)}", if s.is_ready(job) || !on_its_way.is_empty() { .Plain } else { .Primary }, .OpenModels(job))
+            }
+        }
+    }
+}

@@ -60,6 +60,8 @@ pub enum Failure {
     PlaySample
     OpenDownload
     InstallUpdate
+    DownloadModel { id: str, why: Mishap }
+    TrashModel
 }
 
 pub enum Msg {
@@ -76,6 +78,9 @@ pub enum Msg {
     RecordingPicked { path: str }
     /// `path` is what can be played of the recording `picked`.
     RecordingConverted { picked: str, path: str }
+    /// So much of the model is here.
+    ModelComing { id: str, bytes: u64 }
+    ModelArrived { id: str }
     Failed { what: Failure }
     Update { update: Update }
     /// The new version is in place and opens.
@@ -97,6 +102,15 @@ pub enum Msg {
     PickRecording
     UseOutput { device: Option<Chosen> }
     UseVoice { voice: str }
+    /// Shows the models for a job.
+    OpenModels { job: service.Job }
+    /// Shows every one, or the best side by side.
+    ShowAllModels { all: bool }
+    CloseModels
+    DownloadModel { id: str }
+    CancelDownload { id: str }
+    UseModel { id: str }
+    DeleteModel { id: str }
     AddTerm
     EditTerm { russian: str }
     TypeRussian { text: str }
@@ -129,8 +143,14 @@ pub enum Ask {
     Mute { muted: bool }
     /// Write `State.settings`.
     Save
-    /// Let this voice say who it is, in place of the one that is still speaking.
-    Sample { voice: str, output_id: str }
+    /// Let this voice of the speech model say who it is, in place of the one that is still speaking.
+    Sample { speech: str, voice: str, output_id: str }
+    /// Go on with the download of this model, in place of any other. Answered with `Msg.ModelComing`
+    /// many times and then `Msg.ModelArrived`.
+    Download { id: str }
+    /// What is there already stays, for when it goes on.
+    StopDownload
+    TrashModel { id: str }
     /// Show the file dialog, then send `Msg.RecordingPicked` unless it was canceled.
     PickRecording
     /// Convert this recording and give up any other; `.None` when none is wanted any more. Answered
@@ -164,6 +184,9 @@ pub struct Start {
     pub source: service.Source
     pub output_id: Option<str>
     pub glossary: Vec<core.Term>
+    /// Models by their `service.Model.id`.
+    pub translation: str
+    pub speech: str
     pub voice: str
     pub muted: bool
 }
@@ -204,6 +227,8 @@ priv enum Origin {
     Ended
     /// The app itself. Stays until dismissed.
     App
+    /// A model that did not come. Gone when the next download starts.
+    Download
 }
 
 priv struct Problem {
@@ -248,6 +273,8 @@ pub struct State {
     pub doomed: Option<Doomed> = .None
     pub dialog: Option<Dialog> = .None
     pub menu: Option<Menu> = .None
+    pub picker: Option<Picker> = .None
+    priv queue: Vec<Fetching> = []
     priv now_ms: u64 = 0
     priv clock: Option<std.time.DateTime> = .None
     priv looked_ms: Option<u64> = .None
@@ -359,6 +386,17 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
                     s.report(failure(what))
                     return [.ListServices]
                 }
+                .DownloadModel { id, .. } => {
+                    // It was canceled meanwhile.
+                    if !s.is_queued(id) { return [] }
+                    let asks = s.download_failed(id)
+                    s.report(failure(what))
+                    return asks
+                }
+                .TrashModel => {
+                    s.report(failure(what))
+                    return [.LookAround]
+                }
                 .InstallUpdate => {
                     s.leaving = false
                     if s.update is .Ready(version) { s.update = .Newer(version.clone()) }
@@ -370,8 +408,21 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
         // It may have been on its way when a service stopped the download.
         .Update { update } => if s.phase is .Ready || !(update is .Downloading(_)) { s.update = update }
         .UpdateInstalled => return s.quit()
+        .ModelComing { id, bytes } => { for f in mut s.queue { if f.id == id { f.bytes = bytes } } }
+        .ModelArrived { id } => return s.arrived(id)
+        .OpenModels { job } => {
+            s.menu = .None
+            if s.can_change_sound() { s.picker = .Some(Picker { job }) }
+        }
+        .ShowAllModels { all } => { if s.picker is .Some(p) { s.picker = .Some(Picker { job: p.job, all }) } }
+        .CloseModels => { s.picker = .None }
+        .DownloadModel { id } => return s.download(id)
+        .CancelDownload { id } => return s.cancel_download(id)
+        .UseModel { id } => return s.use_model(id)
+        .DeleteModel { id } => return s.delete_model(id)
         .Show { screen } => {
             s.screen = screen
+            s.picker = .None
             s.opened = .None
             s.menu = .None
             s.doomed = .None
@@ -439,13 +490,16 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
         }
         .UseVoice { voice } => {
             s.menu = .None
-            if s.can_change_sound() && s.voices().contains(voice) {
+            if s.can_open(.Voice) && s.voices().contains(voice) {
                 // Nobody hears a service without an output, but whoever chooses a voice wants to.
                 let output_id = if s.settings.output is .Some(o) { o.id.clone() } else { "" }
-                let asks: Vec<Ask> = [.Sample { voice: voice.clone(), output_id }]
-                if voice != s.settings.voice {
+                let asks: Vec<Ask> = [.Sample { speech: s.chosen(.Speech), voice: voice.clone(), output_id }]
+                if s.chosen(.Speech) == service.KOKORO {
+                    if voice != s.settings.kokoro_voice { asks.push(.Save) }
+                    s.settings.kokoro_voice = voice
+                } else {
+                    if voice != s.settings.voice { asks.push(.Save) }
                     s.settings.voice = voice
-                    asks.push(.Save)
                 }
                 return asks
             }
@@ -653,6 +707,7 @@ priv fn State.stopped(mut s: State, reason: str) -> Vec<Ask> {
         asks.push(.Quit)
         return asks
     }
+    asks.append_move(s.go_on())
     if reason == service.ENDED {
         s.report(Problem { origin: .Ended, tone: .Info, what: reason.clone() })
     } else if !reason.is_empty() {
@@ -672,6 +727,7 @@ priv fn State.start(mut s: State) -> Vec<Ask> {
     let .Some(clock) = s.clock else { return [] }
     s.phase = .Loading
     s.menu = .None
+    s.picker = .None
     s.running = folder_name(clock)
     s.forget(s.running.clone())
     s.loading = ""
@@ -692,7 +748,12 @@ priv fn State.start(mut s: State) -> Vec<Ask> {
         // Again right after the service.
         s.swept_ms = .None
     }
-    asks.push(.Start(Start { folder: s.running.clone(), source, output_id, glossary: s.settings.terms.clone(), voice: s.voice(), muted: s.muted }))
+    // It goes on after the service.
+    if !s.queue.is_empty() { asks.push(.StopDownload) }
+    asks.push(.Start(Start {
+        folder: s.running.clone(), source, output_id, glossary: s.settings.terms.clone()
+        translation: s.chosen(.Translation), speech: s.chosen(.Speech), voice: s.voice(), muted: s.muted
+    }))
     asks
 }
 
@@ -825,6 +886,13 @@ priv fn failure(what: Failure) -> Problem {
         .PlaySample => ("This voice could not be played.", "Check in Audio what the English plays through, then choose the voice again.")
         .OpenDownload => ("The download page could not be opened.", "Try again.")
         .InstallUpdate => ("The new version could not be installed.", "Click Download and install it by hand.")
+        .DownloadModel { why, .. } => match why {
+            .NoSpace => ("There is not enough room on the disk for this model.", "Free some space, then try again.")
+            .NoConnection => ("The download stopped.", "Check the internet connection, then try again. It goes on where it stopped.")
+            .Damaged => ("The download was damaged.", "Try again.")
+            .NotSaved => ("The model could not be saved.", "Restart Slovo, then try again.")
+        }
+        .TrashModel => ("This model could not be moved to the ${trash_name()}.", "Try again.")
     }
-    Problem { origin: .App, what: happened, advice }
+    Problem { origin: if what is .DownloadModel { .. } | .TrashModel { .Download } else { .App }, what: happened, advice }
 }

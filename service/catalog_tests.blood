@@ -1,0 +1,13 @@
+namespace service
+
+test "every model has one name, exact links and whole checksums" {
+    let seen = Set.new<str>()
+    for m in models() {
+        assert seen.insert(m.id.clone()) && !m.files.is_empty() && m.bytes() > 0
+        for f in m.files {
+            assert f.sha256.len() == 64 && f.url.starts_with("https://") && !f.url.contains("/main/") && f.bytes > 0
+            assert m.unpacks_into != "" || f.is_extra || f.url.ends_with("/${std.path.file_name(f.path) ?? "?"}")
+        }
+    }
+    assert model(HY_7B) is .Some(_) && model("none") is .None
+}

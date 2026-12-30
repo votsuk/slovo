@@ -47,6 +47,8 @@ needs {
     defer std.sync.Channel.release(move samples)
     let wishes: std.sync.Channel<Wish> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move wishes)
+    let wanted: std.sync.Channel<Option<str>> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move wanted)
     let window: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     let mail = Mail { inbox, window }
     let controls = service.Controls.new()
@@ -58,6 +60,7 @@ needs {
         // With a loudspeaker of its own, so that it can never close the one of a service.
         let sampler = fork { provide { service.Devices.Real } { run_samples(places, samples, mail) } }
         let updater = fork { run_updates(places, wishes, mail) }
+        let porter = fork { run_downloads(places, wanted, mail) }
         let asks: Vec<Ask> = []
         let drawn_ms: u64 = 0
         let sight = Sight {}
@@ -94,7 +97,10 @@ needs {
                         let _ = samples.send(.None)
                         let _ = starts.send(chosen.clone())
                     }
-                    .Sample { voice: chosen, output_id } => { let _ = samples.send(.Some(Sample { voice: chosen.clone(), output_id: output_id.clone() })) }
+                    .Sample { speech: engine, voice: chosen, output_id } => { let _ = samples.send(.Some(Sample { speech: engine.clone(), voice: chosen.clone(), output_id: output_id.clone() })) }
+                    .Download { id } => { let _ = wanted.send(.Some(id.clone())) }
+                    .StopDownload => { let _ = wanted.send(.None) }
+                    .TrashModel { id } => { let _ = errands.send(.TrashModel(id.clone())) }
                     .Stop => controls.stop()
                     .Mute { muted } => controls.set_muted(muted)
                     // The system wants these two from the thread of the window.
@@ -126,11 +132,13 @@ needs {
         std.sync.Channel.close(picks)
         std.sync.Channel.close(samples)
         std.sync.Channel.close(wishes)
+        std.sync.Channel.close(wanted)
         host.join_ok()
         clerk.join_ok()
         converter.join_ok()
         sampler.join_ok()
         updater.join_ok()
+        porter.join_ok()
     }
     status
 }

@@ -1,0 +1,24 @@
+namespace narrate
+
+test "an answer is taken only when it is 24 kHz speech" {
+    let wav = std.bytes.Bytes.new()
+    wav.push_str("RIFF")
+    wav.push_u32_le(40)
+    wav.push_str("WAVEfmt ")
+    wav.push_u32_le(16)
+    wav.push_u16_le(1)
+    wav.push_u16_le(1)
+    wav.push_u32_le(24_000)
+    wav.push_u32_le(48_000)
+    wav.push_u16_le(2)
+    wav.push_u16_le(16)
+    wav.push_str("data")
+    wav.push_u32_le(6)
+    for x in [0u16, 0x4000, 0x8000] { wav.push_u16_le(x) }
+    assert samples_in(wav.view_of()) == .Some([0.0, 0.5, -1.0])
+    assert samples_in(wav.view_of()[..43]) == .None
+    assert samples_in(std.bytes.of_str("{\"error\":{\"message\":\"unknown Kokoro voice id: nobody\"}}")) == .None
+    let other = wav.slice_mut(24, 25)
+    other[0] = 1
+    assert samples_in(wav.view_of()) == .None
+}

@@ -1,13 +1,17 @@
 /// The little HTTP this package needs: one request per connection to a server on this machine.
 /// Blood's `http` package would also need Fs, Random and Scheduler rights.
-namespace translate
+namespace helper
 
-priv struct Reply {
-    status: u64
-    body: str
+pub struct Reply {
+    pub status: u64
+    pub body: Vec<u8>
 }
 
-priv fn port_answers(port: u16) -> bool needs { std.sys.Net } {
+/// The body as text, whatever is in it.
+pub fn Reply.text(r: Reply) -> str { std.text.from_utf8_lossy(r.body) }
+
+/// Whether anything listens on `port` of this computer.
+pub fn port_answers(port: u16) -> bool needs { std.sys.Net } {
     try {
         let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(seconds(1)))?
         std.sys.Net.close_quiet(move fd)
@@ -36,19 +40,21 @@ needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
             std.sys.Clock.sleep(std.time.millis(2))
         }
     }
-    try { parse(reply.to_str()?)? } catch {
+    try { parse(reply.view_of())? } catch {
         // The server died half way through its answer.
         _ => fail std.sys.io(.UnexpectedEof, path)
     }
 }
 
 /// Splits `HTTP/1.1 200 OK`, headers and body. A body shorter than promised is an error.
-priv fn parse(text: str) -> Reply fails { std.NotFound, std.Malformed, std.Overflow } {
-    let head_end = text.find("\r\n\r\n")?
-    let head = text[..head_end].clone()
-    let lines = head.split("\r\n")
+priv fn parse(all: [u8]) -> Reply fails { std.NotFound, std.Malformed, std.Overflow } {
+    let body_at = for i in 4..=all.len() {
+        if all[i - 4] == '\r' && all[i - 3] == '\n' && all[i - 2] == '\r' && all[i - 1] == '\n' { break i }
+    } else { fail std.NotFound {} }
+    let lines = std.text.from_utf8_slice(all[..body_at - 4])?.split("\r\n")
     let status = std.num.parse_u64(lines[0].split(" ").get(1)?)?
-    let body = text[head_end + 4..].clone()
+    let body: Vec<u8> = Vec.with_capacity(all.len() - body_at)
+    body.push_bytes(all[body_at..])
     for line in lines {
         if std.text.ascii_lower_str(line).starts_with("content-length:") {
             if std.num.parse_u64(line[15..].trim())? != body.len() { fail std.NotFound {} }

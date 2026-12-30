@@ -35,5 +35,6 @@ site/public/sounds/            site/public/sounds/LICENSE.txt
 sound/vendor/miniaudio.h       miniaudio: at the end of that file
 
 The finished app also contains libraries that are downloaded when it is built.
-Their licenses are inside it, in Resources/licenses. The models are separate
+Their licenses are inside it, in Resources/licenses. tools/build-deps.sh names
+the source of each, also of eSpeak NG (GPL 3 or later) in the app for the Mac. The models are separate
 works that people download themselves, each with a license of its own.

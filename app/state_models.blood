@@ -1,4 +1,4 @@
-/// Which of the translator's files are on this computer.
+/// Which of the translator's files are on this computer, and the names of the voices.
 namespace app
 
 /// The voice of a first start, an American man.
@@ -6,14 +6,18 @@ pub const FIRST_VOICE: str = "Miles"
 /// The voice that is there on every system, for when the chosen one is not.
 pub const BUILT_IN_VOICE: str = voice.DEFAULT_VOICE
 
+@derive(Eq)
 pub struct Models {
-    /// Where all but the programs belong.
+    /// Where they belong.
     pub folder: str = ""
-    /// What a service cannot do without: places in `folder`, and names of programs.
-    pub missing: Vec<str> = []
-    /// The translation model's file name; "" when there is none.
-    pub translation: str = ""
-    /// Voices by their file name, in the order of the names people see. Always has the built-in one.
+    /// Names of programs that a service cannot do without and that are not there.
+    pub programs: Vec<str> = []
+    /// The `service.Model.id` of all that are there.
+    pub installed: Vec<str> = []
+    /// Those that cannot run on this computer.
+    pub unfit: Vec<str> = []
+    /// Phonon's voices by their file name, in the order of the names people see. Always has the
+    /// built-in one.
     pub voices: Vec<str> = [BUILT_IN_VOICE]
 }
 
@@ -33,20 +37,32 @@ priv const CHARACTERS: [str; 12] = [
     "Vyrmathrax the Ancient",
 ]
 /// The accents that Phonon's catalog gives its other voices. The files do not say.
-priv const AMERICANS: [str; 15] = [
+const AMERICANS: [str; 15] = [
     "Brooklyn", "Delia", "Easton", "Everly", "Hadley", "Harper", "Juniper", "Marlowe", "Micah", "Miles", "Preston", "Russell", "Sterling", "Trevor", "Zoey",
 ]
-priv const BRITONS: [str; 15] = [
+const BRITONS: [str; 15] = [
     "Alfie", "Bryony", "Edwin", "Elodie-Rose", "Freya", "Hugh", "Imogen", "Lottie", "Maeve", "Pippa", "Reuben", "Spencer", "Teddy", "Tilly", "Toby",
 ]
+/// Kokoro's better voices, by the grades of those who made it. The first letter is the accent, and
+/// the second says whether it is a woman.
+pub const KOKORO_VOICES: [str; 14] = [
+    "af_alloy", "af_aoede", "af_bella", "bf_emma", "bm_fable", "am_fenrir", "bm_george", "af_heart", "bf_isabella", "af_kore", "am_michael", "af_nova", "am_puck", "af_sarah",
+]
+/// An American man, like `FIRST_VOICE`.
+pub const FIRST_KOKORO_VOICE: str = "am_michael"
+
 /// The catalog's name for the built-in voice, which is there under both names.
 priv const BUILT_IN_NAME: str = "Reuben"
 
-pub fn voice_name(voice: str) -> str { if voice == BUILT_IN_VOICE { BUILT_IN_NAME } else { voice.clone() } }
+pub fn voice_name(voice: str) -> str {
+    if is_in(KOKORO_VOICES, voice) { return "${std.text.upper(voice[3..4])}${voice[4..]}" }
+    if voice == BUILT_IN_VOICE { BUILT_IN_NAME } else { voice.clone() }
+}
 
 /// The name with its accent, or alone for a voice that is not from the catalog.
 pub fn voice_label(voice: str) -> str {
     let name = voice_name(voice)
+    if is_in(KOKORO_VOICES, voice) { return "$name (${if voice.starts_with("b") { "British" } else { "American" }})" }
     if is_in(AMERICANS, name) { "$name (American)" } else if is_in(BRITONS, name) { "$name (British)" } else { name }
 }
 
@@ -61,9 +77,12 @@ priv fn is_in(names: [str], name: str) -> bool {
 }
 
 pub fn find_models(installed: service.Installation) -> Models needs { std.sys.Fs } {
-    // The chosen voice is no hindrance, since the built-in one speaks when it is not there.
-    let found = Models { folder: installed.models.clone(), missing: [(path.strip_prefix("${installed.models}/") ?? file_name(path)).clone() for path in installed.missing(BUILT_IN_VOICE)] }
-    if !found.missing.contains(installed.translation_model) { found.translation = installed.translation_model.clone() }
+    let found = Models { folder: installed.models.clone() }
+    if !(std.sys.Fs.exists(installed.server) ?? false) { found.programs.push(file_name(installed.server)) }
+    for m in service.models() {
+        if installed.has(m) { found.installed.push(m.id.clone()) }
+        if !installed.can_run(m.id) { found.unfit.push(m.id.clone()) }
+    }
     for voice in installed.voices() {
         if voice != BUILT_IN_VOICE && voice != BUILT_IN_NAME && !is_in(CHARACTERS, voice) { found.voices.push(voice.clone()) }
     }

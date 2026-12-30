@@ -44,7 +44,14 @@ cp app/icons-LICENSE.txt "$licenses/icons-LICENSE.txt"
 server=.deps/llama-server
 case $system in
     Darwin)
-        cp .deps/llama.cpp/build/bin/llama-server "$contents/Helpers/llama-server"
+        cp .deps/llama.cpp/build/bin/llama-server .deps/audio.cpp/build/bin/audiocpp_server "$contents/Helpers/"
+        # A signature takes everything in Helpers for a program, so the words are only linked there.
+        cp -R .deps/audio.cpp/build/bin/espeak-ng-data "$contents/Resources/"
+        ln -s ../Resources/espeak-ng-data "$contents/Helpers/espeak-ng-data"
+        cd .deps
+        for file in audio.cpp/{LICENSE,external/{cJSON,cpp-httplib,ggml,libyaml,lz4,sentencepiece,utf8proc}/[Ll][Ii][Cc]*}; do cp "$file" "$licenses/${file//\//-}"; done
+        cd ..
+        cp .deps/audio.cpp/build/_deps/espeak-static/source/COPYING "$licenses/espeak-ng-COPYING"
         cp "$parts/AppIcon.icns" "$contents/Resources/AppIcon.icns"
         cp "$parts/Info.plist" "$contents/Info.plist"
         if [ -n "$version" ]; then
@@ -52,7 +59,7 @@ case $system in
             # Apple allows only digits and periods here.
             plutil -insert CFBundleVersion -string "${version%%-*}" "$contents/Info.plist"
         fi
-        for file in "$contents/$program" "$contents/Helpers/llama-server"; do
+        for file in "$contents/$program" "$contents"/Helpers/{llama-server,audiocpp_server}; do
             if otool -L "$file" | awk 'NR > 1 && $1 !~ "^(/usr/lib|/System)/" { print; found = 1 } END { exit !found }'; then
                 echo "make-app: $file needs a library that other Macs do not have" >&2
                 exit 1

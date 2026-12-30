@@ -155,6 +155,12 @@ pub fn trash_service(path: str) needs { std.sys.Fs, std.sys.Process } fails { st
     let _ = std.sys.Process.run(std.sys.argv_command(trash_command(std.os.target(), path)))?
 }
 
+/// Moves all that belongs to a model to the system's trash.
+pub fn trash_model(folder: str, id: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let .Some(m) = service.model(id) else { return }
+    for path in service.Installation.belongings(folder, m) { trash_service(path)? }
+}
+
 /// Only the system itself knows how to put something in its trash.
 priv fn trash_command(os: std.os.Os, path: str) -> Vec<str> {
     if os is .Windows {
@@ -163,7 +169,7 @@ priv fn trash_command(os: std.os.Os, path: str) -> Vec<str> {
             "powershell",
             "-NoProfile",
             "-Command",
-            "$$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('$quoted', 'OnlyErrorDialogs', 'SendToRecycleBin')",
+            "$$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName Microsoft.VisualBasic; $$what = if (Test-Path -LiteralPath '$quoted' -PathType Container) { 'DeleteDirectory' } else { 'DeleteFile' }; [Microsoft.VisualBasic.FileIO.FileSystem]::$$what('$quoted', 'OnlyErrorDialogs', 'SendToRecycleBin')",
         ]
     }
     if os is .Linux { ["gio", "trash", path.clone()] } else { ["/usr/bin/trash", "-s", path.clone()] }

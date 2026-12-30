@@ -15,7 +15,9 @@ A phrase gets one ID when it is sent to the translator and is never revised afte
 | `core` | `core/` | Every decision: where to cut, which glossary terms apply, the prompt, output checks, playback timing, delay figures | Nothing. Pure, `caps: []` |
 | `speech` | `speech/` | Voice detection and Russian recognition through transcribe.cpp | FFI |
 | `voice` | `voice/` | English speech through Phonon | FFI |
-| `translate` | `translate/` | The `llama-server` child process and its HTTP calls | Net, Process, Clock |
+| `helper` | `helper/` | A server that runs as a child process, and HTTP calls to it | Net, Process, Clock |
+| `translate` | `translate/` | Translation through `llama-server` | `helper` |
+| `narrate` | `narrate/` | English speech from Kokoro, through `audiocpp_server` | `helper`, `voice` |
 | `sound` | `sound/` | Microphones, loudspeakers and sound files through miniaudio | FFI |
 | `service` | `service/` | The live pipeline, from a microphone or a recording to the loudspeaker and the saved results | All of the above |
 | `app` | `app/` | The window. `docs/window.md` describes it | `service`, `sound`, `voice`, `core`, `ui` |
@@ -76,17 +78,23 @@ Three threads, each owning one engine, joined by bounded channels: `hear` (voice
 
 ### app
 
-Five threads beside each other, so that the window never waits:
+Seven threads beside each other, so that the window never waits:
 
 - **The window** (`main`) owns the state, draws it and does what `on` asks for. It sleeps until something happens, and wakes 4 times a second for the clock.
 - **Errands** (`behind`) do one thing after the other that takes a while: list devices, look for models, save settings, read and delete files.
 - **Conversions** (`behind`) make a WAV of a rehearsal recording that is a video or M4A. An hour of it takes a while, so it has a thread of its own, and it gives up when the app closes or anything else is chosen.
 - **Samples** (`behind`) let a voice introduce itself when it is chosen, through a loudspeaker of their own. The next sample, a start or closing the app cuts one off.
+- **Downloads** (`downloads`) bring one model after the other. `State` keeps the queue. `docs/models.md` says how they work.
+- **Updates** (`updates`) look for a newer version, download it and put it in place.
 - **The service** (`behind`) runs one service after the other and keeps the Mac awake meanwhile.
 
 They answer with a `Msg` in one inbox and then post an empty event to the window, which wakes it. When the window closes, `controls.stop()` ends the service, the errands that are left are finished, and only then does the program end.
 
 The Live screen draws the last 200 to 299 lines only. Drawing a thousand takes 18 ms, many times a second.
+
+### Choosing models
+
+`service/catalog.blood` names every model that can be downloaded, and `Model.id` is also its file or folder. The settings keep the chosen ids; one that is unknown or cannot run here falls back to the recommended model. `service/speaker.blood` hides which engine speaks: Phonon inside the app, or Kokoro in a server beside it, which is started again once when it breaks.
 
 ### translate
 

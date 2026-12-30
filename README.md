@@ -1,6 +1,6 @@
 # Slovo
 
-Turns a live Russian sermon into spoken English, on this computer, with no internet connection. Only updates need one. It is written in Blood 0.0.26; the models run in native engines. `docs/design.md` explains how it works.
+Turns a live Russian sermon into spoken English, on this computer, with no internet connection. Only updates and the download of the models need one. It is written in Blood 0.0.26; the models run in native engines. `docs/design.md` explains how it works.
 
 There are two programs: **the app**, a window for the volunteer who runs the service, and the **sermon test**, which plays a recording at real speed and measures what listeners would have heard, and when.
 
@@ -17,11 +17,11 @@ Download it from the releases of this repository. `app/bundle/README.md` has the
 | Linux | `Slovo-…-linux-x64`: `.deb` for Ubuntu and Debian, `.rpm` for Fedora and openSUSE, `.AppImage` for others | the same, and Ubuntu 22.04, Debian 12, Fedora 36 or newer |
 | Linux on ARM | `Slovo-…-linux-arm64`, the same three | Ubuntu 24.04, Debian 13, Fedora 40 or newer, and a graphics card |
 
-The translation model takes about 5 GB of the graphics card's memory, so a card with 8 GB is a good start. That is an estimate. Without a card the app works, but most phrases come too late.
+The recommended translation model takes about 6 GB of the graphics card's memory, so a card with 8 GB is a good start. That is an estimate. Without a card the app works, but most phrases come too late.
 
 ## Use the app
 
-Open Slovo. It needs the models from "Add the models" below.
+Open Slovo. The first time it asks for its models, see "Add the models" below.
 
 1. **Audio.** Choose the microphone or mixer, the channel the preacher is on, and where the English plays. Use headphones: a loudspeaker near the microphone would be heard and translated again.
 2. **Live.** Press **Start**. The first time, a Mac asks for the microphone; click Allow. Loading takes up to a minute, and then the words appear as the preacher speaks.
@@ -44,21 +44,21 @@ Everything is kept in one folder: `settings.json`, the models, and in `services/
 
 ## Add the models
 
-They are 5.5 GB and not part of the app. With this repository on your computer, one command downloads and checks them. The folder is `models` in the one above; on Windows, run it in Git Bash with `"$LOCALAPPDATA/Slovo/models"`.
+Slovo comes without models, because they are large and you choose which to use. Open **Languages** and download one of each:
 
-    tools/get-models.sh "$HOME/Library/Application Support/Slovo/models"
+1. **Translation model.** Hy-MT3 7B is recommended (5.1 GB). The window compares it with the others.
+2. **Speech model.** Phonon 31M is recommended (96 MB). On a Mac there is also Kokoro 82M, with other voices.
+3. **Russian recognition** (256 MB).
 
-By hand, put these files in that folder under exactly these names:
+A download may be canceled and goes on later where it stopped. A model is used as soon as it is there. **Change** switches between those you have, and the bin moves one that is not in use to the Trash. During a service nothing can be changed, and downloads wait.
 
-| File | Job |
-|---|---|
-| [`silero-vad-v6.2-F32.gguf`](https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/tree/main) | hears when someone speaks |
-| [`gigaam-v4-e2e-rnnt-Q8_0.gguf`](https://huggingface.co/handy-computer/gigaam-v4-e2e-rnnt-gguf/tree/main) | writes down the Russian |
-| [`Hy-MT3-7B-Q4_K_M.gguf`](https://huggingface.co/tencent/Hy-MT3-7B-GGUF/tree/main) | translates (5 GB) |
-| Mac: `phonon-coreml/phonon-31m-en/`, from [this zip](https://github.com/gradium-ai/xn-ptts/releases/download/v0.10.2/phonon-31m-en-coreml.zip) | speaks the English |
-| Windows and Linux: `config.json`, `tokenizer.json`, `model.q8.gguf` and `default-voice.safetensors` in `phonon-31m-en/`, from [here](https://huggingface.co/gradium/phonon-31m-en/tree/main) | speaks the English |
+`docs/models.md` has all links, and how the models were compared.
 
-More [voices](https://huggingface.co/gradium/phonon-voices/tree/main) go into the folder `voices` beside the voice model.
+For a computer without internet, get them on another one. With this repository there, this downloads and checks the recommended ones for the system it runs on. Copy the folder to `models` in the one above.
+
+    tools/get-models.sh models
+
+More [voices](https://huggingface.co/gradium/phonon-voices/tree/main) for Phonon go into the folder `voices` beside it.
 
 ## Set up for building
 
@@ -66,11 +66,11 @@ More [voices](https://huggingface.co/gradium/phonon-voices/tree/main) go into th
    - Mac: Xcode's command line tools.
    - Windows: Visual Studio with C++, LLVM 16 or newer, `jq`, and Git, whose Git Bash runs the scripts in `tools/`.
    - Linux: `sudo tools/linux-packages.sh` on Ubuntu, and `/usr/lib/llvm-19/bin` on the `PATH`.
-2. Build the engines. This downloads `transcribe.cpp`, `xn-ptts` and `llama.cpp` at fixed versions, builds them in `.deps/` and copies the libraries into the packages. On Windows and Linux it takes the finished `llama-server` of llama.cpp, which uses any graphics card through Vulkan. The first time takes a few minutes.
+2. Build the engines. This downloads `transcribe.cpp`, `xn-ptts`, `llama.cpp` and, on a Mac, `audio.cpp` at fixed versions, builds them in `.deps/` and copies the libraries into the packages. On Windows and Linux it takes the finished `llama-server` of llama.cpp, which uses any graphics card through Vulkan. The first time takes a few minutes.
 
        tools/build-deps.sh
 
-3. Add the models, see above. `blood test` also wants `Hy-MT3-1.8B-Q4_K_M.gguf`, which gets Bible verses wrong and is for nothing else.
+3. Add the models, see above. `blood test` also wants Hy-MT3 1.8B, and tests Kokoro when it is there.
 
 The tests need the `llama-server` of Homebrew (`brew install llama.cpp`), and the sermon test also takes one from the `PATH`. The app has its own inside.
 
@@ -83,6 +83,8 @@ This makes `.work/Slovo.app` on a Mac and the folder `.work/Slovo` elsewhere. ma
 To let it translate a minute of a public-domain recording, with pictures of its window in `.work/test/`:
 
     tools/test-app.sh FOLDER_OF_THE_MODELS
+
+With `RECORDING models` behind it, it starts without any and downloads 1.9 GB like somebody who has just installed the app.
 
 ## Release a version
 

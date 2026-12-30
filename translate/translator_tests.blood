@@ -5,19 +5,6 @@ namespace translate
 priv const SERVER: str = "/opt/homebrew/bin/llama-server"
 priv const PORT: u16 = 8412
 
-test "a reply is read only when all of it arrived" {
-    assert read("HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\r\nдa!") == "200 дa!"
-    assert read("HTTP/1.1 503 Busy\r\n\r\n") == "503 "
-    for cut in ["", "HTTP/1.1 200 OK\r\nContent-Le", "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{\"a\""] {
-        assert read(cut) == "0 "
-    }
-}
-
-priv fn read(text: str) -> str {
-    let reply = parse(text) ?? Reply { status: 0, body: "" }
-    "${reply.status} ${reply.body}"
-}
-
 test "only a finished answer becomes a translation" {
     assert translation(r#"{"choices":[{"finish_reason":"stop","index":0,"message":{"role":"assistant","content":" He said \"yes\"\n\u2014 \ud83d\ude4f "}}],"usage":{}}"#)? == "He said \"yes\"\n— 🙏"
     let cut = try { translation(r#"{"choices":[{"finish_reason":"length","message":{"content":"For God so"}}]}"#)? } catch {
@@ -48,7 +35,7 @@ test "the server starts, translates, survives a timeout and never outlives us" {
         // Somebody else's port is refused and left alone.
         let other = std.sys.Net.listen(std.sys.SocketAddr.localhost(PORT), std.sys.ListenOptions {})?
         assert start_error(SERVER, model, 5_000) == "busy"
-        assert port_answers(PORT)
+        assert helper.port_answers(PORT)
         std.sys.Net.close(move other)?
 
         let t = Translator.start(SERVER, model, PORT)?
@@ -56,13 +43,13 @@ test "the server starts, translates, survives a timeout and never outlives us" {
         let ok = try { check_requests(mut t)?; true } catch { e => { std.sys.Stdio.eprintln("$e"); false } }
         t.stop()
         assert ok && seen
-        assert !port_answers(PORT)
+        assert !helper.port_answers(PORT)
         assert !running("--port $PORT")?
 
         // Our death closes the pipe; closing it by hand must have the same effect.
         let orphan = Translator.start(SERVER, model, PORT)?
-        orphan.child.close_stdin()
-        let gone = (orphan.child.wait_within(5_000_000_000) ?? .None) is .Some(_)
+        orphan.server.child.close_stdin()
+        let gone = (orphan.server.child.wait_within(5_000_000_000) ?? .None) is .Some(_)
         orphan.stop()
         assert gone
         assert !running("--port $PORT")?
@@ -102,7 +89,7 @@ priv fn check_requests(mut t: Translator) needs { std.sys.Net, std.sys.Clock } f
 priv fn dies_while_working(mut t: Translator) -> bool
 needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let kill = std.sys.command("/bin/sh")
-    for a in ["-c", "sleep 0.3; kill -9 ${t.child.pid()}"] { std.sys.arg(mut kill, a) }
+    for a in ["-c", "sleep 0.3; kill -9 ${t.server.child.pid()}"] { std.sys.arg(mut kill, a) }
     let killer = std.sys.spawn_io(kill, std.sys.SpawnOptions.piped())?
     let began = std.sys.Clock.now()
     let first = answer(mut t, long_job(), 15_000, 2_000)

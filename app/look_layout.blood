@@ -16,6 +16,8 @@ priv const PAGE_TOP: f32 = 10.0
 priv const ROW_HEIGHT: f32 = 44.0
 priv const TALL_ROW_HEIGHT: f32 = 60.0
 priv const DIALOG_WIDTH: f32 = 460.0
+pub const SHEET_WIDTH: f32 = 780.0
+pub const SHEET_PAD: f32 = 20.0
 priv const LIST_WIDTH: f32 = 224.0
 /// How much of its way something in `making_room` has gone when it no longer touches what comes.
 priv const PLACE_IS_FREE: f32 = 0.75
@@ -270,9 +272,42 @@ priv fn centered<Msg>(mut v: ui.View<Msg>, key: str, text: str, voice: Voice) {
 /// Asks before something that cannot be taken back. Escape, the dimmed window and "Cancel" all send
 /// `cancel`; only the red button, which should name what it does, sends `act`.
 pub fn confirm<Msg: std.Clone>(mut v: ui.View<Msg>, title: str, question: str, act_label: str, move cancel: Msg, move act: Msg) {
+    sheet(mut v, "confirm", title, DIALOG_WIDTH, cancel.clone()) { mut v =>
+        v.col("content", ui.Box { gap: SPACE, pad: ui.Insets { left: 20.0, top: 20.0, right: 20.0, bottom: SPACE } }) { mut v =>
+            v.col("words", ui.Box { gap: SPACE_SMALL }) { mut v =>
+                let strong = v.style(ui.Style { font: ui.Font.sized(SIZE_LARGE, FACE_STRONG), color: .Some(TEXT) })
+                v.text_box("title", title, .Fill, .Hug, strong)
+                v.describe_heading()
+                words(mut v, "question", question, .Muted)
+            }
+            v.row("buttons", ui.Box { gap: SPACE_SMALL, justify: .End }) { mut v =>
+                button(mut v, "cancel", "Cancel", .Plain, cancel.clone())
+                button(mut v, "act", act_label, .Danger, act.clone())
+            }
+        }
+    }
+}
+
+/// The top of a `sheet` to choose something from: its title and a cross. With `back` there is an
+/// arrow before the title.
+pub fn sheet_header<Msg>(mut v: ui.View<Msg>, title: str, move close: Msg, move back: Option<Msg>) {
+    v.row("header", ui.Box { h: .Fixed { pt: HEADER_HEIGHT }, gap: SPACE_SMALL, align: .Center, pad: ui.Insets { left: if back is .Some(_) { SPACE_MEDIUM } else { SHEET_PAD }, right: SPACE_MEDIUM } }) { mut v =>
+        if move back is .Some(msg) { icon_button(mut v, "back", .ChevronLeft, "Back", move msg) }
+        let strong = v.style(ui.Style { font: ui.Font.sized(SIZE_LARGE, FACE_STRONG), color: .Some(TEXT) })
+        v.text_box("title", title, .Fill, .Hug, strong)
+        v.describe_heading()
+        icon_button(mut v, "close", .Close, "Close “$title”", move close)
+    }
+    divider(mut v)
+}
+
+/// A panel over the window. Escape and the dimmed window around it send `cancel`. A screen reader
+/// says `title`.
+@inline
+pub fn sheet<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, title: str, w: f32, move cancel: Msg, body: |mut ui.View<Msg>| -> ()) {
     // `ui` blends in linear light, where this much black looks like the 60% Hex dims by.
     let scrim = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0u32, 0.85)) })
-    v.stack("confirm", ui.Box { w: .Fill, h: .Fill, style: scrim }) { mut v =>
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: scrim }) { mut v =>
         // Whatever can be clicked is a stop for the keyboard too, so the panel wears the ring of this one.
         let outside = v.scope_id().child("outside")
         v.rect("outside", ui.Box { w: .Fill, h: .Fill })
@@ -283,21 +318,11 @@ pub fn confirm<Msg: std.Clone>(mut v: ui.View<Msg>, title: str, question: str, a
                     overlay: true, bg: .Some(CARD), radius: RADIUS_PANEL, border_w: LINE_WIDTH, border: .Some(BORDER)
                     shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4, focus_for: outside
                 })
-                let box = ui.Box { w: .Fixed { pt: DIALOG_WIDTH }, gap: SPACE, pad: ui.Insets { left: 20.0, top: 20.0, right: 20.0, bottom: SPACE }, style: st }
-                v.col("panel", box) { mut v =>
+                v.col("panel", ui.Box { w: .Fixed { pt: w }, style: st }) { mut v =>
                     v.describe_dialog()
                     v.describe_label(title)
                     v.key(.Escape, ui.Mods {}, cancel.clone())
-                    v.col("words", ui.Box { gap: SPACE_SMALL }) { mut v =>
-                        let strong = v.style(ui.Style { font: ui.Font.sized(SIZE_LARGE, FACE_STRONG), color: .Some(TEXT) })
-                        v.text_box("title", title, .Fill, .Hug, strong)
-                        v.describe_heading()
-                        words(mut v, "question", question, .Muted)
-                    }
-                    v.row("buttons", ui.Box { gap: SPACE_SMALL, justify: .End }) { mut v =>
-                        button(mut v, "cancel", "Cancel", .Plain, move cancel)
-                        button(mut v, "act", act_label, .Danger, move act)
-                    }
+                    body(mut v)
                 }
             }
         }

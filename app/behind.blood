@@ -44,6 +44,7 @@ pub enum Errand {
     ListServices
     ReadService { folder: str }
     TrashService { folder: str }
+    TrashModel { id: str }
     /// On Linux only.
     PickRecording
 }
@@ -67,6 +68,9 @@ needs { std.sys.Fs, std.sys.Process, sound.Native, Bell } {
             .TrashService { folder: name } => mail.send(try { trash_service("$services/$name")?; .ServiceTrashed(name.clone()) } catch {
                 std.sys.IoError { .. } | std.sys.Nonzero { .. } => .Failed(.TrashService(name.clone()))
             })
+            .TrashModel { id } => try { trash_model("$folder/models", id)? } catch {
+                std.sys.IoError { .. } | std.sys.Nonzero { .. } => mail.send(.Failed(.TrashModel))
+            }
             .PickRecording => if pick_with_program(places.path, errands) is .Some(answer) { mail.send(answer) }
         }
     }
@@ -80,7 +84,7 @@ needs {
 } {
     while (try starts.recv()).ok() is .Some(chosen) {
         let setup = service.Setup {
-            installed: places.models(),
+            installed: service.Installation { translation: chosen.translation.clone(), speech: chosen.speech.clone(), ..places.models() },
             source: chosen.source.clone(),
             output_id: chosen.output_id.clone(),
             results_folder: "${places.folder}/services/${chosen.folder}",
@@ -142,13 +146,14 @@ priv fn keep_awake() -> Option<std.sys.IoChild> needs { std.sys.Process } {
 
 /// A voice to be heard, and where.
 pub struct Sample {
+    pub speech: str
     pub voice: str
     pub output_id: str
 }
 
 /// Lets each voice introduce itself, until `samples` is closed. Whatever comes next, another one or
 /// `.None`, cuts it off.
-pub fn run_samples(places: Places, samples: std.sync.Channel<Option<Sample>>, mail: Mail) needs { std.sys.Fs, voice.Native, service.Devices, std.sys.Clock, Bell } {
+pub fn run_samples(places: Places, samples: std.sync.Channel<Option<Sample>>, mail: Mail) needs { std.sys.Fs, std.sys.Net, std.sys.Process, voice.Native, service.Devices, std.sys.Clock, Bell } {
     while (try samples.recv()).ok() is .Some(wanted) {
         let .Some(sample) = wanted else { continue }
         try { play_sample(places, sample, samples)? } catch {
@@ -158,9 +163,10 @@ pub fn run_samples(places: Places, samples: std.sync.Channel<Option<Sample>>, ma
 }
 
 priv fn play_sample(places: Places, sample: Sample, samples: std.sync.Channel<Option<Sample>>)
-needs { std.sys.Fs, voice.Native, service.Devices, std.sys.Clock } fails { voice.Error, sound.Error } {
+needs { std.sys.Fs, std.sys.Net, std.sys.Process, voice.Native, service.Devices, std.sys.Clock } fails { voice.Error, sound.Error } {
     if is_superseded(samples) { return }
-    let said = places.models().sample(sample.voice, introduction(sample.voice))?
+    let installed = service.Installation { speech: sample.speech.clone(), ..places.models() }
+    let said = installed.sample(sample.voice, introduction(sample.voice))?
     if is_superseded(samples) { return }
     service.Devices.start_speaking(sample.output_id)?
     defer service.Devices.stop_speaking()
@@ -197,10 +203,14 @@ pub fn run_conversions(places: Places, picks: std.sync.Channel<Option<str>>, mai
 pub fn is_superseded<T>(queue: std.sync.Channel<T>) -> bool { queue.len() > 0 || queue.is_closed() }
 
 /// Runs a program to its end and says whether it worked. Ends it when `queue` has something new.
-pub fn finishes<T>(words: Vec<str>, queue: std.sync.Channel<T>) -> bool needs { std.sys.Process } {
+pub fn finishes<T>(words: Vec<str>, queue: std.sync.Channel<T>) -> bool needs { std.sys.Process } { finishes_while(words, queue, { => }) }
+
+/// The same, and does `meanwhile` ten times a second.
+pub fn finishes_while<T>(words: Vec<str>, queue: std.sync.Channel<T>, meanwhile: || -> ()) -> bool needs { std.sys.Process } {
     let child = std.sys.spawn_io(std.sys.argv_command(words), QUIET) catch { std.sys.IoError { .. } => return false }
     while !is_superseded(queue) {
         let exited = try child.wait_within(100_000_000)
+        meanwhile()
         if exited is .Ok(.Some(exit)) {
             child.abort()
             return exit is .Code(0)

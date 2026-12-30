@@ -3,7 +3,11 @@
 # own llama-server, fonts and libraries, the real models and a data folder of its own. Afterwards the
 # pictures of its window and the translation are in .work/test/.
 #
-#     tools/test-app.sh MODELS [RECORDING [first|second]]    second needs a microphone and a loudspeaker
+#     tools/test-app.sh MODELS [RECORDING [first|second|models]]
+#
+# `second` follows `first` and needs a microphone and a loudspeaker. `models` does not look into
+# MODELS: it downloads 1.9 GB like somebody who has just installed the app. Mac only, since it also
+# tries the voice that only the Mac has.
 set -euo pipefail
 models=$(cd "$1" && pwd)
 recording=${2:-}
@@ -27,7 +31,7 @@ rm -rf "$work/the app" && cp -R "$app" "$work/the app"
 blood --frozen build --release app.rehearsal.main -o "$work/the app/$program"
 native() { cygpath -w "$1" 2>/dev/null || echo "$1"; }
 mkdir -p "$data"
-[ -e "$data/models" ] || case $(uname -s) in
+[ "$part" = models ] || [ -e "$data/models" ] || case $(uname -s) in
     Darwin | Linux) ln -s "$models" "$data/models" ;;
     *) cmd //c mklink //J "$(native "$data/models")" "$(native "$models")" > /dev/null ;;
 esac

@@ -7,6 +7,7 @@ priv const BUTTON_PAD: f32 = 11.0
 /// So that a menu fits above or below its row in the smallest window. Half a choice shows that there
 /// are more.
 priv const MENU_MAX_HEIGHT: f32 = 218.0
+priv const PROGRESS_HEIGHT: f32 = 4.0
 priv const SWITCH_WIDTH: f32 = 24.0
 priv const SWITCH_HEIGHT: f32 = 16.0
 /// A longer choice would leave no room for the title of its row.
@@ -32,12 +33,18 @@ pub enum ButtonKind {
 }
 
 pub fn button<Msg>(mut v: ui.View<Msg>, key: str, name: str, kind: ButtonKind, move msg: Msg) {
-    push(mut v, key, .None, name, kind, move msg)
+    push(mut v, key, .None, name, name, kind, move msg)
+}
+
+/// A `button` whose `name` stands more than once on the page. A screen reader says `spoken`, which
+/// should begin with the same word.
+pub fn button_for<Msg>(mut v: ui.View<Msg>, key: str, name: str, spoken: str, kind: ButtonKind, move msg: Msg) {
+    push(mut v, key, .None, name, spoken, kind, move msg)
 }
 
 /// A `button` with an icon, so it is found without reading: the one action in a page's header.
 pub fn action_button<Msg>(mut v: ui.View<Msg>, key: str, icon: Icon, name: str, kind: ButtonKind, move msg: Msg) {
-    push(mut v, key, .Some(icon), name, kind, move msg)
+    push(mut v, key, .Some(icon), name, name, kind, move msg)
 }
 
 fn ButtonKind.colors(kind: ButtonKind) -> (ui.Color, ui.Color, ui.Color) {
@@ -49,7 +56,7 @@ fn ButtonKind.colors(kind: ButtonKind) -> (ui.Color, ui.Color, ui.Color) {
     }
 }
 
-priv fn push<Msg>(mut v: ui.View<Msg>, key: str, icon: Option<Icon>, name: str, kind: ButtonKind, move msg: Msg) {
+priv fn push<Msg>(mut v: ui.View<Msg>, key: str, icon: Option<Icon>, name: str, spoken: str, kind: ButtonKind, move msg: Msg) {
     let (fill, edge, ink) = kind.colors()
     let st = v.style(ui.Style {
         radius: RADIUS_CONTROL
@@ -60,7 +67,7 @@ priv fn push<Msg>(mut v: ui.View<Msg>, key: str, icon: Option<Icon>, name: str, 
     })
     let box = ui.Box { w: .Hug, h: .Fixed { pt: CONTROL_HEIGHT }, gap: SPACE_SMALL, align: .Center, pad: ui.Insets.xy(BUTTON_PAD, 0.0), style: st }
     v.row(key, box) { mut v =>
-        press(mut v, name, move msg)
+        press(mut v, spoken, move msg)
         if icon is .Some(sign) { app.icon(mut v, "icon", sign, ICON_SIZE, ink) }
         let words = v.style(ui.Style { font: ui.Font.sized(SIZE_BODY, FACE_STRONG), color: .Some(ink) })
         v.text_box("name", name, .Hug, .Hug, words)
@@ -189,6 +196,19 @@ pub fn text_field<Msg>(mut v: ui.View<Msg>, key: str, name: str, typed: str, sen
         focus_for: v.scope_id().child(key)
     })
     v.field(key, name, typed, ui.FieldSpec { h: .Fixed { pt: CONTROL_HEIGHT }, style: st }, |move text| send(move text))
+}
+
+/// How much of something is done, `part` from 0 to 1.
+pub fn progress_bar<Msg>(mut v: ui.View<Msg>, key: str, name: str, part: f32, w: f32) {
+    let track = v.style(ui.Style { radius: PROGRESS_HEIGHT / 2.0, bg: .Some(EDGE) })
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: PROGRESS_HEIGHT }, style: track }) { mut v =>
+        v.describe_label(name)
+        v.describe_range(part * 100.0, 0.0, 100.0)
+        let done = v.style(ui.Style { radius: PROGRESS_HEIGHT / 2.0, bg: .Some(ACCENT_INK) })
+        // Never narrower than round.
+        v.rect("done", ui.Box { w: .Fixed { pt: std.num.max<f32>(w * part, PROGRESS_HEIGHT) }, h: .Fill, style: done })
+        v.decorative()
+    }
 }
 
 /// How loud it is, as the bars of `scope` with `word` for it; `peak` (0 to 1) is the loudest sample

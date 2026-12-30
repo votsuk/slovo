@@ -1,7 +1,4 @@
-/// Runs `llama-server` as a child of this process and asks it for translations.
-///
-/// The child never outlives this process. `stop` kills it. If this process dies without calling
-/// `stop`, even by SIGKILL, the pipe it held closes and the child is killed (see `spawn`).
+/// Runs `llama-server` beside this process and asks it for translations.
 namespace translate
 
 @derive(std.Eq, std.Show)
@@ -22,8 +19,7 @@ pub enum Error {
 
 /// A healthy server. Must be given to `Translator.stop`.
 pub linear struct Translator {
-    priv child: std.sys.IoChild
-    priv port: u16
+    priv server: helper.Server
 }
 
 /// A `core.Message` as the server spells it.
@@ -33,9 +29,16 @@ priv struct WireMessage {
     content: str
 }
 
+/// Some models would first think in writing, which takes many seconds. The others ignore this.
+@derive(std.Json, Copy)
+priv struct Manner {
+    enable_thinking: bool = false
+}
+
 @derive(std.Json)
 priv struct Request {
     messages: Vec<WireMessage>
+    chat_template_kwargs: Manner = Manner {}
     temperature: u64 = 0
     seed: u64 = 1
     max_tokens: u64
@@ -63,83 +66,36 @@ needs { std.sys.Net, std.sys.Clock } fails { Error } {
 
 /// Kills the server and waits until it is gone.
 pub fn Translator.stop(move t: Translator) needs { std.sys.Process } {
-    let Translator { child, port: _ } = move t
-    child.abort()
+    let Translator { server } = move t
+    server.stop()
 }
 
 priv fn start_within(server_path: str, model: str, port: u16, limit_ms: u64) -> Translator
 needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { Error } {
-    // Without this check, another server's /health would pass for ours.
-    if port_answers(port) { fail .PortBusy { port } }
-    let child = try { spawn(server_path, model, port)? } catch {
-        e => fail .NotStarted { reason: "$e" }
-    }
-    let end = std.sys.Clock.now() + limit_ms * 1_000_000
-    let problem: str = loop {
-        let exited = try { child.wait_within(100_000_000)? } catch {
-            e => break "$e"
-        }
-        if exited is .Some(_) { break "the server exited" }
-        if std.sys.Clock.now() >= end { break "not ready after $limit_ms ms" }
-        // Refused while starting and 503 while loading are both "not yet".
-        let health = http(port, "GET", "/health", "", 1_000) ?? Reply { status: 0, body: "" }
-        if health.status == 200 { return Translator { child, port } }
-    }
-    fail .NotStarted { reason: "$problem\n${last_words(move child)}" }
-}
-
-/// On macOS and Linux nothing kills a child when its parent crashes, so a small shell process
-/// beside the server waits on our pipe and kills their shared process group when it closes.
-/// `exec` keeps the server itself as our direct child. On Windows `own_group` puts the child in
-/// a job that the system ends with us, so no helper is needed.
-priv fn spawn(server_path: str, model: str, port: u16) -> std.sys.IoChild
-needs { std.sys.Process } fails { std.sys.IoError } {
-    let cmd = if std.os.target() is .Windows { std.sys.command(server_path) } else {
-        let sh = std.sys.command("/bin/sh")
-        for a in ["-c", "exec 3<&0; (read x; kill -9 0) <&3 >/dev/null 2>&1 & exec \"$$0\" \"$$@\" </dev/null 3<&-", server_path.clone()] {
-            std.sys.arg(mut sh, a)
-        }
-        sh
-    }
-    // `-lv 1` prints errors only, which is all `last_words` wants.
+    // `-lv 1` prints errors only, which is all that is wanted when it does not start.
     // The server would keep up to 8 GB of old prompts, a little more with every phrase, on a computer
     // that has 16. Only the last prompt is worth reusing, and it stays in the slot anyway.
-    for a in ["--cache-ram", "0", "-m", model.clone(), "--host", "127.0.0.1", "--port", "$port", "-c", "4096", "-np", "1", "--jinja", "-lv", "1"] {
-        std.sys.arg(mut cmd, a)
-    }
+    let words: Vec<str> = ["--cache-ram", "0", "-m", model.clone(), "--host", "127.0.0.1", "--port", "$port", "-c", "4096", "-np", "1", "--jinja", "-lv", "1"]
     // All of the model on the graphics processor. Elsewhere the server puts there what fits, since
     // it would not start on a small card, and without one it computes on the processor.
-    if std.os.target() is .MacOs {
-        for a in ["-ngl", "99"] { std.sys.arg(mut cmd, a) }
+    if std.os.target() is .MacOs { words.append_move(["-ngl", "99"]) }
+    try { Translator { server: helper.Server.start(server_path, words, port, limit_ms)? } } catch {
+        helper.Error.PortBusy { port: taken } => fail .PortBusy { port: taken }
+        helper.Error.NotStarted { reason } => fail .NotStarted { reason }
     }
-    std.sys.spawn_io(cmd, std.sys.SpawnOptions {
-        stdin: .Pipe, stdout: .Null, stderr: .Capture, own_group: true, reset_sigpipe: true
-    })?
-}
-
-/// Ends `child` and returns the end of what it printed.
-priv fn last_words(move child: std.sys.IoChild) -> str needs { std.sys.Process } {
-    let text = std.bytes.Bytes.new()
-    // A timeout means the server still runs and has no more to say.
-    while text.len() < 65_536 && (child.read_stderr_within(mut text, 100_000_000) ?? 0) > 0 {}
-    child.abort()
-    let from = if text.len() > 600 { text.len() - 600 } else { 0 }
-    std.text.from_utf8_lossy(text.view_of()[from..])
 }
 
 priv fn ask(mut t: Translator, messages: [core.Message], limit_ms: u64, max_tokens: u64) -> str
 needs { std.sys.Net, std.sys.Clock } fails { Error } {
-    // Also empties the error pipe: a server that fills it would stall in the middle of a sermon.
-    let exited = try { t.child.wait_within(1_000_000)? } catch { e => fail .Died { reason: "$e" } }
-    if exited is .Some(status) { fail .Died { reason: "the server exited: $status" } }
     let request = Request { messages: [wire(m) for m in messages], max_tokens }
-    let reply = try { http(t.port, "POST", "/v1/chat/completions", std.json.encode(request), limit_ms)? } catch {
+    let reply = try { t.server.post("/v1/chat/completions", std.json.encode(request), limit_ms)? } catch {
         std.sys.IoError { kind: .TimedOut, .. } => fail .TimedOut
         e => fail .Died { reason: "$e" }
     }
-    if reply.status != 200 { fail .BadReply { reason: "status ${reply.status}: ${reply.body}" } }
-    try { translation(reply.body)? } catch {
-        std.json.Bad { .. } => fail .BadReply { reason: reply.body.clone() }
+    if reply.status != 200 { fail .BadReply { reason: "status ${reply.status}: ${reply.text()}" } }
+    let text = reply.text()
+    try { translation(text)? } catch {
+        std.json.Bad { .. } => fail .BadReply { reason: text }
         _ => ?
     }
 }

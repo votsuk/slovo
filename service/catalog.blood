@@ -1,0 +1,148 @@
+/// The models that can be downloaded, and where they come from. Every link names the exact version
+/// that was tested, so the file behind it never changes.
+namespace service
+
+/// What a model does in a service, which needs one of each.
+@derive(Copy, Eq, Show)
+pub enum Job {
+    /// Russian speech to Russian text.
+    Hearing
+    Translation
+    Speech
+}
+
+@derive(Eq, Show)
+pub struct Model {
+    /// Its place in the folder of the models, which is also what the settings keep.
+    pub id: str
+    pub job: Job
+    pub name: str
+    pub files: Vec<File>
+    /// The one file is an archive, whose content goes into this folder.
+    pub unpacks_into: str = ""
+}
+
+@derive(Eq, Show)
+pub struct File {
+    /// In the folder of the models.
+    pub path: str
+    pub url: str
+    pub bytes: u64
+    pub sha256: str
+    /// The model also works without it.
+    pub is_extra: bool = false
+}
+
+pub const HY_7B: str = "Hy-MT3-7B-Q4_K_M.gguf"
+pub const HY_7B_LARGE: str = "Hy-MT3-7B-Q8_0.gguf"
+pub const HY_SMALL: str = "Hy-MT3-1.8B-Q4_K_M.gguf"
+pub const HY_SMALL_LARGE: str = "Hy-MT3-1.8B-Q8_0.gguf"
+pub const INDEX: str = "Index-Translate-9B.Q4_K_M.gguf"
+pub const PHONON: str = "phonon-31m-en"
+pub const KOKORO: str = "kokoro-82m-q8_0.gguf"
+pub const GIGAAM: str = "gigaam-v4-e2e-rnnt-Q8_0.gguf"
+
+priv const VOICE_DETECTION: str = "silero-vad-v6.2-F32.gguf"
+
+/// The best of each job first.
+pub fn models() -> Vec<Model> {
+    let hy_7b = "tencent/Hy-MT3-7B-GGUF/resolve/4447cb3fa166b0a9b7219fe942a7fa979ac46423"
+    let hy_small = "tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862"
+    [
+        Model { id: GIGAAM, job: .Hearing, name: "GigaAM v4", files: [
+            hub(GIGAAM, "handy-computer/gigaam-v4-e2e-rnnt-gguf/resolve/442d9ac7b0e71f6db48ad8021600a51bf48509c8", 255_076_352, "debd6179b9948beba5c60c0944285e577f732610dd50dee1233884e4b46e3e29"),
+            hub(VOICE_DETECTION, "handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448", 1_241_056, "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6"),
+        ] }
+        translation(HY_7B, "Hy-MT3 7B", hy_7b, 5_145_531_232, "e08a5098918c6615e1a84fbe714637237bfdc832e17761bdde4bb65878eb17c9")
+        translation(INDEX, "Index-Translate 9B", "IndexTeam/Index-Translate-9B-GGUF/resolve/645939fbab839a656f1bc39975a872bc8ad749f8", 5_780_090_304, "9cc6758b0007f4cbf42ea3400768cbff91ae74ef8d640e467158348426d33713")
+        translation(HY_SMALL, "Hy-MT3 1.8B", hy_small, 1_348_432_160, "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942")
+        translation(HY_7B_LARGE, "Hy-MT3 7B Q8", hy_7b, 8_725_748_608, "f116ef733c802630375183ba5f6c8f92506f2d354ed708f5b2b9efb7cf621849")
+        translation(HY_SMALL_LARGE, "Hy-MT3 1.8B Q8", hy_small, 1_908_528_448, "03e246991a57d31fe01ac203331e032eabd327ffd0098e570411b811f6119af8")
+        phonon()
+        Model { id: KOKORO, job: .Speech, name: "Kokoro 82M", files: [
+            hub(KOKORO, "audio-cpp/audio.cpp-gguf/resolve/0dc9c9307387635eb7731ae879671026c6994824/Kokoro-82M-GGUF", 189_550_976, "9a4ca6176460cdc8c7845b804c0bbe85a4791ee3ffff568a3fdadbb708c63f47"),
+        ] }
+    ]
+}
+
+pub fn model(id: str) -> Option<Model> {
+    for m in models() { if m.id == id { return .Some(m.clone()) } }
+    .None
+}
+
+/// What has to be downloaded.
+pub fn Model.bytes(m: Model) -> u64 {
+    let sum: u64 = 0
+    for f in m.files { sum += f.bytes }
+    sum
+}
+
+priv fn translation(id: str, name: str, place: str, bytes: u64, sha256: str) -> Model {
+    Model { id: id.clone(), job: .Translation, name: name.clone(), files: [hub(id, place, bytes, sha256)] }
+}
+
+/// It comes as another file for each system. On a Mac all its voices are inside.
+priv fn phonon() -> Model {
+    if std.os.target() is .MacOs {
+        return Model { id: PHONON, job: .Speech, name: "Phonon 31M", unpacks_into: "phonon-coreml", files: [File {
+            path: "phonon.zip", url: "https://github.com/gradium-ai/xn-ptts/releases/download/v0.10.2/phonon-31m-en-coreml.zip"
+            bytes: 95_743_095, sha256: "4019f3cda8e9922872243e5fdbcf33b359ff47f09b66050d7715f993450a4d14"
+        }] }
+    }
+    let files: Vec<File> = [
+        phonon_file("config.json", 4_634, "b5d0f88353638370d94035b7d73d7d6577c0554d78f8d7ecfd40490aae39ae85")
+        phonon_file("tokenizer.json", 277_967, "691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936")
+        phonon_file("model.q8.gguf", 64_512_352, "a7d9aad2cd6dc66473f24a08bc6d2939030ef4d751ef82349361fbef3272dbae")
+        phonon_file("default-voice.safetensors", 256_136, "dc537478eaadc1a5257fcda2e3501ab81e14c111a5d95a5838f350db2afd0f1a")
+    ]
+    for (name, called, sha256) in PHONON_VOICES {
+        files.push(File {
+            path: "$PHONON/voices/$name.safetensors", url: "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/$called.safetensors"
+            bytes: 256_136, sha256: sha256.clone(), is_extra: true
+        })
+    }
+    Model { id: PHONON, job: .Speech, name: "Phonon 31M", files }
+}
+
+priv fn phonon_file(name: str, bytes: u64, sha256: str) -> File {
+    File { path: "$PHONON/$name", ..hub(name, "gradium/phonon-31m-en/resolve/a924866d9e6e2ad91fc3c797d3ef28587f021026", bytes, sha256) }
+}
+
+/// A file from Hugging Face, which needs no account.
+priv fn hub(name: str, place: str, bytes: u64, sha256: str) -> File {
+    File { path: name.clone(), url: "https://huggingface.co/$place/$name", bytes, sha256: sha256.clone() }
+}
+
+/// The ordinary voices of Phonon's catalog, apart from the built-in one: their names, what they are
+/// called there, and their checksums. On a Mac they are inside the archive.
+priv const PHONON_VOICES: [(str, str, str); 29] = [
+    ("Alfie", "X6NceqF285Gr04gb", "4de75497fff3030168e8aa6dca23ffeb332b1bc8c25d0bf3507ceadac953ae9c"),
+    ("Brooklyn", "D6COLz20Hw7uh3UK", "b7bf782fc1bc8b4f6200becee34d2b40f97a11bdcea0d0385e0880a3d70fda8f"),
+    ("Bryony", "gfP44RlHwr2kEwk7", "bcc207a73b7885e45b49ab633d3377a10158292e3a7cef9cd6764ad107f1cb9b"),
+    ("Delia", "nGzMHMPAWGaJFHOo", "a0c3dcb91b2247eca56536be9ae8e8becc1c807b1136c5fe101552d6a155b24a"),
+    ("Easton", "LMDIYE0Oa377Qh6Z", "45c582673cb20edb04ddcca2b5a8865ddfb0a82599efadb269021e87d20fbdd4"),
+    ("Edwin", "zUCxzrOrugTSis03", "ff1d0735b8b45710462b1d1f846da040f970c6eb62c7c2f36dbfb8e5bde74f1e"),
+    ("Elodie-Rose", "y9bQqIDnyxwqK01t", "21eade9d83b2e66b9364e1b6cd999a3a6704c000a71f27f34e05ace5cdfd58bb"),
+    ("Everly", "vjFyp2BcCyTlUmYb", "958ea94da14f46dd48c7f64adac11ed2ad2aa45f7ccd165dfebab5272664402e"),
+    ("Freya", "GgfEkEJtxZR7gnpy", "eb3cd47418349e618408c16bea7153988b3ad04b41a6033039dd474a9a4dcd23"),
+    ("Hadley", "bXwrkHhURL1VFJdG", "a879938aa9a2df0a8220bdadef88137929f71e887bd91e7db205bd5fa11661d2"),
+    ("Harper", "4SZHfMpw-p46Ywgs", "6b3da6e2d796a20c51af892c482bd6509fb88267a221aff83c870843dee2a123"),
+    ("Hugh", "YyKcxPG7iIgS3jsK", "3169d74b47a54d1eb15e4c243f56393abe9fe90c7e1c308ecf96ee67618b152a"),
+    ("Imogen", "gDT1nz7Ie36ZhL-C", "1980ab3c35fa98a25b5f3b5e643fd852e14ca8a12a4a26b06aaf1abf2a8c68b1"),
+    ("Juniper", "NIWIOv5vTi5eRMj8", "444378eb06b7c492b86e8fc7d13e4db1a3c0cf3e68891a960bf6f0a41a13ef35"),
+    ("Lottie", "m9MxpY6IUGXtWp76", "a906ebf17e43fded12b3d6bd077abb2df33bc86eff51c1beeb82e5d416527db3"),
+    ("Maeve", "6PWnV0Nq4wu7RVBT", "56494ee67d533ad227ff0dfd0b1c13ff5aa91f1ad6e596e66c2986ba3005e844"),
+    ("Marlowe", "Bla6SbVMczYnOhfK", "f739e8c4c76ee7f92e7c94a82002748c8cd22e99582ac49f7b9b94cd63786e18"),
+    ("Micah", "40QrMVgAxFiUnP9f", "0de1098d1051686a138d068e83ff09deb5053328bc74ec9541a1fdb90bfc24da"),
+    ("Miles", "d9XCyhjo4JhkHF1d", "eab20e4f159b48cfbc01b1885804e24f681f80e7a64f909182763a4e3361bee8"),
+    ("Pippa", "uem82D50GRv2Dwma", "d41a8f01d6e33450f1ce062d332914da10beee99e585dab531750706f187c48a"),
+    ("Preston", "qIxlZ7Ei8KvWlyQH", "6e04b84d3ae8751b22bca0a4f63936f9cb648f4f2182b2d0788071ea1c0b68a1"),
+    ("Russell", "_6Aslh2DxfmnRLmP", "beae9e4030efce0a935fcb0f807dc0784d598bcaa87ad4aacb047436b1eaa411"),
+    ("Spencer", "JOW0vchyswkQUMDS", "cc9ac1107b0ffce282374a19beb7bfa95847724e6b7afbac991b4ae4277d5e6d"),
+    ("Sterling", "6MFfc37kq0sBjBjy", "0447c106505097813fd0101518973934e288341b187adbfb2d0bf9b4c9a0c02e"),
+    ("Teddy", "Zn7g6NxLqXlJb7Qi", "baea0ea9506f3237a5ebfc61afb7c72dbd189c5603b199ef42fbb00dbda379e0"),
+    ("Tilly", "4rdlkbxRv4m3UQTW", "1825368996affd46d115dc77a8e3b0b07dbc375e86109f8e3db44897d842c079"),
+    ("Toby", "dME3IWyZBvmh1n1q", "09ab315c7f4b72b4d71e66cb756184cedfb1f14d222d096e115bf95bfe7b29dc"),
+    ("Trevor", "0zLApsZfVLLNaEGl", "dc1341c8937af5534e6bbcc5c0fc5e7c10312229b59061228074f93683fe2261"),
+    ("Zoey", "NbpkqMVS3CJeq2j8", "97c7f8c253413574406ab80dd23f49c3ebb2517163b00a9bf86b9c4cf43e7e23"),
+]

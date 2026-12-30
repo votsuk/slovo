@@ -1,0 +1,7 @@
+/// English speech from Kokoro: an `audiocpp_server` child process and its HTTP calls.
+Package {
+    name: "narrate"
+    deps: [Dep { name: "helper", caps: [.Net, .Process, .Clock] }]
+    caps: [.Net, .Process, .Clock]
+    test_caps: [.Env, .Fs]
+}

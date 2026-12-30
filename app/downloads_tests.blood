@@ -1,0 +1,53 @@
+namespace app
+
+/// Lets `bring_model` work in a folder of its own. Nothing listens at the links, so only what is
+/// there already can become a model.
+priv fn bring_from(m: service.Model, there: [(str, str)], is_canceled: bool) -> (Ending, str)
+needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, Bell } fails { std.sys.IoError } {
+    let folder = std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "slovo-downloads-${std.sys.Clock.now()}")
+    std.sys.Fs.make_dir_all(folder)?
+    for (name, text) in there { std.sys.write_text("$folder/$name", text)? }
+    let wanted: std.sync.Channel<Option<str>> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move wanted)
+    if is_canceled { let _ = wanted.send(.None) }
+    let inbox: std.sync.Channel<Msg> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move inbox)
+    let window = std.sync.Atomic.new<u64>(0)
+    let ending = bring_model(folder, m, wanted, Mail { inbox, window })
+    let names = [file.name.clone() for file in std.sys.Fs.list(folder)?]
+    names.sort()
+    std.sys.Fs.remove_tree(folder)?
+    (ending, std.text.join(names, ", "))
+}
+
+priv fn small(name: str, text: str) -> service.File {
+    service.File { path: name.clone(), url: "https://127.0.0.1:1/$name", bytes: text.len(), sha256: std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text))) }
+}
+
+priv fn amen() -> service.Model { service.Model { id: "amen", job: .Translation, name: "Amen", files: [small("one", "Amen"), small("two", "Hallelujah")] } }
+
+@target(os: "macos")
+test "only whole files with the right checksum become a model" {
+    provide { std.sys.Host, Bell } {
+        assert bring_from(amen(), [("one", "Amen"), ("two.part", "Hallelujah")], false)? == (.Done, "one, two")
+        // As long as it should be, but something else.
+        assert bring_from(amen(), [("one", "Amen"), ("two.part", "Hallelujaz")], false)? == (.Failed(.Damaged), "one")
+    }
+}
+
+@target(os: "macos")
+test "a canceled download and one without internet keep what came" {
+    provide { std.sys.Host, Bell } {
+        assert bring_from(amen(), [("one.part", "Amen"), ("two.part", "Hall")], true)? == (.Superseded, "one.part, two.part")
+        assert bring_from(amen(), [("one.part", "Amen"), ("two.part", "Hall")], false)? == (.Failed(.NoConnection), "one, two.part")
+    }
+}
+
+@target(os: "macos")
+test "a model without room for it is not begun" {
+    provide { std.sys.Host, Bell } {
+        let huge = amen()
+        huge.files[1].bytes = 1_000_000_000_000_000
+        assert bring_from(huge, [], false)? == (.Failed(.NoSpace), "")
+    }
+}

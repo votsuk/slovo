@@ -32,15 +32,14 @@ pub const VOCABULARY_NOTE: str = "Changes are used from the next start."
 /// Why Start cannot be pressed.
 priv fn State.blocker(s: State) -> Option<Strip> {
     if !s.converting.is_empty() { return .Some(Strip { tone: .Info, what: "The recording is being prepared.", advice: "This takes a moment." }) }
+    if s.models is .Some(models) && models.programs.is_empty() && s.models_strip() is .Some(strip) { return .Some(strip) }
     let (what, advice) = s.hindrance()
     if what.is_empty() { .None } else { .Some(Strip { tone: .Warning, what, advice }) }
 }
 
 priv fn State.hindrance(s: State) -> (str, str) {
     if s.models is .Some(models) && s.inputs is .Some(inputs) {
-        if !models.missing.is_empty() {
-            return ("Some files of the translator are missing.", "Put them in ${native_path(models.folder)}, and this message goes away: ${std.text.join(models.missing, ", ")}")
-        }
+        if !models.programs.is_empty() { return ("A part of Slovo is missing: ${std.text.join(models.programs, ", ")}.", "Install Slovo again.") }
         if s.recording.is_empty() {
             if s.access is .Denied { return ("This app may not use the microphone.", "Open System Settings, Privacy & Security, Microphone, and switch on Slovo.") }
             let input = s.settings.input
@@ -78,6 +77,13 @@ pub fn State.strips(s: State) -> Vec<Strip> {
     }
     s.add_problems(mut strips, { p => !(p.tone is .Danger) && p.origin is .Running(_) })
     s.add_problems(mut strips, { p => !(p.tone is .Danger) && !(p.origin is .Running(_)) })
+    strips
+}
+
+/// What the picker has to say, since it covers the page with the other strips.
+pub fn State.picker_strips(s: State) -> Vec<Strip> {
+    let strips: Vec<Strip> = []
+    s.add_problems(mut strips, { p => p.origin is .Download })
     strips
 }
 
@@ -171,7 +177,7 @@ pub fn State.empty_text(s: State) -> str {
 pub fn State.can_change_sound(s: State) -> bool { s.phase is .Ready }
 
 /// Which menus open now. A service does not mind how long the past ones are kept.
-pub fn State.can_open(s: State, menu: Menu) -> bool { menu is .Retention || s.can_change_sound() }
+pub fn State.can_open(s: State, menu: Menu) -> bool { menu is .Retention || (s.can_change_sound() && (!(menu is .Voice) || s.is_ready(.Speech))) }
 
 /// Shown on Audio and Languages; "" when everything can be changed.
 pub fn State.locked_text(s: State) -> str { if s.can_change_sound() { "" } else { "Stop the translation to change this." } }
@@ -234,17 +240,15 @@ pub fn State.voice_choices(s: State) -> Vec<Choice> {
     [Choice { label: voice_label(v), chosen: v == s.voice(), msg: .UseVoice(v.clone()) } for v in s.voices()]
 }
 
-/// The translation model's file name without its ending.
-pub fn State.translation_text(s: State) -> str {
-    let name = if s.models is .Some(m) { m.translation.clone() } else { "" }
-    if name.is_empty() { "Not found" } else { name.replace(".gguf", "") }
+fn State.voices(s: State) -> Vec<str> {
+    if s.chosen(.Speech) == service.KOKORO { return [v.clone() for v in KOKORO_VOICES] }
+    if s.models is .Some(m) { m.voices.clone() } else { [BUILT_IN_VOICE] }
 }
 
-fn State.voices(s: State) -> Vec<str> { if s.models is .Some(m) { m.voices.clone() } else { [BUILT_IN_VOICE] } }
-
-/// The chosen voice, or the built-in one when its file is not there.
+/// The chosen voice of the chosen model, or one that is always there when its file is not.
 pub fn State.voice(s: State) -> str {
-    if s.voices().contains(s.settings.voice) { s.settings.voice.clone() } else { BUILT_IN_VOICE }
+    let (set, spare) = if s.chosen(.Speech) == service.KOKORO { (s.settings.kokoro_voice.clone(), FIRST_KOKORO_VOICE) } else { (s.settings.voice.clone(), BUILT_IN_VOICE) }
+    if s.voices().contains(set) { set } else { spare }
 }
 
 /// How many channels the chosen input has; 1 when it is not connected.
@@ -358,9 +362,6 @@ pub fn State.update_text(s: State) -> str {
         .Unknown => if s.asked { "Update check failed" } else { "" }
     }
 }
-
-/// A path as people know it on this computer.
-priv fn native_path(path: str) -> str { if std.os.target() is .Windows { path.replace("/", "\\") } else { path.clone() } }
 
 pub fn trash_name() -> str { if std.os.target() is .Windows { "Recycle Bin" } else { "Trash" } }
 

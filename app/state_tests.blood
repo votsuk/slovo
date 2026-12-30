@@ -8,7 +8,7 @@ priv fn device(id: str, channels: u64, is_default: bool) -> sound.Device {
     sound.Device { id: id.clone(), name: "The $id", channels, is_default }
 }
 
-priv fn found() -> Models { Models { missing: [], translation: "Hy-MT3-7B-Q4_K_M.gguf", voices: ["default", "Hadley"] } }
+priv fn found() -> Models { Models { installed: [service.GIGAAM, service.HY_7B, service.PHONON], voices: ["default", "Hadley"] } }
 
 /// What `main` is asked to do, as short words.
 priv fn said(asks: [Ask]) -> str {
@@ -18,7 +18,10 @@ priv fn said(asks: [Ask]) -> str {
         .Stop => "stop"
         .Mute { muted } => if muted { "mute" } else { "unmute" }
         .Save => "save"
-        .Sample { voice, output_id } => "$voice speaks to '$output_id'"
+        .Sample { voice, output_id, .. } => "$voice speaks to '$output_id'"
+        .Download { id } => "get $id"
+        .StopDownload => "stop getting"
+        .TrashModel { id } => "trash $id"
         .PickRecording => "pick"
         .ConvertRecording { picked } => "convert ${picked ?? "nothing"}"
         .ListServices => "list"
@@ -126,10 +129,10 @@ test "start says what is in the way and works once it is put right" {
     // Nobody has looked yet, so nothing is wrong yet.
     assert said(on(mut s, .Start)) == "" && s.strips().is_empty() && s.status() == ("Getting ready…", .Info)
     let _ = at(mut s, 0)?
-    let _ = on(mut s, .ModelsFound(Models { folder: "/models", missing: ["a.gguf", "b.gguf"] }))
+    let _ = on(mut s, .ModelsFound(Models { programs: ["llama-server"], ..found() }))
     let _ = on(mut s, .Devices { inputs: [], outputs: [] })
     assert said(on(mut s, .Start)) == "" && s.status() == ("Not ready", .Warning)
-    assert s.strips()[0].what == "Some files of the translator are missing." && s.strips()[0].advice.contains(native_path("/models"))
+    assert s.strips()[0].what == "A part of Slovo is missing: llama-server."
     assert said(at(mut s, 2900)?) == "" && said(at(mut s, 3000)?) == "look"
     let _ = on(mut s, .ModelsFound(found()))
     assert s.strips()[0].what.starts_with("No microphone was found.")
@@ -610,7 +613,7 @@ priv fn any_msg(mut t: std.Tape, s: State, now_ms: u64, clock: std.time.DateTime
         26 => .ServiceTrashed(folder)
         27 => .Show([Screen.Live, .Audio, .History, .Settings][t.pick(4)])
         28 => .Devices { inputs: if t.pick(4) == 0 { [] } else { [device("mixer", 4, true)] }, outputs: [device("phones", 2, true)] }
-        29 => .ModelsFound(if t.pick(4) == 0 { Models { missing: ["x"] } } else { found() })
+        29 => .ModelsFound(if t.pick(4) == 0 { Models {} } else { found() })
         30 => .Failed(.ReadService(folder))
         31 => .Service(.Loading("the voice"))
         32 | 33 => .Service(.Listening)
@@ -635,7 +638,7 @@ priv fn any_msg(mut t: std.Tape, s: State, now_ms: u64, clock: std.time.DateTime
 
 /// Calls every reader, since a trap in one would close the window.
 priv fn look_at(s: State) -> u64 {
-    let texts = [s.status().0, s.delay_text(), s.running_text(), s.english_text().0, s.empty_text(), s.locked_text(), s.recording_name(), s.translation_text(), s.draft_problem(), s.sound().label(), s.no_services_text(), s.earlier_text(), s.retention_text(), s.clear_text(), s.version_text(), s.update_text()]
+    let texts = [s.status().0, s.delay_text(), s.running_text(), s.english_text().0, s.empty_text(), s.locked_text(), s.recording_name(), s.model_text(.Translation), s.draft_problem(), s.sound().label(), s.no_services_text(), s.earlier_text(), s.retention_text(), s.clear_text(), s.version_text(), s.update_text()]
     let choices = 0
     for menu in std.Variants.values<Menu>() { choices += s.choices(menu).len() }
     texts.len() + choices + s.strips().len() + (if s.question().is_some() { 1 } else { 0 })
