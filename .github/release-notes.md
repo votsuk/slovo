@@ -1,14 +1,17 @@
 | System | File | Needs |
 |---|---|---|
-| Mac | `-mac.dmg` | Apple silicon, macOS 15 or newer, 16 GB of memory |
-| Windows | `-windows.exe` | Windows 10 or 11, Intel or AMD processor, a graphics card (8 GB or more recommended) |
-| Linux | `-linux.AppImage` | the same card, and Ubuntu 22.04, Debian 12, Fedora 36 or newer |
+| Mac | `-mac-arm64.dmg` | Apple silicon, macOS 15 or newer, 16 GB of memory |
+| Windows | `-windows-x64.exe` | Windows 10 or 11, Intel or AMD processor, a graphics card (8 GB or more recommended) |
+| Ubuntu, Debian, Mint | `-linux-x64.deb` | the same, and Ubuntu 22.04, Debian 12 or newer |
+| Fedora, openSUSE | `-linux-x64.rpm` | the same, and Fedora 36 or newer |
+| Other Linux | `-linux-x64.AppImage` | the same |
+| Linux on ARM | `-linux-arm64`, the same three | Ubuntu 24.04, Debian 13, Fedora 40 or newer, and a graphics card |
 
 **Mac.** Open the DMG and drag Slovo to Applications. If macOS says it could not verify the app, which happens with dev versions, click **Done**. Then open System Settings, Privacy & Security, scroll down to Security and click **Open Anyway**.
 
 **Windows.** Open the installer. If Windows says it protected your PC, click **More info**, then **Run anyway**.
 
-**Linux.** Make the file executable (`chmod +x`) and open it.
+**Linux.** Install it with `sudo apt install ./Slovo-*.deb` or `sudo dnf install ./Slovo-*.rpm`. The AppImage needs no installing: make it executable (`chmod +x`) and open it.
 
 **Models.** They are 5.5 GB and not included. The README lists them with links, under "Add the models". They go into this folder:
 

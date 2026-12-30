@@ -2,7 +2,8 @@
 Type=Application
 Name=Slovo
 Comment=Translates a Russian service into spoken English
-Exec=Slovo
+Exec=slovo
 Icon=slovo
 Terminal=false
 Categories=AudioVideo;Audio;
+StartupWMClass=Slovo

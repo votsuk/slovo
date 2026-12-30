@@ -24,7 +24,7 @@ UninstallDisplayIcon={app}\bin\Slovo.exe
 WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
-OutputBaseFilename=Slovo-{#Version}-windows
+OutputBaseFilename=Slovo-{#Version}-windows-x64
 
 [InstallDelete]
 ; Nothing of an older version may stay beside the new one.

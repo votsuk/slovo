@@ -6,7 +6,7 @@
 |---|---|
 | Mac | `tools/make-dmg.sh .work/Slovo.app VERSION Slovo.dmg` |
 | Windows | `installer.iss`, with Inno Setup 6. The command is at its top |
-| Linux | `tools/make-appimage.sh .work/Slovo Slovo.AppImage` |
+| Linux | `tools/pack-linux.sh .work/Slovo Slovo`, which makes a `.deb`, a `.rpm` and an `.AppImage` |
 
 A release gets its version from its tag. An app you built yourself calls itself a development build and cannot look for updates.
 
@@ -20,6 +20,7 @@ A release gets its version from its tag. An app you built yourself calls itself 
 | `AppIcon.icns`, `AppIcon.ico`, `AppIcon.png` | made by `icons.sh` for macOS, Windows and Linux |
 | `installer.iss` | the Windows installer |
 | `slovo.desktop` | name and icon for Linux desktops |
+| `nfpm.yaml` | what is in the `.deb` and the `.rpm`, and what they need from the system |
 
 The app is dark because `ui.app` opens a dark window. macOS has no `Info.plist` setting that forces it.
 
@@ -35,13 +36,22 @@ To update, open the newer installer. Removing Slovo in Settings, Apps keeps the 
 
 ## On Linux
 
-An Intel or AMD processor, and Ubuntu 22.04, Debian 12, Fedora 36 or newer. Nothing is installed; the AppImage is the app.
+Take the files with `x64` in the name for an Intel or AMD processor. They need Ubuntu 22.04, Debian 12, Fedora 36 or newer. Those with `arm64` are for ARM and need Ubuntu 24.04, Debian 13, Fedora 40 or newer.
 
-1. Make it a program: `chmod +x Slovo-*.AppImage`, or in the file manager under Properties. Then open it.
-2. Put the models in `~/.local/share/Slovo/models`.
-3. If it says that FUSE is missing, start it with `--appimage-extract-and-run`.
+| System | Install | Remove |
+|---|---|---|
+| Ubuntu, Debian, Mint | `sudo apt install ./Slovo-*.deb` | `sudo apt remove slovo` |
+| Fedora | `sudo dnf install ./Slovo-*.rpm` | `sudo dnf remove slovo` |
+| openSUSE | `sudo zypper --no-gpg-checks install ./Slovo-*.rpm` | `sudo zypper remove slovo` |
+| Others | nothing to install: `chmod +x Slovo-*.AppImage`, then open it | delete the file |
 
-It draws and translates through Vulkan, which needs the driver of the graphics card. Choosing a recording needs `zenity` or `kdialog`; one of them is part of most desktops.
+Put the models in `~/.local/share/Slovo/models`. They and past services stay when Slovo is removed. To update, install the newer file the same way.
+
+If the AppImage says that FUSE is missing, start it with `--appimage-extract-and-run`.
+
+Slovo draws and translates through Vulkan, which needs the driver of the graphics card. Choosing a recording needs `zenity` or `kdialog`; one of them is part of most desktops.
+
+`tools/test-package.sh` installs a package in an empty container, opens Slovo and removes it again. Every release does that on Ubuntu, Debian and Fedora.
 
 ## What to know when starting from Finder
 

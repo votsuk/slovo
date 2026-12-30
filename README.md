@@ -12,9 +12,10 @@ Download it from the releases of this repository. `app/bundle/README.md` has the
 
 | System | File | Needs |
 |---|---|---|
-| Mac | `Slovo-…-mac.dmg` | Apple silicon, macOS 15 or newer, 16 GB of memory |
-| Windows | `Slovo-…-windows.exe` | Windows 10 or 11, an Intel or AMD processor, a graphics card |
-| Linux | `Slovo-…-linux.AppImage` | the same, and Ubuntu 22.04, Debian 12, Fedora 36 or newer |
+| Mac | `Slovo-…-mac-arm64.dmg` | Apple silicon, macOS 15 or newer, 16 GB of memory |
+| Windows | `Slovo-…-windows-x64.exe` | Windows 10 or 11, an Intel or AMD processor, a graphics card |
+| Linux | `Slovo-…-linux-x64`: `.deb` for Ubuntu and Debian, `.rpm` for Fedora and openSUSE, `.AppImage` for others | the same, and Ubuntu 22.04, Debian 12, Fedora 36 or newer |
+| Linux on ARM | `Slovo-…-linux-arm64`, the same three | Ubuntu 24.04, Debian 13, Fedora 40 or newer, and a graphics card |
 
 The translation model takes about 5 GB of the graphics card's memory, so a card with 8 GB is a good start. That is an estimate. Without a card the app works, but most phrases come too late.
 
@@ -77,7 +78,7 @@ The tests need the `llama-server` of Homebrew (`brew install llama.cpp`), and th
 
     tools/make-app.sh
 
-This makes `.work/Slovo.app` on a Mac and the folder `.work/Slovo` elsewhere. macOS asks for the microphone again after every build. `app/bundle/README.md` explains what is inside and how it becomes a DMG, an installer or an AppImage.
+This makes `.work/Slovo.app` on a Mac and the folder `.work/Slovo` elsewhere. macOS asks for the microphone again after every build. `app/bundle/README.md` explains what is inside and how it becomes a DMG, an installer or a Linux package.
 
 To let it translate a minute of a public-domain recording, with pictures of its window in `.work/test/`:
 
@@ -85,7 +86,7 @@ To let it translate a minute of a public-domain recording, with pictures of its 
 
 ## Release a version
 
-Push a tag. GitHub builds the app for all three systems and publishes them together.
+Push a tag. GitHub builds the app for every system and publishes them together.
 
     git push origin main
     git tag v0.0.1-dev.1

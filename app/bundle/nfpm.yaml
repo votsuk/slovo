@@ -1,0 +1,68 @@
+# The .deb and the .rpm, made by tools/pack-linux.sh with nfpm. It runs where the app lies in Slovo/.
+name: slovo
+arch: ${ARCH}
+version: ${VERSION}
+section: sound
+maintainer: Slovo
+homepage: https://github.com/votsuk/slovo
+description: |-
+  Translates a Russian service into spoken English
+  Runs on this computer, without the internet. The models it needs are not included.
+contents:
+  - src: Slovo
+    dst: /usr/lib/slovo
+    type: tree
+  - src: /usr/lib/slovo/bin/Slovo
+    dst: /usr/bin/slovo
+    type: symlink
+  - src: ${PARTS}/slovo.desktop
+    dst: /usr/share/applications/slovo.desktop
+    expand: true
+  - src: ${PARTS}/AppIcon.png
+    dst: /usr/share/icons/hicolor/256x256/apps/slovo.png
+    expand: true
+overrides:
+  deb:
+    depends:
+      - libc6 (>= ${GLIBC})
+      - libgcc-s1
+      - libstdc++6
+      # The window.
+      - libfontconfig1
+      - libfreetype6
+      - libharfbuzz0b
+      - libvulkan1
+      - libwayland-client0
+      - libxcb1
+      - libxcb-randr0
+      - libxkbcommon0
+      # The sound, the look for a newer version, the Trash, and pages in the browser.
+      - libpulse0
+      - curl
+      - libglib2.0-bin
+      - xdg-utils
+    recommends:
+      # Choosing a recording.
+      - zenity | kdialog
+      - mesa-vulkan-drivers
+  # Fedora and openSUSE call the packages of these differently.
+  rpm:
+    depends:
+      - libc.so.6(GLIBC_${GLIBC})(64bit)
+      - libgcc_s.so.1()(64bit)
+      - libstdc++.so.6()(64bit)
+      - libfontconfig.so.1()(64bit)
+      - libfreetype.so.6()(64bit)
+      - libharfbuzz.so.0()(64bit)
+      - libvulkan.so.1()(64bit)
+      - libwayland-client.so.0()(64bit)
+      - libxcb.so.1()(64bit)
+      - libxcb-randr.so.0()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - libpulse.so.0()(64bit)
+      - /usr/bin/curl
+      - /usr/bin/gio
+      - xdg-utils
+    recommends:
+      - zenity
+      - mesa-vulkan-drivers
