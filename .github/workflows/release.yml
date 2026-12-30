@@ -80,6 +80,16 @@ jobs:
         run: |
           tools/get-models.sh "$RUNNER_TEMP/models" small
           tools/test-app.sh "$RUNNER_TEMP/models"
+      # Replaces an old version with the newest one that is published, so not yet with this one.
+      - name: Update an old version
+        if: runner.os != 'macOS'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get install -y -qq xvfb fuse3 mesa-vulkan-drivers > /dev/null
+            xvfb-run -s '-screen 0 1280x900x24' tools/test-update.sh
+          else
+            tools/test-update.sh
+          fi
       - name: Pack the app
         run: |
           case $RUNNER_OS in
