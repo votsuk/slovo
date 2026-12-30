@@ -1,15 +1,15 @@
 /// Uses the whole app like a volunteer, with mouse events and a recording in place of a microphone,
 /// and makes no sound. The window is drawn but not shown, so that nobody clicks into it meanwhile:
-/// `rehearsal first|second|models|update <recording> <folder for the pictures>`. `second` expects what
-/// `first` left behind, `models` begins without any and downloads 1.9 GB, and `update` needs no
-/// recording. It works in the folder of the user's own app, so give it another HOME.
+/// `rehearsal first|second|models|update|quit <recording> <folder for the pictures>`. `second` expects what
+/// `first` left behind, `models` begins without any and downloads 1.9 GB, and `update` and
+/// `quit` need no recording. It works in the folder of the user's own app, so give it another HOME.
 namespace app.rehearsal
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, service.Engines, app.Bell, ui.WindowHost, desktop.Host.Memory } {
         let args = std.os.args()
         if args.len() != 3 { return 2 }
-        let script = Script { steps: match args[0] { "first" => first(), "second" => second(), "models" => models(), _ => update() }, pictures: args[2].clone(), since_ns: std.sys.Clock.now() }
+        let script = Script { steps: match args[0] { "first" => first(), "second" => second(), "models" => models(), "update" => update(), _ => quit() }, pictures: args[2].clone(), since_ns: std.sys.Clock.now() }
         // The dialog for choosing a file is the system's, so a click cannot reach into it.
         for _ in 0..3 { desktop.MemoryDesktopCtrl.push_open_reply(.Some([args[1].clone()])) }
         let status = drive(mut script)
@@ -48,6 +48,7 @@ priv enum Step {
     PastServices { count: u64 }
     Keeps { retention: app.Retention }
     HasRead
+    HasUpdate
     /// So much of the model is there, in percent.
     IsComing { id: str, percent: u64 }
     Uses { id: str }
@@ -97,6 +98,9 @@ priv fn models() -> Vec<Step> {
 
 /// The app closes by itself.
 priv fn update() -> Vec<Step> { [.Click("Restart to update, button")] }
+
+/// The new version must be there without that click.
+priv fn quit() -> Vec<Step> { [.HasUpdate, .Close] }
 
 /// Loading takes a while, and so does a recording of a minute or a download.
 priv const PATIENCE_NS: u64 = 300_000_000_000
@@ -170,6 +174,7 @@ priv fn Script.is_done(t: Script, step: Step, mut r: ui.app.Runner<ui.app.Main, 
         .Keeps { retention } => s.settings.retention == retention
         .IsComing { id, percent } => s.standing(id) is .Coming(part) && part * 100.0 >= percent.to_f32()
         .Uses { id } => s.standing(id) is .InUse
+        .HasUpdate => s.can_restart()
         .HasRead => s.opened is .Some(o) && !o.lines.is_empty()
     }
 }

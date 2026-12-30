@@ -42,11 +42,17 @@ Name: "{autodesktop}\Slovo"; Filename: "{app}\bin\Slovo.exe"; Check: not IsUpdat
 
 [Run]
 Filename: "{app}\bin\Slovo.exe"; Description: "Open Slovo"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\bin\Slovo.exe"; Flags: nowait; Check: IsUpdate
+Filename: "{app}\bin\Slovo.exe"; Flags: nowait; Check: Reopens
 
 [Code]
-{ Slovo itself started this, closed, and should open again. See app/updates.blood. }
+{ Slovo itself started this and closed. See app/updates.blood. }
 function IsUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:update|no}') <> 'no';
+end;
+
+{ It closed only to become new, not because someone was done with it. }
+function Reopens: Boolean;
 begin
   Result := ExpandConstant('{param:update|no}') = 'yes';
 end;

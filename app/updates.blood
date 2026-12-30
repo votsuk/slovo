@@ -1,5 +1,5 @@
 /// Which version this is, and how a newer one takes its place: found on GitHub, downloaded while
-/// nobody needs the app, and put in place when someone clicks. Nothing about a service is sent.
+/// nobody needs the app, and put in place when someone clicks or the app closes. Nothing about a service is sent.
 namespace app
 
 priv const REPOSITORY: str = "votsuk/slovo"
@@ -115,19 +115,27 @@ pub enum Wish {
     Stop
 }
 
-/// Fulfills one wish after the other, until `wishes` is closed. The next one ends a download.
+/// Fulfills one wish after the other, until `wishes` is closed. The next one ends a download. What is
+/// ready by then is put in place without opening it, so that the app is new the next time.
 pub fn run_updates(places: Places, wishes: std.sync.Channel<Wish>, mail: Mail) needs { std.sys.Fs, std.sys.Process, Bell } {
     let folder = "${places.folder}/update"
+    let is_waiting = false
     while (try wishes.recv()).ok() is .Some(wish) {
         match wish {
             .Find { current } => {
                 let update = find_update(folder, places.installed, current, wishes, mail)
+                is_waiting = update is .Ready(_)
                 if !is_superseded(wishes) { mail.send(.Update(update)) }
             }
-            .Install => mail.send(if install(folder, places.installed) { .UpdateInstalled } else { .Failed(.InstallUpdate) })
+            .Install => {
+                // Not once more when the app closes, also if it failed.
+                is_waiting = false
+                mail.send(if install(folder, places.installed, true) { .UpdateInstalled } else { .Failed(.InstallUpdate) })
+            }
             .Stop => {}
         }
     }
+    if is_waiting { let _ = install(folder, places.installed, false) }
 }
 
 priv fn find_update(folder: str, installed: Installed, current: semver.Version, wishes: std.sync.Channel<Wish>, mail: Mail) -> Update
@@ -187,16 +195,21 @@ priv fn can_replace(installed: Installed) -> bool needs { std.sys.Process } {
     }
 }
 
+/// Where the new and the old app wait on a Mac. Each has a folder of its own, because other programs
+/// remember an app by the first name they see it under.
+priv fn resting(folder: str, which: str) -> str { "$folder/$which/Slovo.app" }
+
 /// Prepares everything that takes a while, so that the restart does not. False when it did not work.
 priv fn unpack(folder: str, installed: Installed) -> bool needs { std.sys.Fs, std.sys.Process } {
     let path = package(folder, installed)
     match installed {
         .Mac { .. } => {
-            let (image, app) = ("$folder/image", "$folder/new.app")
+            let (image, app) = ("$folder/image", resting(folder, "new"))
             // It is still open if this app was ended in the middle of the copying.
             let _ = works(["/usr/bin/hdiutil", "detach", "-quiet", "-force", image.clone()])
-            for old in [app.clone(), "$folder/old.app"] { let _ = (try std.sys.Fs.remove_tree(old)).ok() }
-            let copied = works(["/usr/bin/hdiutil", "attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint", image.clone(), path])
+            for which in ["new", "old"] { let _ = (try std.sys.Fs.remove_tree("$folder/$which")).ok() }
+            let copied = (try std.sys.Fs.make_dir_all("$folder/old")) is .Ok(_)
+                && works(["/usr/bin/hdiutil", "attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint", image.clone(), path])
                 && works(["/usr/bin/ditto", "$image/Slovo.app", app.clone()])
             let _ = works(["/usr/bin/hdiutil", "detach", "-quiet", "-force", image])
             copied && works(["/usr/bin/codesign", "--verify", "--deep", "--strict", app])
@@ -208,28 +221,28 @@ priv fn unpack(folder: str, installed: Installed) -> bool needs { std.sys.Fs, st
 }
 
 /// Puts the new version in place of this one, which goes on running until its window closes, and
-/// opens it. False when this one is still in place.
-priv fn install(folder: str, installed: Installed) -> bool needs { std.sys.Fs, std.sys.Process } {
+/// opens it if `opens`. False when this one is still in place.
+priv fn install(folder: str, installed: Installed, opens: bool) -> bool needs { std.sys.Fs, std.sys.Process } {
     let path = package(folder, installed)
     match installed {
         .Mac { app } => {
-            let old = "$folder/old.app"
+            let old = resting(folder, "old")
             if !moves(app, old) { return false }
-            if !moves("$folder/new.app", app) {
+            if !moves(resting(folder, "new"), app) {
                 let _ = moves(old, app)
                 return false
             }
             // "-n" because this one is still open.
-            let _ = works(["/usr/bin/open", "-n", app.clone()])
+            if opens { let _ = works(["/usr/bin/open", "-n", app.clone()]) }
             true
         }
         .AppImage { file, .. } => {
             if !moves(path, file) { return false }
-            let _ = leave_running([file.clone()])
+            if opens { let _ = leave_running([file.clone()]) }
             true
         }
-        // The installer opens the new version; see installer.iss.
-        .Windows => leave_running([path, "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/update=yes"])
+        // The installer waits for this one to close and opens the new one; see installer.iss.
+        .Windows => leave_running([path, "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", if opens { "/update=yes" } else { "/update=later" }])
         .Fixed => false
     }
 }

@@ -131,9 +131,10 @@ needs {
         std.sync.Channel.close(errands)
         std.sync.Channel.close(picks)
         std.sync.Channel.close(samples)
-        std.sync.Channel.close(wishes)
         std.sync.Channel.close(wanted)
         host.join_ok()
+        // Only now, because this may replace the app, and the service used what is inside.
+        std.sync.Channel.close(wishes)
         clerk.join_ok()
         converter.join_ok()
         sampler.join_ok()

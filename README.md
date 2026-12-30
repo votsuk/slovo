@@ -105,13 +105,13 @@ A stable version must be signed, which needs a paid Apple Developer account. `ap
 
 ## Updates
 
-Slovo asks GitHub for a newer version when it opens and once an hour, but never during a service. It downloads it, compares it with the checksum that GitHub has, and shows **Restart to update** at the bottom of the sidebar. Nothing about the services is sent, and without internet nothing happens. Dev versions hear of dev and stable versions, stable versions only of stable ones.
+Slovo asks GitHub for a newer version when it opens and once an hour, but never during a service. It downloads it, compares it with the checksum that GitHub has, and shows **Restart to update** at the bottom of the sidebar. Whoever does not click it gets the new version by closing Slovo. Nothing about the services is sent, and without internet nothing happens. Dev versions hear of dev and stable versions, stable versions only of stable ones.
 
 This works on a Mac, on Windows and with the AppImage. A `.deb` or `.rpm` needs an administrator, so there the button is **Download**. It opens the page of the release, and so it does wherever the app may not replace itself.
 
 Two things must stay as they are, or older versions find no update: the repository is public, and the files keep the names that `.github/workflows/release.yml` gives them.
 
-After `tools/make-app.sh`, this lets an old version update itself to the newest release, also on Windows and Linux:
+After `tools/make-app.sh`, this lets an old version update itself to the newest release, once with the button and once by closing, also on Windows and Linux:
 
     tools/test-update.sh
 
