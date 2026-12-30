@@ -1,5 +1,7 @@
 #!/bin/bash
-# Builds .work/Slovo.app, which opens by double click. Run tools/build-deps.sh once before.
+# Builds the app into .work/: Slovo.app on a Mac, which opens by double click, and the folder Slovo
+# elsewhere. Inside, everything lies in the same place beside the program on every system. Run
+# tools/build-deps.sh once before.
 #
 #     tools/make-app.sh [VERSION]    without VERSION the app calls itself a development build
 #
@@ -8,49 +10,95 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 version=${1:-}
 parts=app/bundle
+system=$(uname -s)
 mkdir -p .work
 # Built beside the old app and swapped in at the end, so a failure never leaves half an app.
 work=$(mktemp -d .work/.make-app.XXXXXX)
 trap 'rm -rf "$work"' EXIT
-app="$work/Slovo.app"
-contents="$app/Contents"
+case $system in
+    Darwin) app="$work/Slovo.app" contents="$work/Slovo.app/Contents" program=MacOS/Slovo ;;
+    Linux) app="$work/Slovo" contents="$work/Slovo" program=bin/Slovo ;;
+    *) app="$work/Slovo" contents="$work/Slovo" program=bin/Slovo.exe ;;
+esac
 licenses="$PWD/$contents/Resources/licenses"
 
-mkdir -p "$contents/MacOS" "$contents/Helpers" "$licenses"
-blood --frozen build --release app.main -o "$contents/MacOS/Slovo"
-cp -X .deps/llama.cpp/build/bin/llama-server "$contents/Helpers/llama-server"
-cp -X "$parts/AppIcon.icns" "$contents/Resources/AppIcon.icns"
-cp -RX app/fonts "$contents/Resources/fonts"
+mkdir -p "$contents/${program%/*}" "$contents/Helpers" "$licenses"
+blood --frozen build --release app.main -o "$contents/$program"
+rm -f "$contents/${program%.exe}.pdb"
+cp -R app/fonts "$contents/Resources/fonts"
+if [ -n "$version" ]; then echo "$version" > "$contents/Resources/version"; fi
 cd .deps
 for file in transcribe.cpp/{LICENSE,THIRD-PARTY-LICENSES.md,ggml/LICENSE,src/third_party/*/LICENSE} xn-ptts/LICENSE-MIT \
     llama.cpp/{LICENSE,licenses/LICENSE-jsonhpp,vendor/*/LICENSE,vendor/hash/*/LICENSE*}; do
-    cp -X "$file" "$licenses/${file//\//-}"
+    cp "$file" "$licenses/${file//\//-}"
 done
 cd ..
-cp -X voice/vendor/licenses.txt "$licenses/rust-libraries.txt"
+cp voice/vendor/licenses.txt "$licenses/rust-libraries.txt"
 blood_home=$(dirname "$(readlink -f "$(command -v blood)")")
-for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do cp -X "$blood_home/$file" "$licenses/blood-$file"; done
-cp -X app/icons-LICENSE.txt "$licenses/icons-LICENSE.txt"
-cp -X "$parts/Info.plist" "$contents/Info.plist"
-if [ -n "$version" ]; then
-    plutil -insert CFBundleShortVersionString -string "$version" "$contents/Info.plist"
-    # Apple allows only digits and periods here.
-    plutil -insert CFBundleVersion -string "${version%%-*}" "$contents/Info.plist"
-fi
+[ -f "$blood_home/LICENSE" ] || blood_home=$(dirname "$blood_home")
+for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do cp "$blood_home/$file" "$licenses/blood-$file"; done
+cp app/icons-LICENSE.txt "$licenses/icons-LICENSE.txt"
 
-for program in "$contents/MacOS/Slovo" "$contents/Helpers/llama-server"; do
-    if otool -L "$program" | awk 'NR > 1 && $1 !~ "^(/usr/lib|/System)/" { print; found = 1 } END { exit !found }'; then
-        echo "make-app: $program needs a library that other Macs do not have" >&2
-        exit 1
-    fi
-    # Instructions that only the M5 and newer have. An M1 would crash in the middle of a service.
-    if otool -tv "$program" | grep -E $'\t(umax|umin|smax|smin|abs|cnt|ctz)\t[wx][0-9]' > "$work/new.txt"; then
-        echo "make-app: $program has $(wc -l < "$work/new.txt") instructions that older Macs do not have" >&2
-        exit 1
-    fi
-done
+server=.deps/llama-server
+case $system in
+    Darwin)
+        cp .deps/llama.cpp/build/bin/llama-server "$contents/Helpers/llama-server"
+        cp "$parts/AppIcon.icns" "$contents/Resources/AppIcon.icns"
+        cp "$parts/Info.plist" "$contents/Info.plist"
+        if [ -n "$version" ]; then
+            plutil -insert CFBundleShortVersionString -string "$version" "$contents/Info.plist"
+            # Apple allows only digits and periods here.
+            plutil -insert CFBundleVersion -string "${version%%-*}" "$contents/Info.plist"
+        fi
+        for file in "$contents/$program" "$contents/Helpers/llama-server"; do
+            if otool -L "$file" | awk 'NR > 1 && $1 !~ "^(/usr/lib|/System)/" { print; found = 1 } END { exit !found }'; then
+                echo "make-app: $file needs a library that other Macs do not have" >&2
+                exit 1
+            fi
+            # Instructions that only the M5 and newer have. An M1 would crash in the middle of a service.
+            if otool -tv "$file" | grep -E $'\t(umax|umin|smax|smin|abs|cnt|ctz)\t[wx][0-9]' > "$work/new.txt"; then
+                echo "make-app: $file has $(wc -l < "$work/new.txt") instructions that older Macs do not have" >&2
+                exit 1
+            fi
+        done
+        tools/sign-app.sh "$app" -
+        ;;
+    Linux)
+        mkdir "$contents/lib"
+        cp .deps/wgpu/lib/libwgpu_native.so "$contents/lib/"
+        # shellcheck disable=SC2016
+        patchelf --set-rpath '$ORIGIN/../lib' "$contents/$program"
+        cp .deps/wgpu/licenses.txt "$licenses/wgpu.txt"
+        cp $server/llama-server "$contents/Helpers/"
+        cp -P $server/lib{ggml,llama,mtmd}*.so* "$contents/Helpers/"
+        rm "$contents"/Helpers/{libggml-rpc,libllama-{batched-bench,bench,cli,completion,fit-params,perplexity,quantize}-impl}.so
+        # What it needs beyond a plain desktop. Its libraries look beside themselves first.
+        for library in libssl.so.3 libcrypto.so.3 libgomp.so.1; do
+            cp -L "$(ldconfig -p | awk -v name=$library '$1 == name { print $NF; exit }')" "$contents/Helpers/"
+        done
+        cp /usr/share/doc/libssl3*/copyright "$licenses/openssl.txt"
+        cp /usr/share/doc/libgomp1/copyright "$licenses/libgomp.txt"
+        if ldd "$contents/$program" "$contents/Helpers/llama-server" | grep 'not found'; then
+            echo "make-app: a library is missing" >&2
+            exit 1
+        fi
+        # Blood leaves the window out, without a word, when it does not find what draws it.
+        if [[ $(ldd "$contents/$program") != *"$PWD/$contents/bin/../lib/libwgpu_native.so"* ]]; then
+            echo "make-app: the app has no window" >&2
+            exit 1
+        fi
+        ;;
+    *)
+        cp $server/{llama-server.exe,llama-server-impl.dll,llama.dll,llama-common.dll,mtmd.dll,libomp.dll,ggml.dll,ggml-base.dll,ggml-vulkan.dll} "$contents/Helpers/"
+        cp $server/ggml-cpu-*.dll "$contents/Helpers/"
+        cp $server/LICENSE-LLVM-OpenMP "$licenses/llvm-openmp.txt"
+        # The C++ runtime, which Windows itself does not have. Microsoft allows it beside a program.
+        studio=$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath | tr -d '\r')
+        redist=$(find "$(cygpath "$studio")/VC/Redist/MSVC" -type d -path '*/x64/Microsoft.VC*.CRT' ! -path '*onecore*' | sort -V | tail -1)
+        for folder in "${program%/*}" Helpers; do cp "$redist"/{msvcp140,vcruntime140,vcruntime140_1}.dll "$contents/$folder/"; done
+        ;;
+esac
 
-tools/sign-app.sh "$app" -
-rm -rf .work/Slovo.app
+rm -rf ".work/${app##*/}"
 mv "$app" .work/
-echo .work/Slovo.app
+echo ".work/${app##*/}"

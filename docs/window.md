@@ -1,6 +1,6 @@
 # The window
 
-A volunteer runs this during a service. They must see at a glance that it works, and stop or mute the English in one click. It looks like Hex (dark, sidebar, grouped cards, one thing per row) and works the same on macOS and Windows.
+A volunteer runs this during a service. They must see at a glance that it works, and stop or mute the English in one click. It looks like Hex (dark, sidebar, grouped cards, one thing per row) and works the same on macOS, Windows and Linux.
 
 ## Packages
 
@@ -64,7 +64,7 @@ Names and meaning are fixed. `needs`, `fails`, `mut` and `move` may be added as 
     on(mut s: State, move msg: Msg) -> Vec<Ask>     // pure; Ask is what main must do: Start, Stop, Mute, Save, ShowFolder, PickRecording, Focus...
     draw(s: State, mut v: ui.View<Msg>)             // pure
 
-Settings live in `~/Library/Application Support/Slovo/settings.json` (`%APPDATA%\Slovo` on Windows). A damaged file is kept aside and defaults are used. Services are saved in `services/<date time>/` beside it.
+Settings live in `~/Library/Application Support/Slovo/settings.json` (`%LOCALAPPDATA%\Slovo` on Windows, `~/.local/share/Slovo` on Linux). A damaged file is kept aside and defaults are used. Services are saved in `services/<date time>/` beside it.
 
 ## Screens
 

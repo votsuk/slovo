@@ -27,15 +27,19 @@ fn Installation.phonon(i: Installation) -> str {
 }
 
 /// Files that a service with this voice would need and that are not there.
-pub fn Installation.missing(i: Installation, voice: str) -> Vec<str> needs { std.sys.Fs } {
-    let wanted: Vec<str> = [i.server.clone(), "${i.models}/$VOICE_DETECTION", "${i.models}/$RECOGNITION", i.translation(), i.phonon()]
-    // The Windows folder keeps its default voice elsewhere.
-    if std.os.target() is .MacOs { wanted.push("${i.phonon()}/voices/$voice$VOICE_ENDING") }
+pub fn Installation.missing(i: Installation, voice_name: str) -> Vec<str> needs { std.sys.Fs } {
+    let wanted: Vec<str> = [i.server.clone(), "${i.models}/$VOICE_DETECTION", "${i.models}/$RECOGNITION", i.translation()]
+    let phonon = i.phonon()
+    if std.os.target() is .MacOs { wanted.push(phonon.clone()) } else {
+        for file in ["config.json", "tokenizer.json", "model.q8.gguf"] { wanted.push("$phonon/$file") }
+    }
+    let built_in = voice_name == voice.DEFAULT_VOICE && !(std.os.target() is .MacOs)
+    wanted.push(if built_in { "$phonon/default-voice$VOICE_ENDING" } else { "$phonon/voices/$voice_name$VOICE_ENDING" })
     [path.clone() for path in wanted if !(std.sys.Fs.exists(path) ?? false)]
 }
 
-/// The voices that were added, which may include the default one. None on Windows, and none where
-/// their folder cannot be read.
+/// The voices that were added, which may include the default one. None where their folder cannot be
+/// read.
 pub fn Installation.voices(i: Installation) -> Vec<str> needs { std.sys.Fs } {
     let files = std.sys.Fs.list("${i.phonon()}/voices") ?? []
     [file.name.replace(VOICE_ENDING, "") for file in files if file.name.ends_with(VOICE_ENDING)]
@@ -49,11 +53,12 @@ pub fn Installation.sample(i: Installation, voice_name: str, text: str) -> Vec<f
     speaker.speak(text)?
 }
 
-/// Where a program is installed: in one of the folders of `path`, or where Homebrew puts it.
+/// Where a program is installed: in one of the folders of `path`, or, on a Mac, where
+/// Homebrew puts it.
 pub fn find_program(called: str, path: str) -> Option<str> needs { std.sys.Fs } {
     let name = if std.os.target() is .Windows { "$called.exe" } else { called }
     let folders = std.path.split_paths(path)
-    folders.append_move(["/opt/homebrew/bin", "/usr/local/bin"])
+    if std.os.target() is .MacOs { folders.append_move(["/opt/homebrew/bin", "/usr/local/bin"]) }
     for folder in folders {
         let program = std.path.join(folder, name)
         if std.sys.Fs.exists(program) ?? false { return .Some(program) }

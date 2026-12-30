@@ -1,4 +1,5 @@
-# A pushed tag builds and publishes a DMG: v0.0.1-dev.1 as a pre-release, v0.0.1 as the latest release.
+# A pushed tag builds and publishes the app for Mac, Windows and Linux: v0.0.1-dev.1 as a pre-release,
+# v0.0.1 as the latest release. If one system fails, nothing is published.
 name: Release
 on:
   push:
@@ -7,10 +8,30 @@ permissions: {}
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
 jobs:
   # Runs the build code of others, so it gets no secret and may not write.
   build:
-    runs-on: macos-26
+    strategy:
+      matrix:
+        include:
+          - system: mac
+            runner: macos-26
+            blood: macos-arm64.tar.gz
+            hash: d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028
+          - system: windows
+            runner: windows-2025
+            blood: windows-x86_64.zip
+            hash: 99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb
+          # The oldest there is: the app needs a Linux at least as new as the one it was built on.
+          - system: linux
+            runner: ubuntu-22.04
+            blood: linux-x86_64.tar.gz
+            hash: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -19,27 +40,67 @@ jobs:
         run: |
           [[ $GITHUB_REF_NAME =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-dev\.[1-9][0-9]*)?$ ]] ||
             { echo "::error::$GITHUB_REF_NAME is neither vX.Y.Z nor vX.Y.Z-dev.N"; exit 1; }
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install Blood
+        env:
+          ARCHIVE: blood-0.0.26-${{ matrix.blood }}
+          HASH: ${{ matrix.hash }}
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/blood.tgz" https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-macos-arm64.tar.gz
-          echo "d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028  $RUNNER_TEMP/blood.tgz" | shasum -a 256 -c -
-          mkdir "$RUNNER_TEMP/blood"
-          tar -xzf "$RUNNER_TEMP/blood.tgz" -C "$RUNNER_TEMP/blood"
-          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+          cd "$RUNNER_TEMP"
+          curl -fsSL -O "https://github.com/anomalyco/blood/releases/download/v0.0.26/$ARCHIVE"
+          echo "$HASH  $ARCHIVE" | sha256sum -c -
+          mkdir blood
+          # Only the tar of Windows itself reads a zip, not the one that comes with bash there.
+          if [ "$RUNNER_OS" = Windows ]; then PATH="/c/Windows/System32:$PATH"; fi
+          tar -xf "$ARCHIVE" -C blood
+          if [ "$RUNNER_OS" = Windows ]; then echo "$RUNNER_TEMP\\blood\\bin"; else echo "$RUNNER_TEMP/blood"; fi >> "$GITHUB_PATH"
+      - name: Install what Linux lacks
+        if: matrix.system == 'linux'
+        run: |
+          sudo tools/linux-packages.sh
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink
       - run: tools/build-deps.sh
       - run: blood --frozen test core app sound
-      - run: tools/make-app.sh "${GITHUB_REF_NAME#v}"
-      - run: .work/Slovo.app/Contents/Helpers/llama-server --version
-      # Artifacts lose the permissions of files, so the app travels as a zip.
-      - run: ditto -c -k --keepParent .work/Slovo.app Slovo.zip
+      - run: tools/make-app.sh "$VERSION"
+      # Not on the Mac, where its developer runs it and a minute costs ten times as much.
+      - name: Translate a recording
+        if: matrix.system != 'mac'
+        run: |
+          tools/get-models.sh "$RUNNER_TEMP/models" small
+          tools/test-app.sh "$RUNNER_TEMP/models"
+      - name: Pack the app
+        run: |
+          case $RUNNER_OS in
+            # Artifacts lose the permissions of files, so it travels as a zip. The next job signs it.
+            macOS) ditto -c -k --keepParent .work/Slovo.app Slovo.zip ;;
+            Windows)
+              export MSYS_NO_PATHCONV=1
+              "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DVersion=$VERSION" "/DApp=$(cygpath -w "$PWD/.work/Slovo")" "/O$(cygpath -w "$PWD")" app/bundle/installer.iss ;;
+            Linux) tools/make-appimage.sh .work/Slovo "Slovo-$VERSION-linux.AppImage" ;;
+          esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: app
-          path: Slovo.zip
+          name: app-${{ matrix.system }}
+          path: |
+            Slovo.zip
+            Slovo-*.exe
+            Slovo-*.AppImage
           if-no-files-found: error
+          retention-days: 3
+      # What the window looked like, for systems that its developer does not have.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && matrix.system != 'mac' }}
+        with:
+          name: pictures-${{ matrix.system }}
+          path: |
+            .work/test/pictures
+            .work/test/log.txt
+          include-hidden-files: true
           retention-days: 3
 
   release:
@@ -54,7 +115,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: app
+          pattern: app-*
+          merge-multiple: true
       - name: Make the DMG
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -64,7 +126,7 @@ jobs:
         run: |
           ditto -x -k Slovo.zip unpacked
           version=${GITHUB_REF_NAME#v}
-          tools/make-dmg.sh unpacked/Slovo.app "$version" "Slovo-$version.dmg"
+          tools/make-dmg.sh unpacked/Slovo.app "$version" "Slovo-$version-mac.dmg"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -72,5 +134,5 @@ jobs:
         run: |
           version=${GITHUB_REF_NAME#v}
           case $version in *-dev.*) kind=--prerelease ;; *) kind=--latest ;; esac
-          gh release create "$GITHUB_REF_NAME" "Slovo-$version.dmg" --verify-tag "$kind" \
+          gh release create "$GITHUB_REF_NAME" "Slovo-$version"-{mac.dmg,windows.exe,linux.AppImage} --verify-tag "$kind" \
             --title "Slovo $version" --notes-file .github/release-notes.md --generate-notes

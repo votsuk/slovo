@@ -1,0 +1,85 @@
+/// What only the desktop can do: ask for a file, and open a folder or a web page. `desktop` does it
+/// on a Mac and on Windows. On Linux it cannot, so programs that every desktop has are used there.
+namespace app
+
+/// Asks for a recording. `.None` when it was canceled. The system wants this from the thread of the
+/// window; Linux does not come here, see `pick_with_program`.
+pub fn pick_recording() -> Option<Msg> needs { desktop.Host } {
+    let kinds: Vec<str> = [kind.clone() for kind in RECORDINGS]
+    let picked = desktop.Host.open_files(desktop.OpenFileOptions { title: .Some(PICK_TITLE), allowed_extensions: kinds }) catch {
+        desktop.Error.Unsupported | desktop.Error.InvalidUrl { .. } | desktop.Error.InvalidInput { .. } | desktop.Error.Failed { .. } => return .Some(.Failed(.PickRecording))
+    }
+    if picked is .Some(paths) && paths.len() > 0 { .Some(.RecordingPicked(paths[0].clone())) } else { .None }
+}
+
+priv const PICK_TITLE: str = "Choose a recording"
+
+/// The same on Linux, where it takes as long as the person does, so not on the thread of the window.
+/// Closes the question when `errands` closes, which means that the app does.
+pub fn pick_with_program(path: str, errands: std.sync.Channel<Errand>) -> Option<Msg> needs { std.sys.Fs, std.sys.Process } {
+    for (name, words) in choosers() {
+        let .Some(program) = service.find_program(name, path) else { continue }
+        let command = std.sys.command(program)
+        for word in words { std.sys.arg(mut command, word) }
+        let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdout: .Capture, ..QUIET }) catch { std.sys.IoError { .. } => continue }
+        let answer = std.bytes.Bytes.new()
+        while !errands.is_closed() {
+            let _ = (try child.read_stdout_within(mut answer, 100_000_000)).ok()
+            match try child.try_wait() {
+                .Ok(.None) => {}
+                .Ok(.Some(exit)) => {
+                    while (child.read_stdout_within(mut answer, 100_000_000) ?? 0) > 0 {}
+                    child.abort()
+                    let picked = std.text.from_utf8_lossy(answer.view_of()).trim()
+                    return if exit is .Code(0) && !picked.is_empty() { .Some(.RecordingPicked(picked)) } else { .None }
+                }
+                .Err(_) => break
+            }
+        }
+        child.abort()
+        return .None
+    }
+    .Some(.Failed(.PickRecording))
+}
+
+/// The first belongs to GNOME and most others, the second to KDE.
+priv fn choosers() -> Vec<(str, Vec<str>)> {
+    let endings = std.text.join(["*.$kind" for kind in RECORDINGS], " ")
+    [
+        ("zenity", ["--file-selection", "--title=$PICK_TITLE", "--file-filter=Recordings | $endings", "--file-filter=All files | *"]),
+        ("kdialog", ["--title", PICK_TITLE, "--getopenfilename", ".", "$endings|Recordings"]),
+    ]
+}
+
+/// Shows a folder in the Finder or what takes its place. False when that did not work.
+pub fn show_folder(path: str) -> bool needs { desktop.Host, std.sys.Fs, std.sys.Process } {
+    if std.os.target() is .Linux { return std.sys.Fs.exists(path) ?? false && open_with_program(path) }
+    desktop.Host.reveal_file(path) catch {
+        desktop.Error.Unsupported | desktop.Error.InvalidUrl { .. } | desktop.Error.InvalidInput { .. } | desktop.Error.Failed { .. } => return false
+    }
+    true
+}
+
+/// Shows a page in the browser. False when that did not work.
+pub fn open_page(url: str) -> bool needs { desktop.Host, std.sys.Process } {
+    if std.os.target() is .Linux { return open_with_program(url) }
+    desktop.Host.open_url(url) catch {
+        desktop.Error.Unsupported | desktop.Error.InvalidUrl { .. } | desktop.Error.InvalidInput { .. } | desktop.Error.Failed { .. } => return false
+    }
+    true
+}
+
+/// Without waiting: the program may itself become the browser.
+priv fn open_with_program(what: str) -> bool needs { std.sys.Process } {
+    let command = std.sys.command("xdg-open")
+    std.sys.arg(mut command, what)
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { detached: true, ..QUIET }) catch { std.sys.IoError { .. } => return false }
+    match child.detach() {
+        .Ok(_) => true
+        .Err(e) => {
+            let std.sys.IoDetachError { child: left, .. } = move e
+            left.abort()
+            false
+        }
+    }
+}

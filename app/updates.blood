@@ -20,14 +20,9 @@ pub enum Update {
 @derive(std.Json)
 priv struct Release { tag_name: str }
 
-/// The version in the `Info.plist` of a Mac app. `.None` while the app is being written: only a
-/// release has one, taken from its tag.
-pub fn version_in(plist: str) -> Option<semver.Version> {
-    let parts = plist.split("<key>CFBundleShortVersionString</key>")
-    if parts.len() != 2 { return .None }
-    let value = parts[1].split("</string>")[0].trim()
-    parse_version(value.strip_prefix("<string>") ?? "")
-}
+/// The version in the file that a release has inside, taken from its tag. `.None` while the app is
+/// being written.
+pub fn version_in(file: str) -> Option<semver.Version> { parse_version(file.trim()) }
 
 priv fn parse_version(text: str) -> Option<semver.Version> { (try semver.Version.parse(text)).ok() }
 
@@ -45,7 +40,7 @@ pub fn newer(current: semver.Version, tags: [str]) -> Option<semver.Version> {
 
 /// Asks GitHub, which takes 5 seconds at most.
 pub fn check_for_update(current: semver.Version) -> Update needs { std.sys.Process } {
-    let command = std.sys.command(if std.os.target() is .Windows { "curl" } else { "/usr/bin/curl" })
+    let command = std.sys.command(if std.os.target() is .MacOs { "/usr/bin/curl" } else { "curl" })
     // "-q" has to be the first. The newest release alone would leave out the dev versions.
     for word in ["-q", "-sSfL", "--proto", "=https", "--max-time", "5", "--max-filesize", "2000000", "-A", "Slovo", "https://api.github.com/repos/$REPOSITORY/releases?per_page=100"] {
         std.sys.arg(mut command, word)

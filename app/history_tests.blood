@@ -61,7 +61,7 @@ test "lengths and times read naturally" {
 test "a folder name cannot break out of the Windows command" {
     let command = trash_command(.Windows, "C:\\it's $$HOME")
     assert command[3].contains("DeleteDirectory('C:\\it''s $$HOME', 'OnlyErrorDialogs', 'SendToRecycleBin')")
-    assert trash_command(.MacOs, "/a b") == ["/usr/bin/trash", "-s", "/a b"]
+    assert trash_command(.MacOs, "/a b") == ["/usr/bin/trash", "-s", "/a b"] && trash_command(.Linux, "/a b") == ["gio", "trash", "/a b"]
 }
 
 @target(os: "macos")
@@ -79,13 +79,10 @@ test "missing files are named by their place among the models, and character voi
     provide { std.sys.MemFs } {
         let installed = service.Installation { models: "/models", server: "/opt/llama-server", translation_model: "big.gguf" }
         let bad = find_models(installed)
-        assert bad.missing.contains("llama-server") && bad.missing.contains("big.gguf") && bad.missing.contains("phonon-coreml/phonon-31m-en") && bad.translation == "" && bad.voices == [BUILT_IN_VOICE]
-        let voices = ""
+        assert bad.missing.contains("llama-server") && bad.missing.contains("big.gguf") && bad.missing.any({ file => file.contains("phonon-31m-en") }) && bad.translation == "" && bad.voices == [BUILT_IN_VOICE]
+        let voices = "/models/${if std.os.target() is .MacOs { "phonon-coreml/phonon-31m-en" } else { "phonon-31m-en" }}/voices"
         for file in installed.missing(BUILT_IN_VOICE) {
-            if file.ends_with("-en") {
-                voices = "$file/voices"
-                continue
-            }
+            if file.ends_with("-en") { continue }
             std.sys.Fs.make_dir_all(std.path.parent(file) ?? "")?
             std.sys.write_text(file, "")?
         }

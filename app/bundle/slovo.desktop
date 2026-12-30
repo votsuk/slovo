@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Slovo
+Comment=Translates a Russian service into spoken English
+Exec=Slovo
+Icon=slovo
+Terminal=false
+Categories=AudioVideo;Audio;

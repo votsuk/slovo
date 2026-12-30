@@ -8,5 +8,5 @@ mkdir -p "$here/vendor/include" "$here/vendor/lib"
 cp "$deps/ptts-ffi/include/ptts.h" "$here/vendor/include/"
 case "$(uname -s)" in
     Darwin | Linux) cp "$deps/target/release/libptts_ffi.a" "$here/vendor/lib/" ;;
-    *) cp "$deps/target/release/ptts_ffi.lib" "$here/vendor/lib/" ;; # untested
+    *) cp "$deps/target/release/ptts_ffi.lib" "$here/vendor/lib/" ;;
 esac

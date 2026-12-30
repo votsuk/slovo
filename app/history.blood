@@ -166,5 +166,5 @@ priv fn trash_command(os: std.os.Os, path: str) -> Vec<str> {
             "$$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('$quoted', 'OnlyErrorDialogs', 'SendToRecycleBin')",
         ]
     }
-    ["/usr/bin/trash", "-s", path.clone()]
+    if os is .Linux { ["gio", "trash", path.clone()] } else { ["/usr/bin/trash", "-s", path.clone()] }
 }

@@ -1,0 +1,2 @@
+# Windows would change the ends of lines, and Blood and bash refuse those.
+* text=auto eol=lf

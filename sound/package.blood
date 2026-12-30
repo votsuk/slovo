@@ -19,9 +19,13 @@ Package {
             c_flags: ["-O2", "-Wall", "-Wextra"]
             frameworks: ["AudioToolbox", "AVFoundation", "CoreAudio", "CoreFoundation", "Foundation"]
         }
-        // Untested on Windows. miniaudio loads WASAPI itself while running, so nothing is linked.
+        // miniaudio loads WASAPI, PulseAudio and ALSA itself while running, so none is linked.
         windows: Link {
             c_flags: ["-O2", "-Wall", "-Wextra"]
+        }
+        linux: Link {
+            c_flags: ["-O2", "-Wall", "-Wextra"]
+            libs: ["m"]
         }
     }
 }

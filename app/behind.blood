@@ -44,6 +44,8 @@ pub enum Errand {
     ReadService { folder: str }
     TrashService { folder: str }
     CheckForUpdate { current: semver.Version }
+    /// On Linux only.
+    PickRecording
 }
 
 /// Does one errand after the other, until `errands` is closed and empty.
@@ -66,6 +68,7 @@ needs { std.sys.Fs, std.sys.Process, sound.Native, Bell } {
                 std.sys.IoError { .. } | std.sys.Nonzero { .. } => .Failed(.TrashService(name.clone()))
             })
             .CheckForUpdate { current } => mail.send(.UpdateChecked(check_for_update(current)))
+            .PickRecording => if pick_with_program(places.path, errands) is .Some(answer) { mail.send(answer) }
         }
     }
 }
@@ -121,15 +124,18 @@ priv fn may_listen(controls: service.Controls) -> bool needs { sound.Native, std
 }
 
 /// For a helper that says nothing and is ended with everything it started.
-priv const QUIET: std.sys.SpawnOptions = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }
+pub const QUIET: std.sys.SpawnOptions = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }
 
-/// A Mac that falls asleep ends the service in the middle of a sentence. The helper ends with this
-/// app, however that ends. Nothing helps against a closed lid. Windows stays awake
-/// by itself while sound plays.
+/// A computer that falls asleep ends the service in the middle of a sentence. The helper ends with
+/// this app, however that ends. Nothing helps against a closed lid. Windows stays awake by itself
+/// while sound plays.
 priv fn keep_awake() -> Option<std.sys.IoChild> needs { std.sys.Process } {
-    if !(std.os.target() is .MacOs) { return .None }
-    let command = std.sys.command("/usr/bin/caffeinate")
-    for word in ["-d", "-i", "-w", "${std.sys.Process.pid()}"] { std.sys.arg(mut command, word) }
+    if std.os.target() is .Windows { return .None }
+    let me = "${std.sys.Process.pid()}"
+    let words: Vec<str> = if std.os.target() is .MacOs { ["/usr/bin/caffeinate", "-d", "-i", "-w", me] } else {
+        ["systemd-inhibit", "--what=idle:sleep", "--who=Slovo", "--why=A service is being translated", "tail", "--pid=$me", "-f", "/dev/null"]
+    }
+    let command = std.sys.argv_command(words)
     try { .Some(std.sys.spawn_io(command, QUIET)?) } catch {
         std.sys.IoError { .. } => .None
     }
@@ -174,7 +180,7 @@ pub fn run_conversions(places: Places, picks: std.sync.Channel<Option<str>>, mai
     let kept = converted_folder(places.folder)
     while (try picks.recv()).ok() is .Some(wanted) {
         let .Some(picked) = wanted else { continue }
-        let path = "$kept/${std.path.file_name(picked) ?? "recording"}.wav"
+        let path = "$kept/${std.path.file_name_in(std.path.host_flavor(), picked) ?? "recording"}.wav"
         let .Some(ffmpeg) = service.find_program("ffmpeg", places.path) else {
             mail.send(.Failed(.FindConverter(picked)))
             continue

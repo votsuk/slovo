@@ -5,12 +5,12 @@
 namespace app.rehearsal
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, service.Engines, app.Bell, ui.WindowHost, ui.desktop.Host.Memory } {
+    provide { std.sys.Host, std.tasks.PoolTasks, service.Engines, app.Bell, ui.WindowHost, desktop.Host.Memory } {
         let args = std.os.args()
         if args.len() != 3 { return 2 }
         let script = Script { steps: if args[0] == "first" { first() } else { second() }, pictures: args[2].clone(), since_ns: std.sys.Clock.now() }
         // The dialog for choosing a file is the system's, so a click cannot reach into it.
-        for _ in 0..2 { ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some([args[1].clone()])) }
+        for _ in 0..2 { desktop.MemoryDesktopCtrl.push_open_reply(.Some([args[1].clone()])) }
         let status = drive(mut script)
         script.say("closed; the window never stood still for more than ${script.longest_ns / 1_000_000} ms")
         if status != 0 { status } else if script.at < script.steps.len() { 1 } else { 0 }
@@ -20,7 +20,7 @@ pub fn main() -> u8 {
 priv fn drive(mut script: Script) -> u8
 needs {
     std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks,
-    speech.Native, voice.Native, sound.Native, service.Devices, app.Bell, ui.WindowHost, ui.desktop.Host,
+    speech.Native, voice.Native, sound.Native, service.Devices, app.Bell, ui.WindowHost, desktop.Host,
 } {
     let r = ui.app.Runner.open_headless<ui.app.Main, app.Msg>()
     defer r.close()
@@ -49,10 +49,11 @@ priv enum Step {
     HasRead
 }
 
+/// Needs no microphone and no loudspeaker, so it also runs on the computers of GitHub.
 priv fn first() -> Vec<Step> {
     [
-    .CanStart, .Picture("1-ready"),
-    .Click("Audio, button"), .Click("Play English through, button"), .Picture("2-menu"), .Click("No output, button"), .IsSilent, .Click("Choose a file"), .Picture("3-audio"),
+    .Picture("1-ready"),
+    .Click("Audio, button"), .Click("Play English through, button"), .Picture("2-menu"), .Click("No output, button"), .IsSilent, .Click("Choose a file"), .CanStart, .Picture("3-audio"),
     .Click("Vocabulary, button"), .Click("Add a word, button"), .Click("Russian, text field"), .Type("клирос"), .Click("English, text field"), .Type("choir loft"),
     .Click("Save, button"), .HasWord("клирос"), .Picture("4-word"),
     .Click("Live, button"), .Click("Start, button"), .Picture("5-loading"), .IsLive, .Phrases(3), .Picture("6-live"),

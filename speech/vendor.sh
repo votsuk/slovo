@@ -8,9 +8,12 @@ rm -rf "$here/vendor"
 mkdir -p "$here/vendor/lib" "$here/vendor/include/transcribe"
 cp "$deps/include/transcribe.h" "$here/vendor/include/"
 cp "$deps/include/transcribe/vad.h" "$here/vendor/include/transcribe/"
-cp "$deps/build/src/libtranscribe.a" \
-   "$deps/build/ggml/src/libggml.a" \
-   "$deps/build/ggml/src/libggml-base.a" \
-   "$deps/build/ggml/src/libggml-cpu.a" \
-   "$deps/build/ggml/src/ggml-metal/libggml-metal.a" \
-   "$here/vendor/lib/"
+for library in src/transcribe ggml/src/ggml ggml/src/ggml-base ggml/src/ggml-cpu ggml/src/ggml-metal/ggml-metal; do
+    folder="$deps/build/${library%/*}" name=${library##*/}
+    case "$(uname -s) $name" in
+        Darwin*) cp "$folder/lib$name.a" "$here/vendor/lib/" ;;
+        *ggml-metal) ;;
+        Linux*) cp "$folder/lib$name.a" "$here/vendor/lib/" ;;
+        *) cp "$folder/Release/$name.lib" "$here/vendor/lib/" ;;
+    esac
+done

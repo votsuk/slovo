@@ -126,7 +126,7 @@ test "start says what is in the way and works once it is put right" {
     let _ = on(mut s, .ModelsFound(Models { folder: "/models", missing: ["a.gguf", "b.gguf"] }))
     let _ = on(mut s, .Devices { inputs: [], outputs: [] })
     assert said(on(mut s, .Start)) == "" && s.status() == ("Not ready", .Warning)
-    assert s.strips()[0].what == "Some files of the translator are missing." && s.strips()[0].advice.contains("/models")
+    assert s.strips()[0].what == "Some files of the translator are missing." && s.strips()[0].advice.contains(native_path("/models"))
     assert said(at(mut s, 2900)?) == "" && said(at(mut s, 3000)?) == "look"
     let _ = on(mut s, .ModelsFound(found()))
     assert s.strips()[0].what.starts_with("No microphone was found.")

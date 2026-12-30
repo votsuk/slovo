@@ -2,8 +2,7 @@ namespace app
 
 /// What a `current` version hears of when these are the releases.
 priv fn hears(current: str, tags: [str]) -> str {
-    let plist = "<dict>\n  <key>CFBundleShortVersionString</key>\n  <string>$current</string>\n  <key>LSMinimumSystemVersion</key>\n  <string>15.0</string>\n</dict>"
-    let .Some(v) = version_in(plist) else { return "no version" }
+    let .Some(v) = version_in("$current\n") else { return "no version" }
     if newer(v, tags) is .Some(n) { "$n" } else { "nothing" }
 }
 
@@ -23,7 +22,6 @@ test "what is no version is passed over" {
     assert hears("0.0.1", []) == "nothing"
     assert hears("0.0.1", ["nightly", "0.0.2", "v0.1", "v0.0.02", "vv0.0.2", "v0.0.2 ", "", "v99999999999999999999.0.0"]) == "nothing"
     assert hears("", ["v0.0.2"]) == "no version"
-    assert version_in("<dict><key>CFBundleName</key><string>Slovo</string></dict>").is_none() && version_in("").is_none()
 }
 
 test "the page of a version is that of its tag" {

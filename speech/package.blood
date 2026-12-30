@@ -17,10 +17,15 @@ Package {
             lib_dirs: ["vendor/lib"]
             frameworks: ["Accelerate", "Foundation", "Metal", "MetalKit"]
         }
-        // Untested: a CPU-only static build of transcribe.cpp.
+        // On the processor alone. It is fast enough, and leaves the graphics card to the translation.
         windows: Link {
             c_flags: ["-O2", "-DTRANSCRIBE_STATIC"]
-            libs: ["transcribe", "ggml", "ggml-cpu", "ggml-base"]
+            libs: ["transcribe", "ggml", "ggml-cpu", "ggml-base", "advapi32"]
+            lib_dirs: ["vendor/lib"]
+        }
+        linux: Link {
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
+            libs: ["transcribe", "ggml", "ggml-cpu", "ggml-base", "stdc++", "m"]
             lib_dirs: ["vendor/lib"]
         }
     }

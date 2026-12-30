@@ -4,41 +4,72 @@ Turns a live Russian sermon into spoken English, on this computer, with no inter
 
 There are two programs: **the app**, a window for the volunteer who runs the service, and the **sermon test**, which plays a recording at real speed and measures what listeners would have heard, and when.
 
-Only macOS on Apple silicon has been tried. The Windows build is untested.
+It runs on macOS, Windows and Linux. Real services have only been tried on a Mac. On Windows and Linux, GitHub's computers translate a recording before every release, but they have no graphics card, microphone or loudspeaker.
+
+## Install the app
+
+Download it from the releases of this repository. `app/bundle/README.md` has the steps for each system, with what to click when the system warns about it. Then add the models, see below.
+
+| System | File | Needs |
+|---|---|---|
+| Mac | `Slovo-…-mac.dmg` | Apple silicon, macOS 15 or newer, 16 GB of memory |
+| Windows | `Slovo-…-windows.exe` | Windows 10 or 11, an Intel or AMD processor, a graphics card |
+| Linux | `Slovo-…-linux.AppImage` | the same, and Ubuntu 22.04, Debian 12, Fedora 36 or newer |
+
+The translation model takes about 5 GB of the graphics card's memory, so a card with 8 GB is a good start. That is an estimate. Without a card the app works, but most phrases come too late.
 
 ## Use the app
 
-Double-click `Slovo.app`. It needs the models from "Set up" below.
+Open Slovo. It needs the models from "Add the models" below.
 
 1. **Audio.** Choose the microphone or mixer, the channel the preacher is on, and where the English plays. Use headphones: a loudspeaker near the microphone would be heard and translated again.
-2. **Live.** Press **Start**. The first time, macOS asks for the microphone; click Allow. Loading takes up to a minute, and then the words appear as the preacher speaks.
-   Keep the lid open and the charger plugged in. A closed lid puts the Mac to sleep, and the service stops with it.
+2. **Live.** Press **Start**. The first time, a Mac asks for the microphone; click Allow. Loading takes up to a minute, and then the words appear as the preacher speaks.
+   Keep the lid open and the charger plugged in. A closed lid puts the computer to sleep, and the service stops with it.
 3. During the service, watch the line at the top right, the loudness of the preacher and the messages at the top. The switch beside "English sound" silences the English at once. **Stop** ends the service, and closing the window asks first.
 
-**Vocabulary** holds the church words that are always translated the same way. **History** has every past service, to read again or delete. **Settings** says how long they are kept, 30 days at first, and can clear them all. Whatever is deleted goes to the Trash.
+**Vocabulary** holds the church words that are always translated the same way. **History** has every past service, to read again or delete. **Settings** says how long they are kept, 30 days at first, and can clear them all. Whatever is deleted goes to the Trash or the Recycle Bin.
 
 To practice without a preacher, choose a recording in Audio: WAV, MP3 or FLAC, and with `ffmpeg` installed also videos and M4A.
 
 If the app says that the translation stopped by itself, `last-problem.txt` in the folder below says why.
 
-Everything is kept in `~/Library/Application Support/Slovo`: `settings.json`, and one folder in `services/` for each service, with the files described under "Run the sermon test".
+Everything is kept in one folder: `settings.json`, the models, and in `services/` one folder for each service, with the files described under "Run the sermon test".
 
-## Set up
+| System | Folder |
+|---|---|
+| Mac | `~/Library/Application Support/Slovo` |
+| Windows | `%LOCALAPPDATA%\Slovo` |
+| Linux | `~/.local/share/Slovo` |
 
-1. Install Blood 0.0.26, Xcode's command line tools, CMake and Rust, so that `blood`, `cmake` and `cargo` are on the `PATH`.
-2. Build the engines. This downloads `transcribe.cpp`, `xn-ptts` and `llama.cpp` at fixed commits, builds them in `.deps/` and copies the libraries into the packages. The first time takes a few minutes.
+## Add the models
+
+They are 5.5 GB and not part of the app. With this repository on your computer, one command downloads and checks them. The folder is `models` in the one above; on Windows, run it in Git Bash with `"$LOCALAPPDATA/Slovo/models"`.
+
+    tools/get-models.sh "$HOME/Library/Application Support/Slovo/models"
+
+By hand, put these files in that folder under exactly these names:
+
+| File | Job |
+|---|---|
+| [`silero-vad-v6.2-F32.gguf`](https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/tree/main) | hears when someone speaks |
+| [`gigaam-v4-e2e-rnnt-Q8_0.gguf`](https://huggingface.co/handy-computer/gigaam-v4-e2e-rnnt-gguf/tree/main) | writes down the Russian |
+| [`Hy-MT3-7B-Q4_K_M.gguf`](https://huggingface.co/tencent/Hy-MT3-7B-GGUF/tree/main) | translates (5 GB) |
+| Mac: `phonon-coreml/phonon-31m-en/`, from [this zip](https://github.com/gradium-ai/xn-ptts/releases/download/v0.10.2/phonon-31m-en-coreml.zip) | speaks the English |
+| Windows and Linux: `config.json`, `tokenizer.json`, `model.q8.gguf` and `default-voice.safetensors` in `phonon-31m-en/`, from [here](https://huggingface.co/gradium/phonon-31m-en/tree/main) | speaks the English |
+
+More [voices](https://huggingface.co/gradium/phonon-voices/tree/main) go into the folder `voices` beside the voice model.
+
+## Set up for building
+
+1. Install Blood 0.0.26, CMake and Rust, so that `blood`, `cmake` and `cargo` are on the `PATH`. Also:
+   - Mac: Xcode's command line tools.
+   - Windows: Visual Studio with C++, LLVM 16 or newer, `jq`, and Git, whose Git Bash runs the scripts in `tools/`.
+   - Linux: `sudo tools/linux-packages.sh` on Ubuntu, and `/usr/lib/llvm-19/bin` on the `PATH`.
+2. Build the engines. This downloads `transcribe.cpp`, `xn-ptts` and `llama.cpp` at fixed versions, builds them in `.deps/` and copies the libraries into the packages. On Windows and Linux it takes the finished `llama-server` of llama.cpp, which uses any graphics card through Vulkan. The first time takes a few minutes.
 
        tools/build-deps.sh
 
-3. Put these models in one folder, `~/Library/Application Support/Slovo/models`. The tests look there.
-
-   | File or folder | Job |
-   |---|---|
-   | `silero-vad-v6.2-F32.gguf` | hears when someone speaks |
-   | `gigaam-v4-e2e-rnnt-Q8_0.gguf` | writes down the Russian |
-   | `Hy-MT3-7B-Q4_K_M.gguf` | translates (5 GB) |
-   | `phonon-coreml/phonon-31m-en/` | speaks the English |
-   | `Hy-MT3-1.8B-Q4_K_M.gguf` | only for `blood test`; it gets Bible verses wrong |
+3. Add the models, see above. `blood test` also wants `Hy-MT3-1.8B-Q4_K_M.gguf`, which gets Bible verses wrong and is for nothing else.
 
 The tests need the `llama-server` of Homebrew (`brew install llama.cpp`), and the sermon test also takes one from the `PATH`. The app has its own inside.
 
@@ -46,11 +77,15 @@ The tests need the `llama-server` of Homebrew (`brew install llama.cpp`), and th
 
     tools/make-app.sh
 
-This makes `.work/Slovo.app`. macOS asks for the microphone again after every build. `app/bundle/README.md` explains what is inside and how to bring it to another Mac.
+This makes `.work/Slovo.app` on a Mac and the folder `.work/Slovo` elsewhere. macOS asks for the microphone again after every build. `app/bundle/README.md` explains what is inside and how it becomes a DMG, an installer or an AppImage.
+
+To let it translate a minute of a public-domain recording, with pictures of its window in `.work/test/`:
+
+    tools/test-app.sh FOLDER_OF_THE_MODELS
 
 ## Release a version
 
-Push a tag. GitHub builds the app and publishes it as a DMG.
+Push a tag. GitHub builds the app for all three systems and publishes them together.
 
     git push origin main
     git tag v0.0.1-dev.1
@@ -61,9 +96,9 @@ Push a tag. GitHub builds the app and publishes it as a DMG.
 | `v0.0.1-dev.1` | a dev version, marked as a pre-release |
 | `v0.0.1` | a stable version, marked as the latest |
 
-The tag is the only place where the version is written. Run `blood test` before tagging: GitHub has no models, so it tests only `core`, `app` and `sound`. When a build fails, nothing is published. Fix it and push the next tag.
+The tag is the only place where the version is written. Run `blood test` before tagging: GitHub tests only `core`, `app` and `sound`, and on Windows and Linux one recording with the small translation model. Its pictures of the window are among the artifacts of the run. When one system fails, nothing is published. Fix it and push the next tag.
 
-A stable version must be signed, which needs a paid Apple Developer account. `app/bundle/README.md` says how to set that up. Until then stable tags fail, and dev versions are blocked by macOS until someone clicks Open Anyway.
+A stable version must be signed, which needs a paid Apple Developer account. `app/bundle/README.md` says how to set that up. Until then stable tags fail, and dev versions are blocked by macOS until someone clicks Open Anyway. The Windows installer is never signed, so Windows warns about it too.
 
 The button beside the version in the app asks GitHub whether there is a newer one. That works only while the repository is public.
 
@@ -105,11 +140,11 @@ The first build downloads `blood-web`. The finished site is `dist/`, for any hos
 
     blood check && blood lint && blood test
 
-The tests need the models and `.work/clip-60s.wav`, a minute of a sermon.
+The tests need the models and `.work/clip-60s.wav`, a minute of a sermon. With the models they run only on a Mac; elsewhere use `blood test core app sound`.
 
 Two more programs check the window, both without showing it:
 
 - `app.pictures.main` draws every screen to PNG files, to compare after a change.
-- `app.rehearsal.main` clicks through whole services with a recording and no sound. Give it another `HOME` with a `models` folder, because it changes the settings.
+- `app.rehearsal.main` clicks through whole services with a recording and no sound. Give it another `HOME` with a `models` folder, because it changes the settings. `tools/test-app.sh` does that.
 
 How to call them is at the top of `app/pictures.blood` and `app/rehearsal.blood`.

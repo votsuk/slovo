@@ -3,7 +3,7 @@
 namespace app
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, service.Engines, Bell, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, service.Engines, Bell, ui.WindowHost, desktop.DesktopSys, desktop.Host.Live } {
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         run_window(mut r, { mut _r, _s => })
@@ -24,15 +24,15 @@ priv const FRAME_MS: u64 = 33
 pub fn run_window(mut r: ui.app.Runner<ui.app.Main, Msg>, each_turn: |mut ui.app.Runner<ui.app.Main, Msg>, State| -> ()) -> u8 from {}
 needs {
     std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Process, std.sys.Clock, std.tasks.Tasks,
-    speech.Native, voice.Native, sound.Native, service.Devices, Bell, ui.WindowHost, ui.desktop.Host,
+    speech.Native, voice.Native, sound.Native, service.Devices, Bell, ui.WindowHost, desktop.Host,
 } {
     let folder = data_folder()
-    let beside = std.path.parent(std.sys.Process.self_path() ?? "") ?? ""
+    let beside = std.path.parent_in(std.path.host_flavor(), std.sys.Process.self_path() ?? "") ?? ""
     // The app's own llama-server comes before any other.
     let places = Places { folder: folder.clone(), path: "$beside/../Helpers${if std.os.target() is .Windows { ";" } else { ":" }}${std.sys.Env.var("PATH") ?? ""}" }
     let s = State.new(load_settings(folder))
-    s.version = version_in(std.sys.Fs.read_text("$beside/../Info.plist") ?? "")
-    r.set_fonts(fonts(font_folder(beside)))
+    s.version = version_in(std.sys.Fs.read_text("$beside/../Resources/version") ?? "")
+    r.set_fonts(fonts(font_folder("$beside/../Resources/fonts")))
     r.set_idle_wait_ms(TICK_MS)
 
     let inbox: std.sync.Channel<Msg> = std.sync.Channel.unbounded()
@@ -95,19 +95,11 @@ needs {
                     .Stop => controls.stop()
                     .Mute { muted } => controls.set_muted(muted)
                     // The system wants these two from the thread of the window.
-                    .PickRecording => if pick_recording() is .Some(answer) { asks.append_move(on(mut s, answer)) }
-                    .ShowFolder { folder: name } => {
-                        ui.desktop.Host.reveal_file("$folder/services/$name") catch {
-                            ui.desktop.Error.Unsupported | ui.desktop.Error.InvalidUrl { .. } | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.Failed { .. } => { asks.append_move(on(mut s, .Failed(.ShowFolder))) }
-                        }
-                    }
+                    .PickRecording => if std.os.target() is .Linux { let _ = errands.send(.PickRecording) } else if pick_recording() is .Some(answer) { asks.append_move(on(mut s, answer)) }
+                    .ShowFolder { folder: name } => if !show_folder("$folder/services/$name") { asks.append_move(on(mut s, .Failed(.ShowFolder))) }
                     .ConvertRecording { picked } => { let _ = picks.send(picked.clone()) }
                     .CheckForUpdate { current } => { let _ = errands.send(.CheckForUpdate(current.clone())) }
-                    .OpenDownload { version } => {
-                        ui.desktop.Host.open_url(download_page(version)) catch {
-                            ui.desktop.Error.Unsupported | ui.desktop.Error.InvalidUrl { .. } | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.Failed { .. } => { asks.append_move(on(mut s, .Failed(.OpenDownload))) }
-                        }
-                    }
+                    .OpenDownload { version } => if !open_page(download_page(version)) { asks.append_move(on(mut s, .Failed(.OpenDownload))) }
                     .Focus { spot } => { sight.wanted = spot.id() }
                     .Quit => r.request_quit()
                     .LookAround => { let _ = errands.send(.LookAround) }
@@ -150,23 +142,8 @@ priv fn local_time() -> std.time.DateTime needs { std.sys.Clock } {
     std.time.local(now) catch { std.sys.IoError { .. } => std.time.utc(now) }
 }
 
-/// The fonts are inside the Mac app, or beside the program on Windows, or in the project while it is
-/// being written. `beside` is the folder of the program.
-priv fn font_folder(beside: str) -> str needs { std.sys.Fs } {
-    for folder in ["$beside/../Resources/fonts", "$beside/fonts"] {
-        if std.sys.Fs.exists(folder) ?? false { return folder.clone() }
-    }
-    "app/fonts"
-}
-
-/// Asks for a recording. `.None` when it was canceled.
-priv fn pick_recording() -> Option<Msg> needs { ui.desktop.Host } {
-    let kinds: Vec<str> = [kind.clone() for kind in RECORDINGS]
-    let picked = ui.desktop.Host.open_files(ui.desktop.OpenFileOptions { title: .Some("Choose a recording"), allowed_extensions: kinds }) catch {
-        ui.desktop.Error.Unsupported | ui.desktop.Error.InvalidUrl { .. } | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.Failed { .. } => return .Some(.Failed(.PickRecording))
-    }
-    if picked is .Some(paths) && paths.len() > 0 { .Some(.RecordingPicked(paths[0].clone())) } else { .None }
-}
+/// The fonts are inside the app, or in the project while it is being written.
+priv fn font_folder(inside: str) -> str needs { std.sys.Fs } { if std.sys.Fs.exists(inside) ?? false { inside.clone() } else { "app/fonts" } }
 
 /// `ui` does not take the keyboard to something that only just appears, so ask again, but not forever.
 priv const MOST_REFUSED: u64 = 10

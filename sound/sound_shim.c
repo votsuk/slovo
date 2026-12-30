@@ -14,6 +14,8 @@
 #define MA_ENABLE_ONLY_SPECIFIC_BACKENDS
 #define MA_ENABLE_COREAUDIO
 #define MA_ENABLE_WASAPI
+#define MA_ENABLE_PULSEAUDIO
+#define MA_ENABLE_ALSA
 #define MA_ENABLE_NULL
 #define MA_NO_ENCODING
 #define MA_NO_GENERATION
@@ -32,6 +34,17 @@
 #ifdef _WIN32
 #include <windows.h>
 #endif
+
+// The sound systems of this computer, the best first.
+#if defined(_WIN32)
+static const ma_backend SYSTEMS[] = {ma_backend_wasapi};
+#elif defined(__APPLE__)
+static const ma_backend SYSTEMS[] = {ma_backend_coreaudio};
+#else
+// PipeWire, which most have by now, answers as PulseAudio.
+static const ma_backend SYSTEMS[] = {ma_backend_pulseaudio, ma_backend_alsa};
+#endif
+static const ma_backend NO_SYSTEM = ma_backend_null;
 
 enum { HEARD_RATE = 16000, PLAYED_RATE = 24000 };
 // Long enough for the reader to load a model again without losing a word.
@@ -102,7 +115,8 @@ static bool open_line(Line *l, uint32_t how, ma_device_config config, const char
 #ifdef _WIN32
         MultiByteToWideChar(CP_UTF8, 0, id, -1, device_id.wasapi, ma_countof(device_id.wasapi));
 #else
-        snprintf(device_id.coreaudio, sizeof device_id.coreaudio, "%s", id);
+        // Everywhere but on Windows an ID is text, whichever system it is from.
+        snprintf(device_id.custom.s, sizeof device_id.custom.s, "%s", id);
 #endif
         config.capture.pDeviceID = config.playback.pDeviceID = &device_id;
     }
@@ -112,17 +126,22 @@ static bool open_line(Line *l, uint32_t how, ma_device_config config, const char
     config.notificationCallback = on_notice;
     config.pUserData = l;
 
-#ifdef _WIN32
-    ma_backend backend = how == REAL ? ma_backend_wasapi : ma_backend_null;
-#else
-    ma_backend backend = how == REAL ? ma_backend_coreaudio : ma_backend_null;
-#endif
-    ma_result result = ma_device_init_ex(&backend, 1, NULL, &config, &l->device);
+    bool real = how == REAL;
+    ma_result result = ma_device_init_ex(real ? SYSTEMS : &NO_SYSTEM, real ? ma_countof(SYSTEMS) : 1, NULL, &config, &l->device);
     if (result == MA_SUCCESS) return true;
 
     ma_pcm_rb_uninit(&l->ring);
-    if (result == MA_NO_DEVICE || result == MA_DOES_NOT_EXIST) {
+    bool gone = result == MA_NO_DEVICE || result == MA_DOES_NOT_EXIST;
+#ifdef _WIN32
+    // What Windows says to an ID it does not know, and to a device that was just unplugged.
+    gone = gone || (*id && (result == MA_INVALID_ARGS || result == MA_UNAVAILABLE));
+#endif
+    if (gone) {
         explain(error, error_size, "The sound device is not connected.");
+#ifdef _WIN32
+    } else if (result == MA_ACCESS_DENIED && config.deviceType == ma_device_type_capture) {
+        explain(error, error_size, "The microphone is not allowed. Open Settings, Privacy & security, Microphone, and let desktop apps use it.");
+#endif
     } else {
         snprintf(error, error_size, "The sound device did not open: %s.", ma_result_description(result));
     }
@@ -368,15 +387,10 @@ void sound_list_close(void *handle) {
 }
 
 void *sound_list_open(bool inputs) {
-#ifdef _WIN32
-    ma_backend backend = ma_backend_wasapi;
-#else
-    ma_backend backend = ma_backend_coreaudio;
-#endif
     List *l = calloc(1, sizeof *l);
     if (!l) return NULL;
     l->type = inputs ? ma_device_type_capture : ma_device_type_playback;
-    if (ma_context_init(&backend, 1, NULL, &l->context) != MA_SUCCESS) {
+    if (ma_context_init(SYSTEMS, ma_countof(SYSTEMS), NULL, &l->context) != MA_SUCCESS) {
         free(l);
         return NULL;
     }
@@ -398,7 +412,7 @@ bool sound_list_next(void *handle, char *id, size_t id_size, char *name, size_t 
 #ifdef _WIN32
         WideCharToMultiByte(CP_UTF8, 0, info.id.wasapi, -1, id, (int)id_size, NULL, NULL);
 #else
-        snprintf(id, id_size, "%s", info.id.coreaudio);
+        snprintf(id, id_size, "%s", info.id.custom.s);
 #endif
         snprintf(name, name_size, "%s", info.name);
         *channels = 0;

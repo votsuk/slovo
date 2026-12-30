@@ -1,6 +1,6 @@
 #!/bin/bash
-# Draws AppIcon.icns (macOS) and AppIcon.ico (Windows) from icon.svg. Run it after changing the
-# drawing; both files are kept so that building the app needs no drawing step.
+# Draws AppIcon.icns (macOS), AppIcon.ico (Windows) and AppIcon.png (Linux) from icon.svg. Run it after
+# changing the drawing; the files are kept so that building the app needs no drawing step.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -27,6 +27,7 @@ sizes=(16 20 24 32 40 48 64 256)
 for size in "${sizes[@]}"; do
     render "$size" "100 100 824 824" "$work/$size.png"
 done
+cp "$work/256.png" AppIcon.png
 python3 - "$work" "${sizes[@]}" <<'PY'
 import struct, sys
 work, sizes = sys.argv[1], [int(s) for s in sys.argv[2:]]

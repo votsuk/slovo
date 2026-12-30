@@ -16,12 +16,19 @@ Package {
             lib_dirs: ["vendor/lib"]
             frameworks: ["CoreML", "CoreVideo", "Foundation"]
         }
-        // Untested. The system libraries are the usual ones for a static Rust library.
+        // The others are what a static Rust library needs.
         windows: Link {
             c_sources: ["voice_shim.c"]
             include_dirs: ["vendor/include"]
             c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
             libs: ["ptts_ffi", "ws2_32", "userenv", "ntdll", "bcrypt", "advapi32"]
+            lib_dirs: ["vendor/lib"]
+        }
+        linux: Link {
+            c_sources: ["voice_shim.c"]
+            include_dirs: ["vendor/include"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
+            libs: ["ptts_ffi", "gcc_s", "m"]
             lib_dirs: ["vendor/lib"]
         }
     }

@@ -4,8 +4,8 @@ namespace voice
 /// The rate of every sample this package returns, in Hz.
 pub const SAMPLE_RATE: u32 = 24000
 
-/// A steady, unhurried British man (`Reuben` in the Phonon catalog). Both the Mac bundle and the
-/// Windows checkpoint carry him under this name; any other voice needs its own file on Windows.
+/// A steady, unhurried British man (`Reuben` in the Phonon catalog). The model of every system has him
+/// under this name.
 pub const DEFAULT_VOICE: str = "default"
 
 /// Why Phonon could not load or speak, in its own words.

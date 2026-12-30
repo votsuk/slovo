@@ -62,10 +62,13 @@ pub struct Loaded {
 
 /// The app's own folder, which holds the settings, the models and the past services.
 pub fn data_folder() -> str needs { std.sys.Env } {
-    if std.os.target() is .Windows {
-        return "${std.sys.Env.var("APPDATA") ?? "."}/Slovo"
+    let home = std.sys.Env.var("HOME") ?? "."
+    match std.os.target() {
+        // The other such folder of Windows is copied over the network in some offices, models and all.
+        .Windows => "${std.sys.Env.var("LOCALAPPDATA") ?? "."}/Slovo"
+        .Linux => "${std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "$home/.local/share"}/Slovo"
+        _ => "$home/Library/Application Support/Slovo"
     }
-    "${std.sys.Env.var("HOME") ?? "."}/Library/Application Support/Slovo"
 }
 
 /// Never fails: the service must be able to start whatever the file holds.
