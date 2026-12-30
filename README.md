@@ -147,7 +147,7 @@ The page about Slovo is in `site/`, a workspace of its own. Its words are in `pa
     blood run
     python3 -m http.server 4173 --directory dist
 
-The first build downloads `blood-web`. The finished site is `dist/`, for any host that serves files from the root of a domain.
+The first build downloads `blood-web`. The finished site is `dist/`, for any host that serves files from the root of a domain. It is committed, because Cloudflare publishes it as it is and does not build it: after a change, run `blood run` and commit `dist/` too.
 
 ## Check the code
 

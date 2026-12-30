@@ -1,0 +1,133 @@
+@font-face { font-family: "OpenMono Kinky"; src: url("/fonts/openmono-kinky-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "OpenMono Kinky"; src: url("/fonts/openmono-kinky-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "OpenMono Kinky"; src: url("/fonts/openmono-kinky-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "OpenMono Kinky"; src: url("/fonts/openmono-kinky-cyrillic-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; unicode-range: U+0400-04FF; }
+
+:root {
+  --ground: #0c0c0c;
+  --raised: #131313;
+  --text: #fafafa;
+  --muted: #aeaeae;
+  --accent: #a2bcff;
+  --line: rgb(255 255 255 / 0.17);
+  --edge: clamp(1.25rem, 4vw, 3rem);
+  --gap: clamp(1.5rem, 4vw, 3rem);
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+h1, h2, h3, p, ol, ul, dl, dd, figure { margin: 0; padding: 0; }
+ol, ul { list-style: none; }
+img { display: block; max-width: 100%; height: auto; }
+
+body {
+  max-width: 80rem;
+  margin: 0 auto;
+  background: var(--ground);
+  color: var(--muted);
+  font: 400 1rem/1.65 "OpenMono Kinky", ui-monospace, Menlo, Consolas, monospace;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+h1, h2, h3, dt { color: var(--text); font-weight: 500; text-wrap: balance; }
+h1 { font-size: clamp(2rem, 9vw, 4.25rem); line-height: 1.08; letter-spacing: -0.045em; }
+h2 { font-size: clamp(1.5rem, 3vw, 2rem); line-height: 1.25; }
+h3, dt { font-size: 1rem; line-height: 1.65; }
+p, dd { max-width: 56ch; text-wrap: pretty; }
+.lead { color: var(--text); font-size: 1.125rem; }
+
+/* Bold capitals on a block of ink. The block is a layer of its own, so that its edge can be worn
+   without touching a letter. */
+.stamp { position: relative; z-index: 0; padding-inline: 0.5ch calc(0.5ch - 0.04em); color: var(--ground); font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; }
+.stamp::before { content: ""; position: absolute; z-index: -1; inset: -1px 0; border-radius: 2px; background: var(--accent); filter: url("#edge-1"); }
+h2.stamp { width: fit-content; }
+.stamp:nth-of-type(2)::before, section:nth-of-type(3) > .stamp::before { filter: url("#edge-2"); }
+.stamp:nth-of-type(3)::before, section:nth-of-type(4) > .stamp::before { filter: url("#edge-3"); }
+.edges { position: absolute; width: 0; height: 0; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 6px; border-radius: 2px; }
+button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+header { padding: 1.5rem var(--edge); }
+header a { display: block; width: fit-content; }
+
+main > *, footer { padding: clamp(2rem, 5vw, 4rem) var(--edge); }
+footer { font-size: 0.875rem; }
+
+.hero { display: grid; gap: var(--gap); }
+
+/* Filled when there is something to download, an outline while there isn't. */
+.downloads { display: grid; gap: 0.75rem; font-size: 0.875rem; line-height: 1.5; }
+.downloads li:not(:has(a)) { padding: 0.625rem 1rem; border: 1px solid var(--line); border-radius: 6px; }
+.downloads span { display: block; font-size: 0.75rem; }
+.downloads a { display: grid; height: 100%; padding: 0.625rem 1rem; place-items: center; border-radius: 6px; background: var(--accent); color: var(--ground); font-weight: 500; text-decoration: none; }
+.downloads a:hover { background: #b9ccff; }
+
+.window { overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
+.window .bar { display: flex; align-items: center; max-width: none; height: 2.75rem; padding-inline: 1rem; border-bottom: 1px solid var(--line); font-size: 0.8125rem; }
+.window .bar::before { content: ""; width: 3.25rem; height: 0.75rem; margin-right: 1rem; background: radial-gradient(circle, transparent 4px, rgb(255 255 255 / 0.3) 4.5px 5px, transparent 5.5px) left / 1.083rem 100% repeat-x; }
+
+/* `--t` is where the sample is now, which `player.js` sets. Without scripts it is at the end. */
+.lanes { --t: var(--total); }
+.first { --lit: var(--accent); }
+.second { --lit: var(--text); }
+.wait { --lit: var(--muted); }
+.pair { display: grid; border-bottom: 1px solid var(--line); }
+.lane { padding: clamp(1.25rem, 3vw, 2.25rem) clamp(1rem, 3vw, 2.25rem); }
+.lane + .lane { border-top: 1px solid var(--line); }
+.lane .label { font-size: 0.875rem; }
+.lane .phrase { margin-top: 0.75rem; color: var(--lit); font-size: clamp(1.25rem, 2.5vw, 1.75rem); line-height: 1.4; letter-spacing: -0.03em; }
+/* A word is not there until it is heard. */
+.lane .phrase .on { transition: opacity 200ms ease-out; }
+@media (scripting: enabled) {
+  .lanes { --t: 0; }
+  .lane .phrase span:not(.on) { opacity: 0; }
+}
+
+.track { position: relative; height: 4.25rem; margin-inline: clamp(1rem, 3vw, 2.25rem); }
+.track span { position: absolute; top: 1rem; left: calc(var(--from) / var(--total) * 100%); width: calc((var(--to) - var(--from)) / var(--total) * 100%); padding-bottom: 0.5rem; color: var(--lit); font-size: 0.75rem; line-height: 1.5; white-space: nowrap; }
+.track span::before, .track span::after { content: ""; position: absolute; inset: auto 0 0; height: 3px; background: var(--line); }
+.track span::after { background: var(--lit); clip-path: inset(0 calc(100% - clamp(0, (var(--t) - var(--from)) / (var(--to) - var(--from)), 1) * 100%) 0 0); }
+.track .wait { text-align: center; }
+.track .wait::before { background: none; }
+.track .wait::after { height: 1px; bottom: 1px; }
+
+.player { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.75rem clamp(0.75rem, 3vw, 2.25rem); border-top: 1px solid var(--line); }
+.player audio { width: 100%; max-width: 24rem; height: 2.5rem; }
+.player button { display: flex; align-items: center; justify-content: center; gap: 0.5rem; height: 2.25rem; padding-inline: 0.75rem 0.875rem; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 0.875rem; line-height: 1; cursor: pointer; }
+.player button:hover { border-color: rgb(255 255 255 / 0.3); }
+.player .play { min-width: 6.25rem; border-color: var(--accent); background: var(--accent); color: var(--ground); font-weight: 500; }
+.player .play:hover { border-color: #b9ccff; background: #b9ccff; }
+.player svg { width: 0.875rem; height: 0.875rem; fill: currentColor; }
+.player .hint { display: flex; align-items: center; gap: 0.5rem; color: var(--accent); font-size: 0.875rem; }
+.player .hint svg { width: 3rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.player .hold, .lanes.playing .go { display: none; }
+.lanes.playing .hold { display: block; }
+.player .clock { margin-left: auto; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+.player [hidden] { display: none; }
+.note, figcaption { max-width: none; margin-top: 1rem; font-size: 0.875rem; }
+
+figure img { width: 100%; }
+
+.cells { display: grid; gap: 2.5rem var(--gap); margin-top: 2rem; }
+.cells :is(p, dd) { margin-top: 0.375rem; }
+ol { counter-reset: step; }
+ol li { counter-increment: step; }
+ol li::before { content: counter(step); display: block; margin-bottom: 1.25rem; color: var(--accent); }
+.sign { display: block; width: 1.5rem; height: 1.5rem; margin-bottom: 1.25rem; fill: none; stroke: var(--accent); stroke-linecap: round; stroke-linejoin: round; }
+
+.questions { display: grid; gap: var(--gap); margin-top: 1.5rem; }
+.questions dl { display: grid; gap: 1.5rem; }
+
+@media (min-width: 52rem) {
+  .hero { grid-template-columns: 3fr 2fr; align-items: end; }
+  .downloads { grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 15rem)); }
+  .pair, dl.cells, .questions { grid-template-columns: 1fr 1fr; }
+  ol.cells { grid-template-columns: repeat(3, 1fr); }
+  .lane + .lane { border-top: 0; border-left: 1px solid var(--line); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lane .phrase .on { transition: none; }
+}
