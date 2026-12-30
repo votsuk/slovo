@@ -72,7 +72,7 @@ pub fn state(scene: Scene, said: [app.Line]) -> app.State {
         .Asking => send(mut s, .Start)
         .Loading => {
             send(mut s, .Start)
-            send(mut s, .Service(.Loading("Russian recognition, translation, the English voice")))
+            send(mut s, .Service(.Loading("speech-to-text, translation, text-to-speech")))
         }
         .Live | .Leaving => listen(mut s, said, 0.24)
         .Trouble => {

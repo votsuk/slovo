@@ -11,10 +11,10 @@ A service needs one of each kind.
 | | Hy-MT3 1.8B | [1.3 GB](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf) | Apache 2.0 |
 | | Hy-MT3 7B Q8 | [8.7 GB](https://huggingface.co/tencent/Hy-MT3-7B-GGUF/resolve/4447cb3fa166b0a9b7219fe942a7fa979ac46423/Hy-MT3-7B-Q8_0.gguf) | Apache 2.0 |
 | | Hy-MT3 1.8B Q8 | [1.9 GB](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q8_0.gguf) | Apache 2.0 |
-| Speech | **Phonon 31M** (recommended), on a Mac | [96 MB](https://github.com/gradium-ai/xn-ptts/releases/download/v0.10.2/phonon-31m-en-coreml.zip) | Apache 2.0 |
+| Text-to-speech | **Phonon 31M** (recommended), on a Mac | [96 MB](https://github.com/gradium-ai/xn-ptts/releases/download/v0.10.2/phonon-31m-en-coreml.zip) | Apache 2.0 |
 | | Phonon 31M, on Windows and Linux | 72 MB: [the model](https://huggingface.co/gradium/phonon-31m-en/tree/a924866d9e6e2ad91fc3c797d3ef28587f021026) and [29 more voices](https://huggingface.co/gradium/phonon-voices/tree/6eb682034a8b7ddf8b0cc14664975b93f1bcb403) | Apache 2.0 |
 | | Kokoro 82M, only on a Mac | [190 MB](https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/0dc9c9307387635eb7731ae879671026c6994824/Kokoro-82M-GGUF/kokoro-82m-q8_0.gguf) | Apache 2.0 |
-| Russian recognition | GigaAM v4 | [255 MB](https://huggingface.co/handy-computer/gigaam-v4-e2e-rnnt-gguf/resolve/442d9ac7b0e71f6db48ad8021600a51bf48509c8/gigaam-v4-e2e-rnnt-Q8_0.gguf) | MIT |
+| Speech-to-text | GigaAM v4 | [255 MB](https://huggingface.co/handy-computer/gigaam-v4-e2e-rnnt-gguf/resolve/442d9ac7b0e71f6db48ad8021600a51bf48509c8/gigaam-v4-e2e-rnnt-Q8_0.gguf) | MIT |
 | | Silero VAD, which hears when someone speaks. Comes with GigaAM | [1 MB](https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf) | MIT |
 
 ## How they compare
@@ -33,7 +33,7 @@ Measured on a MacBook with an M5 and 16 GB of memory. Other computers are slower
 - **An AI model judged the mistakes, not a bilingual person.** Differences of one to three phrases are chance, so the 7B and Index are equally good. The 7B is recommended because it is smaller and was used for longer. The app marks a figure as the best only when the difference is clear.
 - Both small models get Bible verses wrong. They are for trying the app out, not for a service.
 
-| Speech | Time per phrase | Listeners' score | Voices | Memory |
+| Text-to-speech | Time per phrase | Listeners' score | Voices | Memory |
 |---|---|---|---|---|
 | Phonon 31M | 0.1 s | 1106 | 30 | 0.3 GB |
 | Kokoro 82M | 0.4 s | 1062 | 14 | 1.0 GB |
@@ -53,4 +53,4 @@ Measured on a MacBook with an M5 and 16 GB of memory. Other computers are slower
 
 One model after the other, in the order they were clicked. What arrived is kept as `.part` beside its place, so a canceled or broken download goes on where it stopped. A file gets its name only when its checksum is right. The start of a service stops the download, and the end lets it go on. A finished model is used at once, unless another one was chosen meanwhile.
 
-To add a model, put it into `service/catalog.blood`, and its line and its figures into `app/state_picker.blood`. A translation model must be a GGUF file that `llama-server` runs with its own chat template. A new speech model needs an engine in `service/speaker.blood`.
+To add a model, put it into `service/catalog.blood`, and its line and its figures into `app/state_picker.blood`. A translation model must be a GGUF file that `llama-server` runs with its own chat template. A new text-to-speech model needs an engine in `service/speaker.blood`.

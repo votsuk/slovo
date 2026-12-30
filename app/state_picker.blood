@@ -86,9 +86,9 @@ fn State.models_strip(s: State) -> Option<Strip> {
         return .Some(Strip { tone: .Info, what: "The models are being downloaded.", advice: "Start works as soon as they are here. ${s.queue_text()}" })
     }
     let names = [match job {
-        .Translation => "a translation model"
-        .Speech => "a speech model"
-        .Hearing => "the Russian recognition"
+        .Translation => "translation"
+        .Speech => "text-to-speech"
+        .Hearing => "speech-to-text"
     } for job in open]
     .Some(Strip { tone: .Warning, what: "Slovo needs its models before it can translate.", advice: "Download them in Languages: ${std.text.join(names, ", ")}." })
 }

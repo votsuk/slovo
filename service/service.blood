@@ -173,8 +173,8 @@ priv fn supervise(controls: Controls, wires: Wires, events: std.sync.Channel<Eve
 
 priv fn names(parts: [Part]) -> str {
     std.text.join([match part {
-        .Hearing => "Russian recognition"
+        .Hearing => "speech-to-text"
         .Translation => "translation"
-        .Voice => "the English voice"
+        .Voice => "text-to-speech"
     } for part in parts], ", ")
 }

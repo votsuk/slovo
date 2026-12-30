@@ -106,7 +106,7 @@ test "a slow window loses levels only, and does not hold up a stop" {
             let (_, told) = all { supervise(controls, wires, events), slow_window(controls, wires, events) }
             log = told
         }
-        assert log == "halting: true; loading Russian recognition, translation, the English voice; loading translation, the English voice; loading the English voice; listening; 0; 100; 200; 300; 400; stopped ''"
+        assert log == "halting: true; loading speech-to-text, translation, text-to-speech; loading translation, text-to-speech; loading text-to-speech; listening; 0; 100; 200; 300; 400; stopped ''"
     }
 }
 

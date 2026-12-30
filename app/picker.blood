@@ -13,7 +13,7 @@ priv const LIST_PROGRESS: f32 = 200.0
 priv const CROSS_WIDTH: f32 = 28.0
 
 pub fn model_picker(s: State, p: Picker, mut v: ui.View<Msg>) {
-    let title = if p.job is .Speech { "Speech model" } else { "Translation model" }
+    let title = if p.job is .Speech { "Text-to-speech model" } else { "Translation model" }
     sheet(mut v, "models", title, SHEET_WIDTH, .CloseModels) { mut v =>
         sheet_header(mut v, title, .CloseModels, if p.all { .Some(.ShowAllModels(false)) } else { .None })
         let strips = s.picker_strips()

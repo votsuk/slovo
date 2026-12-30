@@ -191,16 +191,16 @@ priv fn languages_page(s: State, mut v: ui.View<Msg>) {
             row(mut v, "to", .Languages, "Listeners hear", "") { mut v => short(mut v, "text", "English", .Body) }
             divider(mut v)
             row(mut v, "voice", .Speaker, "English voice", "") { mut v =>
-                if s.is_ready(.Speech) { menu_of(s, .Voice, "English voice", mut v) } else { short(mut v, "text", "Comes with the speech model", .Muted) }
+                if s.is_ready(.Speech) { menu_of(s, .Voice, "English voice", mut v) } else { short(mut v, "text", "Comes with the text-to-speech model", .Muted) }
             }
         }
         section_title(mut v, "Translation")
         card(mut v, "translation") { mut v =>
             model_row(s, "model", .Vocabulary, "Translation model", .Translation, mut v)
             divider(mut v)
-            model_row(s, "speech", .Speaker, "Speech model", .Speech, mut v)
+            model_row(s, "speech", .Speaker, "Text-to-speech model", .Speech, mut v)
             divider(mut v)
-            model_row(s, "hearing", .Audio, "Russian recognition", .Hearing, mut v)
+            model_row(s, "hearing", .Audio, "Speech-to-text model", .Hearing, mut v)
         }
     }
 }

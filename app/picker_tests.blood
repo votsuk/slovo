@@ -24,7 +24,7 @@ priv fn done(asks: [Ask]) -> str {
 
 test "without models the first start says which are needed, and Start works once all three came" {
     let s = with([])
-    assert !s.can_start() && s.strips()[0].tone is .Warning && s.strips()[0].advice == "Download them in Languages: a translation model, a speech model, the Russian recognition."
+    assert !s.can_start() && s.strips()[0].tone is .Warning && s.strips()[0].advice == "Download them in Languages: translation, text-to-speech, speech-to-text."
     assert s.model_text(.Speech) == "Not downloaded" && !s.can_open(.Voice)
     assert done(on(mut s, .DownloadModel(service.HY_7B))) == "get ${service.HY_7B}"
     // One after the other.

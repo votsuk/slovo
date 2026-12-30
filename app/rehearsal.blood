@@ -87,11 +87,11 @@ priv fn models() -> Vec<Step> {
     .Picture("1-nothing"), .Click("Languages, button"), .Click("Choose the translation model"), .Picture("2-translation"),
     .Click("Download Hy-MT3 1.8B"), .IsComing { id: service.HY_SMALL, percent: 20 }, .Picture("3-coming"), .Click("Cancel the download of Hy-MT3 1.8B"),
     .Click("Download Hy-MT3 1.8B"), .IsComing { id: service.HY_SMALL, percent: 20 }, .Click("Close ???Translation"),
-    .Click("Choose the speech model"), .Click("Download Phonon 31M"), .Click("Download Kokoro 82M"), .Picture("4-waiting"), .Click("Close ???Speech"),
+    .Click("Choose the text-to-speech model"), .Click("Download Phonon 31M"), .Click("Download Kokoro 82M"), .Picture("4-waiting"), .Click("Close ???Text-to-speech"),
     .Click("Download GigaAM v4"), .Picture("5-languages"), .Uses(service.HY_SMALL), .Uses(service.KOKORO), .Uses(service.GIGAAM), .Picture("6-there"),
     .Click("Audio, button"), .Click("Play English through, button"), .Click("No output, button"), .Click("Choose a file"), .CanStart,
     .Click("Live, button"), .Click("Start, button"), .Phrases(3), .Picture("7-kokoro"), .Click("Stop, button"), .IsReady,
-    .Click("Languages, button"), .Click("Change the speech model"), .Click("Use Phonon 31M"), .Uses(service.PHONON), .Picture("8-speech"), .Click("Close ???Speech"),
+    .Click("Languages, button"), .Click("Change the text-to-speech model"), .Click("Use Phonon 31M"), .Uses(service.PHONON), .Picture("8-speech"), .Click("Close ???Text-to-speech"),
     .Click("Live, button"), .Click("Start, button"), .Phrases(3), .Click("Stop, button"), .IsReady, .Close,
     ]
 }

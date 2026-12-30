@@ -47,8 +47,8 @@ Everything is kept in one folder: `settings.json`, the models, and in `services/
 Slovo comes without models, because they are large and you choose which to use. Open **Languages** and download one of each:
 
 1. **Translation model.** Hy-MT3 7B is recommended (5.1 GB). The window compares it with the others.
-2. **Speech model.** Phonon 31M is recommended (96 MB). On a Mac there is also Kokoro 82M, with other voices.
-3. **Russian recognition** (256 MB).
+2. **Text-to-speech model.** Phonon 31M is recommended (96 MB). On a Mac there is also Kokoro 82M, with other voices.
+3. **Speech-to-text model.** GigaAM v4 is the only one (256 MB). It writes down the Russian.
 
 A download may be canceled and goes on later where it stopped. A model is used as soon as it is there. **Change** switches between those you have, and the bin moves one that is not in use to the Trash. During a service nothing can be changed, and downloads wait.
 
