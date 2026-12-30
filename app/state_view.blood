@@ -344,13 +344,18 @@ pub fn State.clear_text(s: State) -> str {
 /// At the bottom of the sidebar.
 pub fn State.version_text(s: State) -> str { if s.version is .Some(v) { "v$v" } else { "Development build" } }
 
+/// A service would be cut off.
+pub fn State.can_restart(s: State) -> bool { s.update is .Ready(_) && s.phase is .Ready && !s.leaving }
+
 /// What came of the last look for a newer version; "" when there is nothing to say.
 pub fn State.update_text(s: State) -> str {
     match s.update {
         .Unasked | .Newer { .. } => ""
-        .Checking => "Checking for updates…"
-        .Current => "Slovo is up to date"
-        .Unknown => "Update check failed"
+        .Downloading { version } => "Downloading $version…"
+        .Ready { version } => if s.phase is .Ready { "" } else { "$version is ready" }
+        .Checking => if s.asked { "Checking for updates…" } else { "" }
+        .Current => if s.asked { "Slovo is up to date" } else { "" }
+        .Unknown => if s.asked { "Update check failed" } else { "" }
     }
 }
 

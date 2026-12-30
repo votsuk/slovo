@@ -34,7 +34,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
 /// Which version this is, and whether there is a newer one.
 priv fn footer(s: State, mut v: ui.View<Msg>) {
     let text = s.update_text()
-    if s.update is .Newer(version) {
+    if s.can_restart() {
+        v.row("ready", ui.Box {}) { mut v => action_button(mut v, "restart", .Refresh, "Restart to update", .Plain, .RestartToUpdate) }
+    } else if s.update is .Newer(version) {
         v.row("newer", ui.Box {}) { mut v => button(mut v, "download", "Download $version", .Plain, .Download) }
     } else if text != "" {
         words(mut v, "update", text, .Note)

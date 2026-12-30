@@ -13,6 +13,8 @@
 
 **Linux.** Install it with `sudo apt install ./Slovo-*.deb` or `sudo dnf install ./Slovo-*.rpm`. The AppImage needs no installing: make it executable (`chmod +x`) and open it.
 
+**Updates.** Slovo finds newer versions by itself. Click **Restart to update** at the bottom left, best not right before a service: until Slovo is signed, the Mac may ask for the microphone again. The `.deb` and `.rpm` are updated by hand.
+
 **Models.** They are 5.5 GB and not included. The README lists them with links, under "Add the models". They go into this folder:
 
 - Mac: `~/Library/Application Support/Slovo/models`

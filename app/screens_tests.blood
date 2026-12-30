@@ -234,10 +234,15 @@ test "Tab reaches the end of a list that is taller than the window" {
 test "the version is at the bottom of the sidebar, with a button that looks for a newer one" {
     let b = bench(app.pictures.state(.Ready, []))
     assert b.seen(b.named("v0.0.1-dev.1")).0 == 1.0
+    // The window opened with a look of its own, which says nothing.
+    b.click(.Update(.Current))
     b.press("Check for updates, button")
     assert b.state.update is .Checking && b.seen(b.named("Checking for updates")).0 == 1.0
-    b.click(.UpdateChecked(.Newer(semver.Version.new(0, 0, 2))))
+    b.click(.Update(.Newer(semver.Version.new(0, 0, 2))))
     let offer = b.seen(b.named("Download 0.0.2, button")).1
     let version = b.seen(b.named("v0.0.1-dev.1")).1
     assert offer.y + offer.h <= version.y && version.y + version.h <= MIN_HEIGHT && offer.x + offer.w <= SIDEBAR_WIDTH
+    b.click(.Update(.Ready(semver.Version.new(0, 0, 2))))
+    let restart = b.seen(b.named("Restart to update, button")).1
+    assert restart.y + restart.h <= version.y && restart.x + restart.w <= SIDEBAR_WIDTH
 }

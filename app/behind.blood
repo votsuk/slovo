@@ -32,9 +32,10 @@ pub struct Places {
     pub folder: str
     /// The `PATH`. An app that was opened with a double click has one without Homebrew.
     pub path: str
+    pub installed: Installed
 }
 
-priv fn Places.installed(p: Places) -> service.Installation needs { std.sys.Fs } { service.Installation.find("${p.folder}/models", p.path) }
+priv fn Places.models(p: Places) -> service.Installation needs { std.sys.Fs } { service.Installation.find("${p.folder}/models", p.path) }
 
 /// Something with files or devices, which may take a while. Each is the `Ask` of the same name.
 pub enum Errand {
@@ -43,7 +44,6 @@ pub enum Errand {
     ListServices
     ReadService { folder: str }
     TrashService { folder: str }
-    CheckForUpdate { current: semver.Version }
     /// On Linux only.
     PickRecording
 }
@@ -57,7 +57,7 @@ needs { std.sys.Fs, std.sys.Process, sound.Native, Bell } {
         match errand {
             .LookAround => {
                 mail.send(.Devices { inputs: sound.inputs(), outputs: sound.outputs(), access: sound.microphone_access() })
-                mail.send(.ModelsFound(find_models(places.installed())))
+                mail.send(.ModelsFound(find_models(places.models())))
             }
             .Save { settings } => save_settings(folder, settings) catch { std.sys.IoError { .. } => mail.send(.Failed(.SaveSettings)) }
             .ListServices => mail.send(try { .ServicesListed(list_services(services)?) } catch { std.sys.IoError { .. } => .Failed(.ListServices) })
@@ -67,7 +67,6 @@ needs { std.sys.Fs, std.sys.Process, sound.Native, Bell } {
             .TrashService { folder: name } => mail.send(try { trash_service("$services/$name")?; .ServiceTrashed(name.clone()) } catch {
                 std.sys.IoError { .. } | std.sys.Nonzero { .. } => .Failed(.TrashService(name.clone()))
             })
-            .CheckForUpdate { current } => mail.send(.UpdateChecked(check_for_update(current)))
             .PickRecording => if pick_with_program(places.path, errands) is .Some(answer) { mail.send(answer) }
         }
     }
@@ -81,7 +80,7 @@ needs {
 } {
     while (try starts.recv()).ok() is .Some(chosen) {
         let setup = service.Setup {
-            installed: places.installed(),
+            installed: places.models(),
             source: chosen.source.clone(),
             output_id: chosen.output_id.clone(),
             results_folder: "${places.folder}/services/${chosen.folder}",
@@ -160,16 +159,14 @@ pub fn run_samples(places: Places, samples: std.sync.Channel<Option<Sample>>, ma
 
 priv fn play_sample(places: Places, sample: Sample, samples: std.sync.Channel<Option<Sample>>)
 needs { std.sys.Fs, voice.Native, service.Devices, std.sys.Clock } fails { voice.Error, sound.Error } {
-    if is_over(samples) { return }
-    let said = places.installed().sample(sample.voice, introduction(sample.voice))?
-    if is_over(samples) { return }
+    if is_superseded(samples) { return }
+    let said = places.models().sample(sample.voice, introduction(sample.voice))?
+    if is_superseded(samples) { return }
     service.Devices.start_speaking(sample.output_id)?
     defer service.Devices.stop_speaking()
     service.Devices.play(said)?
-    while service.Devices.is_speaking() && service.Devices.waiting_ms() > 0 && !is_over(samples) { std.sys.Clock.sleep(std.time.millis(20)) }
+    while service.Devices.is_speaking() && service.Devices.waiting_ms() > 0 && !is_superseded(samples) { std.sys.Clock.sleep(std.time.millis(20)) }
 }
-
-priv fn is_over(samples: std.sync.Channel<Option<Sample>>) -> bool { samples.len() > 0 || samples.is_closed() }
 
 /// Where converted recordings are kept until the app closes.
 priv fn converted_folder(folder: str) -> str { "$folder/rehearsal" }
@@ -185,25 +182,24 @@ pub fn run_conversions(places: Places, picks: std.sync.Channel<Option<str>>, mai
             mail.send(.Failed(.FindConverter(picked)))
             continue
         }
-        let done = try convert(ffmpeg, picked, path, picks)
-        // It is not wanted any more, or the app closes.
-        if picks.len() > 0 || picks.is_closed() { continue }
-        mail.send(if done is .Ok(true) { .RecordingConverted { picked, path } } else { .Failed(.ConvertRecording(picked)) })
+        let folder_there = (try std.sys.Fs.make_dir_all(kept)) is .Ok(_)
+        let done = folder_there && finishes([
+            ffmpeg, "-nostdin", "-v", "error", "-y", "-i", picked.clone(), "-vn", "-ac", "1", "-ar", "${sound.HEARD_RATE}", "-c:a", "pcm_s16le", path.clone(),
+        ], picks)
+        if is_superseded(picks) { continue }
+        mail.send(if done { .RecordingConverted { picked, path } } else { .Failed(.ConvertRecording(picked)) })
     }
     // Most often there is none.
     let _ = (try std.sys.Fs.remove_tree(kept)).ok()
 }
 
-/// Whether it worked. Gives up when it is not wanted any more or the app closes.
-priv fn convert(ffmpeg: str, picked: str, path: str, picks: std.sync.Channel<Option<str>>) -> bool
-needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "")?
-    let command = std.sys.command(ffmpeg)
-    for word in ["-nostdin", "-v", "error", "-y", "-i", picked.clone(), "-vn", "-ac", "1", "-ar", "${sound.HEARD_RATE}", "-c:a", "pcm_s16le", path.clone()] {
-        std.sys.arg(mut command, word)
-    }
-    let child = std.sys.spawn_io(command, QUIET)?
-    while picks.len() == 0 && !picks.is_closed() {
+/// Whether what `queue` asked for last is not wanted any more, or the app closes.
+pub fn is_superseded<T>(queue: std.sync.Channel<T>) -> bool { queue.len() > 0 || queue.is_closed() }
+
+/// Runs a program to its end and says whether it worked. Ends it when `queue` has something new.
+pub fn finishes<T>(words: Vec<str>, queue: std.sync.Channel<T>) -> bool needs { std.sys.Process } {
+    let child = std.sys.spawn_io(std.sys.argv_command(words), QUIET) catch { std.sys.IoError { .. } => return false }
+    while !is_superseded(queue) {
         let exited = try child.wait_within(100_000_000)
         if exited is .Ok(.Some(exit)) {
             child.abort()

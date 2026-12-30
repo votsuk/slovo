@@ -1,14 +1,14 @@
 /// Uses the whole app like a volunteer, with mouse events and a recording in place of a microphone,
 /// and makes no sound. The window is drawn but not shown, so that nobody clicks into it meanwhile:
-/// `rehearsal first|second <recording> <folder for the pictures>`. `second` expects what `first`
-/// left behind. It works in the folder of the user's own app, so give it another HOME.
+/// `rehearsal first|second|update <recording> <folder for the pictures>`. `second` expects what
+/// `first` left behind, and `update` needs no recording. It works in the folder of the user's own app, so give it another HOME.
 namespace app.rehearsal
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, service.Engines, app.Bell, ui.WindowHost, desktop.Host.Memory } {
         let args = std.os.args()
         if args.len() != 3 { return 2 }
-        let script = Script { steps: if args[0] == "first" { first() } else { second() }, pictures: args[2].clone(), since_ns: std.sys.Clock.now() }
+        let script = Script { steps: match args[0] { "first" => first(), "second" => second(), _ => update() }, pictures: args[2].clone(), since_ns: std.sys.Clock.now() }
         // The dialog for choosing a file is the system's, so a click cannot reach into it.
         for _ in 0..2 { desktop.MemoryDesktopCtrl.push_open_reply(.Some([args[1].clone()])) }
         let status = drive(mut script)
@@ -74,6 +74,9 @@ priv fn second() -> Vec<Step> {
     .Click("Live, button"), .Click("English sound. On, switch"), .IsMuted, .Click("Start, button"), .HasEnded, .Picture("11-ended"), .Close,
     ]
 }
+
+/// The app closes by itself.
+priv fn update() -> Vec<Step> { [.Click("Restart to update, button")] }
 
 /// Loading takes a while, and so does a recording of a minute.
 priv const PATIENCE_NS: u64 = 150_000_000_000

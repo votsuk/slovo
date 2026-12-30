@@ -70,10 +70,11 @@ pub fn open_page(url: str) -> bool needs { desktop.Host, std.sys.Process } {
 }
 
 /// Without waiting: the program may itself become the browser.
-priv fn open_with_program(what: str) -> bool needs { std.sys.Process } {
-    let command = std.sys.command("xdg-open")
-    std.sys.arg(mut command, what)
-    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { detached: true, ..QUIET }) catch { std.sys.IoError { .. } => return false }
+priv fn open_with_program(what: str) -> bool needs { std.sys.Process } { leave_running(["xdg-open", what.clone()]) }
+
+/// Starts a program that may go on after this app has closed. False when that did not work.
+pub fn leave_running(words: Vec<str>) -> bool needs { std.sys.Process } {
+    let child = std.sys.spawn_io(std.sys.argv_command(words), std.sys.SpawnOptions { detached: true, ..QUIET }) catch { std.sys.IoError { .. } => return false }
     match child.detach() {
         .Ok(_) => true
         .Err(e) => {

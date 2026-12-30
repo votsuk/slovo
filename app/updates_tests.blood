@@ -27,3 +27,14 @@ test "what is no version is passed over" {
 test "the page of a version is that of its tag" {
     assert download_page(semver.Version.parse("0.0.1-dev.2")?).ends_with("/releases/tag/v0.0.1-dev.2")
 }
+
+test "the file for this app comes with its digest, and a version without one has to be installed by hand" {
+    let list = "[{\"tag_name\": \"v0.0.2\", \"id\": 1, \"assets\": [{\"name\": \"Slovo-0.0.2-mac-arm64.dmg\", \"digest\": \"sha256:ab\", \"size\": 5}, {\"name\": \"Slovo-0.0.2-linux-x64.AppImage\", \"digest\": null}]}, {\"tag_name\": \"v0.0.1\", \"assets\": []}]"
+    let (old, new) = (semver.Version.new(0, 0, 1), semver.Version.new(0, 0, 2))
+    assert offer(old, .Mac("/Applications/Slovo.app"), list)? == .Some(Offer { version: new.clone(), file: .Some(("Slovo-0.0.2-mac-arm64.dmg", "sha256:ab")) })
+    for installed in [Installed.Windows, .AppImage { file: "/a", arch: "x64" }, .AppImage { file: "/a", arch: "arm64" }, .Fixed] {
+        assert offer(old, installed, list)? == .Some(Offer { version: new.clone(), file: .None })
+    }
+    assert offer(new, .Windows, list)? == .None
+    assert (try offer(old, .Windows, "{\"message\": \"Not Found\"}")) is .Err(_)
+}

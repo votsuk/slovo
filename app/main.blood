@@ -29,7 +29,7 @@ needs {
     let folder = data_folder()
     let beside = std.path.parent_in(std.path.host_flavor(), std.sys.Process.self_path() ?? "") ?? ""
     // The app's own llama-server comes before any other.
-    let places = Places { folder: folder.clone(), path: "$beside/../Helpers${if std.os.target() is .Windows { ";" } else { ":" }}${std.sys.Env.var("PATH") ?? ""}" }
+    let places = Places { folder: folder.clone(), path: "$beside/../Helpers${if std.os.target() is .Windows { ";" } else { ":" }}${std.sys.Env.var("PATH") ?? ""}", installed: installed_at(beside) }
     let s = State.new(load_settings(folder))
     s.version = version_in(std.sys.Fs.read_text("$beside/../Resources/version") ?? "")
     r.set_fonts(fonts(font_folder("$beside/../Resources/fonts")))
@@ -45,6 +45,8 @@ needs {
     defer std.sync.Channel.release(move picks)
     let samples: std.sync.Channel<Option<Sample>> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move samples)
+    let wishes: std.sync.Channel<Wish> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move wishes)
     let window: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     let mail = Mail { inbox, window }
     let controls = service.Controls.new()
@@ -55,6 +57,7 @@ needs {
         let converter = fork { run_conversions(places, picks, mail) }
         // With a loudspeaker of its own, so that it can never close the one of a service.
         let sampler = fork { provide { service.Devices.Real } { run_samples(places, samples, mail) } }
+        let updater = fork { run_updates(places, wishes, mail) }
         let asks: Vec<Ask> = []
         let drawn_ms: u64 = 0
         let sight = Sight {}
@@ -98,7 +101,9 @@ needs {
                     .PickRecording => if std.os.target() is .Linux { let _ = errands.send(.PickRecording) } else if pick_recording() is .Some(answer) { asks.append_move(on(mut s, answer)) }
                     .ShowFolder { folder: name } => if !show_folder("$folder/services/$name") { asks.append_move(on(mut s, .Failed(.ShowFolder))) }
                     .ConvertRecording { picked } => { let _ = picks.send(picked.clone()) }
-                    .CheckForUpdate { current } => { let _ = errands.send(.CheckForUpdate(current.clone())) }
+                    .CheckForUpdate { current } => { let _ = wishes.send(.Find(current.clone())) }
+                    .StopUpdate => { let _ = wishes.send(.Stop) }
+                    .InstallUpdate => { let _ = wishes.send(.Install) }
                     .OpenDownload { version } => if !open_page(download_page(version)) { asks.append_move(on(mut s, .Failed(.OpenDownload))) }
                     .Focus { spot } => { sight.wanted = spot.id() }
                     .Quit => r.request_quit()
@@ -120,10 +125,12 @@ needs {
         std.sync.Channel.close(errands)
         std.sync.Channel.close(picks)
         std.sync.Channel.close(samples)
+        std.sync.Channel.close(wishes)
         host.join_ok()
         clerk.join_ok()
         converter.join_ok()
         sampler.join_ok()
+        updater.join_ok()
     }
     status
 }

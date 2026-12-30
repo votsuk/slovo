@@ -1,6 +1,6 @@
 # Slovo
 
-Turns a live Russian sermon into spoken English, on this computer, with no internet connection. It is written in Blood 0.0.26; the models run in native engines. `docs/design.md` explains how it works.
+Turns a live Russian sermon into spoken English, on this computer, with no internet connection. Only updates need one. It is written in Blood 0.0.26; the models run in native engines. `docs/design.md` explains how it works.
 
 There are two programs: **the app**, a window for the volunteer who runs the service, and the **sermon test**, which plays a recording at real speed and measures what listeners would have heard, and when.
 
@@ -101,7 +101,17 @@ The tag is the only place where the version is written. Run `blood test` before 
 
 A stable version must be signed, which needs a paid Apple Developer account. `app/bundle/README.md` says how to set that up. Until then stable tags fail, and dev versions are blocked by macOS until someone clicks Open Anyway. The Windows installer is never signed, so Windows warns about it too.
 
-The button beside the version in the app asks GitHub whether there is a newer one. That works only while the repository is public.
+## Updates
+
+Slovo asks GitHub for a newer version when it opens and once an hour, but never during a service. It downloads it, compares it with the checksum that GitHub has, and shows **Restart to update** at the bottom of the sidebar. Nothing about the services is sent, and without internet nothing happens. Dev versions hear of dev and stable versions, stable versions only of stable ones.
+
+This works on a Mac, on Windows and with the AppImage. A `.deb` or `.rpm` needs an administrator, so there the button is **Download**. It opens the page of the release, and so it does wherever the app may not replace itself.
+
+Two things must stay as they are, or older versions find no update: the repository is public, and the files keep the names that `.github/workflows/release.yml` gives them.
+
+After `tools/make-app.sh`, this lets an old version update itself to the newest release, also on Windows and Linux:
+
+    tools/test-update.sh
 
 ## Run the sermon test
 

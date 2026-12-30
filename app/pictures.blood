@@ -40,6 +40,8 @@ pub enum Scene {
     Checking
     UpToDate
     Newer
+    Fetching
+    Restart
     NoAnswer
 }
 
@@ -134,9 +136,11 @@ pub fn state(scene: Scene, said: [app.Line]) -> app.State {
             }
         }
         .Checking => send(mut s, .CheckForUpdate)
-        .UpToDate => send(mut s, .UpdateChecked(.Current))
-        .Newer => send(mut s, .UpdateChecked(.Newer(semver.Version.new(0, 0, 2))))
-        .NoAnswer => send(mut s, .UpdateChecked(.Unknown))
+        .UpToDate => send(mut s, .Update(.Current))
+        .Newer => send(mut s, .Update(.Newer(semver.Version.new(0, 0, 2))))
+        .Fetching => send(mut s, .Update(.Downloading(semver.Version.new(0, 0, 2))))
+        .Restart => send(mut s, .Update(.Ready(semver.Version.new(0, 0, 2))))
+        .NoAnswer => send(mut s, .Update(.Unknown))
         .First | .Ready | .Missing => {}
     }
     if scene is .Leaving { send(mut s, .CloseWindow) }

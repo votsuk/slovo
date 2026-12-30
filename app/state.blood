@@ -59,6 +59,7 @@ pub enum Failure {
     ConvertRecording { picked: str }
     PlaySample
     OpenDownload
+    InstallUpdate
 }
 
 pub enum Msg {
@@ -76,7 +77,9 @@ pub enum Msg {
     /// `path` is what can be played of the recording `picked`.
     RecordingConverted { picked: str, path: str }
     Failed { what: Failure }
-    UpdateChecked { update: Update }
+    Update { update: Update }
+    /// The new version is in place and opens.
+    UpdateInstalled
     // Clicks.
     Show { screen: Screen }
     Start
@@ -113,6 +116,7 @@ pub enum Msg {
     CheckForUpdate
     /// Shows the page of the newer version.
     Download
+    RestartToUpdate
 }
 
 /// What `main` must do. Folders are names inside `services/`.
@@ -139,8 +143,13 @@ pub enum Ask {
     ShowFolder { folder: str }
     /// Answered with `Msg.ServiceTrashed`.
     TrashService { folder: str }
-    /// Answered with `Msg.UpdateChecked`.
+    /// Answered with `Msg.Update` until nothing more is to come. Comes once an hour while nothing
+    /// runs, and when someone clicks.
     CheckForUpdate { current: semver.Version }
+    /// Give that up.
+    StopUpdate
+    /// Answered with `Msg.UpdateInstalled`.
+    InstallUpdate
     OpenDownload { version: semver.Version }
     /// Put the keyboard there, which also brings it into view.
     Focus { spot: Spot }
@@ -219,6 +228,8 @@ pub struct State {
     /// Of this app. `main` sets it; `.None` when it is not a release.
     pub version: Option<semver.Version> = .None
     pub update: Update = .Unasked
+    /// Someone clicked to look for a newer version. Otherwise nobody hears that there is none.
+    priv asked: bool = false
     pub screen: Screen = .Live
     /// The screen that the window showed last. `main` keeps it.
     pub drawn: Screen = .Live
@@ -240,7 +251,7 @@ pub struct State {
     priv now_ms: u64 = 0
     priv clock: Option<std.time.DateTime> = .None
     priv looked_ms: Option<u64> = .None
-    /// When services that are too old were last looked for.
+    /// When services that are too old and a newer version were last looked for.
     priv swept_ms: Option<u64> = .None
     /// The folders on their way to the Trash.
     priv going: Vec<str> = []
@@ -348,11 +359,17 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
                     s.report(failure(what))
                     return [.ListServices]
                 }
+                .InstallUpdate => {
+                    s.leaving = false
+                    if s.update is .Ready(version) { s.update = .Newer(version.clone()) }
+                }
                 _ => {}
             }
             s.report(failure(what))
         }
-        .UpdateChecked { update } => { s.update = update }
+        // It may have been on its way when a service stopped the download.
+        .Update { update } => if s.phase is .Ready || !(update is .Downloading(_)) { s.update = update }
+        .UpdateInstalled => return s.quit()
         .Show { screen } => {
             s.screen = screen
             s.opened = .None
@@ -466,13 +483,17 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
             }
         }
         .CheckForUpdate => {
-            if s.version is .Some(current) && s.update != .Checking {
-                s.update = .Checking
-                return [.CheckForUpdate(current.clone())]
-            }
+            s.asked = true
+            return s.look_for_update()
         }
         .Download => {
             if s.update is .Newer(version) { return [.OpenDownload(version.clone())] }
+        }
+        .RestartToUpdate => {
+            if s.can_restart() {
+                s.leaving = true
+                return [.InstallUpdate]
+            }
         }
         term => return s.edit_terms(move term)
     }
@@ -497,7 +518,18 @@ priv fn State.tick(mut s: State, now_ms: u64, clock: std.time.DateTime) -> Vec<A
     s.looked_ms = .Some(s.now_ms)
     if s.swept_ms is .Some(at) && s.now_ms - at < SWEEP_EVERY_MS { return [.LookAround] }
     s.swept_ms = .Some(s.now_ms)
-    [.LookAround, .ListServices]
+    s.asked = false
+    let asks: Vec<Ask> = [.LookAround, .ListServices]
+    asks.append_move(s.look_for_update())
+    asks
+}
+
+/// Nothing when it is being looked for already, or was found and waits.
+priv fn State.look_for_update(mut s: State) -> Vec<Ask> {
+    let .Some(current) = s.version else { return [] }
+    if s.update is .Checking | .Downloading(_) | .Ready(_) { return [] }
+    s.update = .Checking
+    [.CheckForUpdate(current.clone())]
 }
 
 /// Sends away what is older than services are kept.
@@ -653,7 +685,15 @@ priv fn State.start(mut s: State) -> Vec<Ask> {
         .Recording(s.recording.clone())
     }
     let output_id: Option<str> = if s.settings.output is .Some(o) { .Some(o.id.clone()) } else { .None }
-    [.Start(Start { folder: s.running.clone(), source, output_id, glossary: s.settings.terms.clone(), voice: s.voice(), muted: s.muted })]
+    let asks: Vec<Ask> = []
+    if s.update is .Checking | .Downloading(_) {
+        asks.push(.StopUpdate)
+        s.update = .Unasked
+        // Again right after the service.
+        s.swept_ms = .None
+    }
+    asks.push(.Start(Start { folder: s.running.clone(), source, output_id, glossary: s.settings.terms.clone(), voice: s.voice(), muted: s.muted }))
+    asks
 }
 
 priv fn State.stop(mut s: State) -> Vec<Ask> {
@@ -784,6 +824,7 @@ priv fn failure(what: Failure) -> Problem {
         .ConvertRecording { .. } => ("No sound could be read from this recording.", "Choose another file.")
         .PlaySample => ("This voice could not be played.", "Check in Audio what the English plays through, then choose the voice again.")
         .OpenDownload => ("The download page could not be opened.", "Try again.")
+        .InstallUpdate => ("The new version could not be installed.", "Click Download and install it by hand.")
     }
     Problem { origin: .App, what: happened, advice }
 }

@@ -1,5 +1,5 @@
-/// Which version this is, and whether a newer one can be downloaded. The app asks GitHub only when
-/// someone clicks, and never on its own.
+/// Which version this is, and how a newer one takes its place: found on GitHub, downloaded while
+/// nobody needs the app, and put in place when someone clicks. Nothing about a service is sent.
 namespace app
 
 priv const REPOSITORY: str = "votsuk/slovo"
@@ -7,18 +7,63 @@ priv const REPOSITORY: str = "votsuk/slovo"
 /// What is known about a newer version.
 @derive(Eq, Show)
 pub enum Update {
-    /// Nobody asked yet.
+    /// Nobody looked yet.
     Unasked
     Checking
     /// There is none.
     Current
+    /// There is one that has to be installed by hand.
     Newer { version: semver.Version }
+    Downloading { version: semver.Version }
+    /// Restarting is enough to have it.
+    Ready { version: semver.Version }
     /// GitHub could not be asked.
     Unknown
 }
 
+/// How this app came onto the computer, which decides how a newer one can replace it.
+@derive(Eq, Show)
+pub enum Installed {
+    Mac { app: str }
+    /// By the installer, which also replaces it.
+    Windows
+    AppImage { file: str, arch: str }
+    /// In another way, such as a Linux package, so the app cannot replace itself.
+    Fixed
+}
+
+/// `beside` is the folder of the program.
+pub fn installed_at(beside: str) -> Installed needs { std.sys.Fs, std.sys.Env } {
+    match std.os.target() {
+        .MacOs => if beside.ends_with(".app/Contents/MacOS") { .Mac(std.path.parent(std.path.parent(beside) ?? "") ?? "") } else { .Fixed }
+        .Windows => if std.sys.Fs.exists("$beside/../unins000.exe") ?? false { .Windows } else { .Fixed }
+        _ => {
+            // Both are inherited, so another AppImage may have started this app.
+            let (.Some(file), .Some(inside)) = (std.sys.Env.var("APPIMAGE"), std.sys.Env.var("APPDIR")) else { return .Fixed }
+            if inside.is_empty() || !beside.starts_with(inside) { return .Fixed }
+            .AppImage { file: file.clone(), arch: if std.os.host_arch() is .Some(.Aarch64) { "arm64" } else { "x64" } }
+        }
+    }
+}
+
 @derive(std.Json)
-priv struct Release { tag_name: str }
+priv struct Release {
+    tag_name: str
+    assets: Vec<Asset>
+}
+
+@derive(std.Json)
+priv struct Asset {
+    name: str
+    digest: Option<str>
+}
+
+/// A newer version, with the name and the digest, "sha256:…", of the file for this app.
+@derive(Eq, Show)
+pub struct Offer {
+    pub version: semver.Version
+    pub file: Option<(str, str)>
+}
 
 /// The version in the file that a release has inside, taken from its tag. `.None` while the app is
 /// being written.
@@ -38,20 +83,161 @@ pub fn newer(current: semver.Version, tags: [str]) -> Option<semver.Version> {
     if newest.eq_precedence(current) { .None } else { .Some(newest) }
 }
 
-/// Asks GitHub, which takes 5 seconds at most.
-pub fn check_for_update(current: semver.Version) -> Update needs { std.sys.Process } {
-    let command = std.sys.command(if std.os.target() is .MacOs { "/usr/bin/curl" } else { "curl" })
-    // "-q" has to be the first. The newest release alone would leave out the dev versions.
-    for word in ["-q", "-sSfL", "--proto", "=https", "--max-time", "5", "--max-filesize", "2000000", "-A", "Slovo", "https://api.github.com/repos/$REPOSITORY/releases?per_page=100"] {
-        std.sys.arg(mut command, word)
+/// What GitHub's list of `releases` has for this app.
+pub fn offer(current: semver.Version, installed: Installed, releases: str) -> Option<Offer> fails { std.json.Bad } {
+    let all = std.json.decode<Vec<Release>>(releases)?
+    let .Some(version) = newer(current, [r.tag_name.clone() for r in all]) else { return .None }
+    let ending = match installed {
+        .Mac { .. } => "mac-arm64.dmg"
+        .Windows => "windows-x64.exe"
+        .AppImage { arch, .. } => "linux-$arch.AppImage"
+        .Fixed => return .Some(Offer { version, file: .None })
     }
-    try {
-        let releases = std.json.decode<Vec<Release>>(std.sys.Process.run(command)?.stdout)?
-        if newer(current, [r.tag_name.clone() for r in releases]) is .Some(version) { .Newer(version.clone()) } else { .Current }
-    } catch {
-        std.sys.IoError { .. } | std.sys.Nonzero { .. } | std.json.Bad { .. } => .Unknown
+    let name = "Slovo-$version-$ending"
+    for r in all {
+        if r.tag_name != "v$version" { continue }
+        for a in r.assets {
+            if a.name == name && a.digest is .Some(digest) { return .Some(Offer { version, file: .Some((name, digest.clone())) }) }
+        }
     }
+    .Some(Offer { version, file: .None })
 }
 
 /// The page that offers `version` to a browser.
 pub fn download_page(version: semver.Version) -> str { "https://github.com/$REPOSITORY/releases/tag/v$version" }
+
+pub enum Wish {
+    /// Answered with `Msg.Update`, once for each stage.
+    Find { current: semver.Version }
+    /// Put what is `Ready` in place and open it. Answered with `Msg.UpdateInstalled`.
+    Install
+    /// Give up finding.
+    Stop
+}
+
+/// Fulfills one wish after the other, until `wishes` is closed. The next one ends a download.
+pub fn run_updates(places: Places, wishes: std.sync.Channel<Wish>, mail: Mail) needs { std.sys.Fs, std.sys.Process, Bell } {
+    let folder = "${places.folder}/update"
+    while (try wishes.recv()).ok() is .Some(wish) {
+        match wish {
+            .Find { current } => {
+                let update = find_update(folder, places.installed, current, wishes, mail)
+                if !is_superseded(wishes) { mail.send(.Update(update)) }
+            }
+            .Install => mail.send(if install(folder, places.installed) { .UpdateInstalled } else { .Failed(.InstallUpdate) })
+            .Stop => {}
+        }
+    }
+}
+
+priv fn find_update(folder: str, installed: Installed, current: semver.Version, wishes: std.sync.Channel<Wish>, mail: Mail) -> Update
+needs { std.sys.Fs, std.sys.Process, Bell } {
+    // The newest release alone would leave out the dev versions.
+    let list = "$folder/releases.json"
+    if !fetch("https://api.github.com/repos/$REPOSITORY/releases?per_page=100", folder, list, wishes) { return .Unknown }
+    let found = try { offer(current, installed, std.sys.Fs.read_text(list)?)? } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => return .Unknown
+    }
+    let .Some(Offer { version, file }) = found else {
+        // Also the version before this one.
+        let _ = (try std.sys.Fs.remove_tree(folder)).ok()
+        return .Current
+    }
+    let .Some((name, digest)) = file else { return .Newer(version) }
+    if !can_replace(installed) { return .Newer(version) }
+    let path = package(folder, installed)
+    if !is_intact(path, digest) {
+        mail.send(.Update(.Downloading(version.clone())))
+        let _ = (try std.sys.Fs.remove_tree(folder)).ok()
+        if !fetch("https://github.com/$REPOSITORY/releases/download/v$version/$name", folder, path, wishes) || !is_intact(path, digest) { return .Newer(version) }
+    }
+    if unpack(folder, installed) { .Ready(version) } else { .Newer(version) }
+}
+
+/// Where the download is kept, also when the app closes before anybody restarts it.
+priv fn package(folder: str, installed: Installed) -> str {
+    match installed {
+        .Mac { .. } => "$folder/new.dmg"
+        .Windows => "$folder/new.exe"
+        .AppImage { .. } | .Fixed => "$folder/new.AppImage"
+    }
+}
+
+/// Downloads `url` to `path` in `folder`. False when that did not work or is not wanted any more.
+priv fn fetch(url: str, folder: str, path: str, wishes: std.sync.Channel<Wish>) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if (try std.sys.Fs.make_dir_all(folder)) is .Err(_) { return false }
+    // "-q" has to be the first. It gives up when almost nothing comes for a while.
+    finishes([
+        if std.os.target() is .MacOs { "/usr/bin/curl" } else { "curl" }, "-q", "-sSfL", "--proto", "=https", "--connect-timeout", "5",
+        "--speed-limit", "1000", "--speed-time", "20", "--max-filesize", "500000000", "-A", "Slovo", "-o", path.clone(), url.clone(),
+    ], wishes)
+}
+
+priv fn is_intact(path: str, digest: str) -> bool needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return false }
+    "sha256:${std.enc.hex_str(std.crypto.sha256(bytes))}" == digest
+}
+
+/// Not when the app is on its DMG, or belongs to somebody else.
+priv fn can_replace(installed: Installed) -> bool needs { std.sys.Process } {
+    match installed {
+        .Mac { app: path } | .AppImage { file: path, .. } => works(["test", "-w", path.clone(), "-a", "-w", std.path.parent(path) ?? "/"])
+        .Windows => true
+        .Fixed => false
+    }
+}
+
+/// Prepares everything that takes a while, so that the restart does not. False when it did not work.
+priv fn unpack(folder: str, installed: Installed) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let path = package(folder, installed)
+    match installed {
+        .Mac { .. } => {
+            let (image, app) = ("$folder/image", "$folder/new.app")
+            // It is still open if this app was ended in the middle of the copying.
+            let _ = works(["/usr/bin/hdiutil", "detach", "-quiet", "-force", image.clone()])
+            for old in [app.clone(), "$folder/old.app"] { let _ = (try std.sys.Fs.remove_tree(old)).ok() }
+            let copied = works(["/usr/bin/hdiutil", "attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint", image.clone(), path])
+                && works(["/usr/bin/ditto", "$image/Slovo.app", app.clone()])
+            let _ = works(["/usr/bin/hdiutil", "detach", "-quiet", "-force", image])
+            copied && works(["/usr/bin/codesign", "--verify", "--deep", "--strict", app])
+        }
+        .AppImage { .. } => works(["chmod", "+x", path])
+        .Windows => true
+        .Fixed => false
+    }
+}
+
+/// Puts the new version in place of this one, which goes on running until its window closes, and
+/// opens it. False when this one is still in place.
+priv fn install(folder: str, installed: Installed) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let path = package(folder, installed)
+    match installed {
+        .Mac { app } => {
+            let old = "$folder/old.app"
+            if !moves(app, old) { return false }
+            if !moves("$folder/new.app", app) {
+                let _ = moves(old, app)
+                return false
+            }
+            // "-n" because this one is still open.
+            let _ = works(["/usr/bin/open", "-n", app.clone()])
+            true
+        }
+        .AppImage { file, .. } => {
+            if !moves(path, file) { return false }
+            let _ = leave_running([file.clone()])
+            true
+        }
+        // The installer opens the new version; see installer.iss.
+        .Windows => leave_running([path, "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/update=yes"])
+        .Fixed => false
+    }
+}
+
+priv fn moves(from: str, to: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.rename(from, to)) is .Ok(_) }
+
+/// Runs a program that takes a moment.
+priv fn works(words: Vec<str>) -> bool needs { std.sys.Process } {
+    let done: Option<std.sys.Output> = try std.sys.Process.run(std.sys.argv_command(words))
+    done.is_some()
+}

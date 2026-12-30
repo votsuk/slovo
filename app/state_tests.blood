@@ -26,6 +26,8 @@ priv fn said(asks: [Ask]) -> str {
         .ShowFolder { folder } => "show $folder"
         .TrashService { folder } => "trash $folder"
         .CheckForUpdate { current } => "check $current"
+        .StopUpdate => "stop looking"
+        .InstallUpdate => "install"
         .OpenDownload { version } => "download $version"
         .Focus { spot } => "$spot"
         .Quit => "quit"
@@ -36,7 +38,8 @@ priv fn said(asks: [Ask]) -> str {
 priv fn ready() -> State fails { std.Malformed } {
     let s = State.new(Loaded { settings: Settings {}, kept_as: "" })
     s.version = .Some(semver.Version.new(0, 0, 1))
-    assert said(on(mut s, .Tick { now_ms: 1000, clock: sunday()? })) == "look, list"
+    assert said(on(mut s, .Tick { now_ms: 1000, clock: sunday()? })) == "look, list, check 0.0.1"
+    let _ = on(mut s, .Update(.Current))
     let _ = on(mut s, .Devices { inputs: [device("mixer", 4, false), device("laptop", 1, true)], outputs: [device("phones", 2, true)] })
     let _ = on(mut s, .ModelsFound(found()))
     s
@@ -488,18 +491,60 @@ test "all history is cleared after asking, and what cannot be moved stays" {
     assert folders(s) == [all[1].clone()]
 }
 
-test "a newer version is looked for only when asked, one time at a time" {
+test "a newer version is looked for by itself, in silence, and aloud when someone asks" {
     let s = ready()?
+    let _ = on(mut s, .Update(.Unknown))
+    assert s.update_text() == ""
+    s = ready()?
     assert s.version_text() == "v0.0.1" && s.update_text() == "" && said(on(mut s, .Download)) == ""
     assert said(on(mut s, .CheckForUpdate)) == "check 0.0.1" && said(on(mut s, .CheckForUpdate)) == ""
-    let _ = on(mut s, .UpdateChecked(.Unknown))
+    let _ = on(mut s, .Update(.Unknown))
     assert s.update_text() == "Update check failed" && said(on(mut s, .CheckForUpdate)) == "check 0.0.1"
-    let _ = on(mut s, .UpdateChecked(.Newer(semver.Version.new(0, 0, 2))))
+    let _ = on(mut s, .Update(.Newer(semver.Version.new(0, 0, 2))))
     assert said(on(mut s, .Download)) == "download 0.0.2"
+    // The click joins the look that is under way.
+    s = ready()?
+    assert said(at(mut s, 3_603_000)?) == "look, list, check 0.0.1" && s.update_text() == ""
+    assert said(on(mut s, .CheckForUpdate)) == "" && s.update_text() == "Checking for updates…"
     // While it is being written the app is no version, so nothing is newer.
     s.version = .None
     s.update = .Unasked
     assert s.version_text() == "Development build" && said(on(mut s, .CheckForUpdate)) == ""
+}
+
+test "an update that is ready waits for the end of the service, then one click restarts" {
+    let v = semver.Version.new(0, 0, 2)
+    let s = ready()?
+    assert said(on(mut s, .RestartToUpdate)) == ""
+    let _ = on(mut s, .Update(.Downloading(v.clone())))
+    assert s.update_text() == "Downloading 0.0.2…" && said(on(mut s, .CheckForUpdate)) == ""
+    let _ = on(mut s, .Update(.Ready(v)))
+    assert s.can_restart() && said(at(mut s, 3_603_000)?) == "look, list" && said(on(mut s, .Start)) == "start"
+    assert !s.can_restart() && s.update_text() == "0.0.2 is ready" && said(on(mut s, .RestartToUpdate)) == ""
+    let _ = on(mut s, .Stop)
+    let _ = event(mut s, .Stopped(""))
+    assert said(on(mut s, .RestartToUpdate)) == "install" && said(on(mut s, .RestartToUpdate)) == "" && !s.can_start()
+    assert said(on(mut s, .UpdateInstalled)) == "quit"
+}
+
+test "a service ends a download, which begins again after it" {
+    let v = semver.Version.new(0, 0, 2)
+    let s = ready()?
+    let _ = on(mut s, .Update(.Downloading(v.clone())))
+    assert said(on(mut s, .Start)) == "stop looking, start" && s.update_text() == ""
+    // Sent just before it heard of that.
+    let _ = on(mut s, .Update(.Downloading(v.clone())))
+    assert s.update_text() == ""
+    let _ = event(mut s, .Stopped(""))
+    assert said(at(mut s, 20_000)?) == "look, list, check 0.0.1"
+}
+
+test "an update that cannot be installed leaves the app as it was, with the download page" {
+    let s = ready()?
+    let _ = on(mut s, .Update(.Ready(semver.Version.new(0, 0, 2))))
+    let _ = on(mut s, .RestartToUpdate)
+    let _ = on(mut s, .Failed(.InstallUpdate))
+    assert s.can_start() && s.strips()[0].what.contains("could not be installed") && said(on(mut s, .Download)) == "download 0.0.2"
 }
 
 test "services that are too old go by themselves, but neither renamed nor stuck ones" {
@@ -521,7 +566,7 @@ test "services that are too old go by themselves, but neither renamed nor stuck 
     }
     // Looked for once an hour, as an app may stay open for weeks.
     s = ready()?
-    assert said(at(mut s, 3_600_000)?) == "look" && said(at(mut s, 3_603_000)?) == "look, list"
+    assert said(at(mut s, 3_600_000)?) == "look" && said(at(mut s, 3_603_000)?) == "look, list, check 0.0.1"
 }
 
 test "with retention off a service goes when it ends, also when the window closes" {
@@ -581,8 +626,9 @@ priv fn any_msg(mut t: std.Tape, s: State, now_ms: u64, clock: std.time.DateTime
         44 => .Failed(.TrashService(folder))
         45 => .ToggleMenu(.Retention)
         46 | 47 => .CheckForUpdate
-        48 => .UpdateChecked(if t.bool() { .Current } else { .Unknown })
+        48 => .Update(if t.bool() { .Current } else { .Ready(semver.Version.new(0, 0, 2)) })
         49 => .Download
+        50 => .RestartToUpdate
         _ => .Tick { now_ms: now_ms + t.pick(5000), clock }
     }
 }
@@ -630,7 +676,7 @@ test "no order of clicks and events reaches an impossible state" (seed: u64, mut
                     assert !running
                     quit = true
                 }
-                .PickRecording | .LookAround => { assert !running }
+                .InstallUpdate | .PickRecording | .LookAround => { assert !running }
                 .Sample { voice, .. } => { assert !running && voice != "Nobody" }
                 .TrashService { folder } | .ReadService { folder } => { assert (!running || folder != s.running) && folder != "none" }
                 .Save => {

@@ -37,7 +37,16 @@ Source: "{#App}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Slovo"; Filename: "{app}\bin\Slovo.exe"
-Name: "{autodesktop}\Slovo"; Filename: "{app}\bin\Slovo.exe"
+; Not again after someone deleted it.
+Name: "{autodesktop}\Slovo"; Filename: "{app}\bin\Slovo.exe"; Check: not IsUpdate
 
 [Run]
 Filename: "{app}\bin\Slovo.exe"; Description: "Open Slovo"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\bin\Slovo.exe"; Flags: nowait; Check: IsUpdate
+
+[Code]
+{ Slovo itself started this, closed, and should open again. See app/updates.blood. }
+function IsUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:update|no}') = 'yes';
+end;
