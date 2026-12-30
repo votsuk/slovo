@@ -1,4 +1,4 @@
-/// English speech from Kokoro: an `audiocpp_server` child process and its HTTP calls.
+/// English speech from every model but Phonon: an `audiocpp_server` child process and its HTTP calls.
 Package {
     name: "narrate"
     deps: [Dep { name: "helper", caps: [.Net, .Process, .Clock] }]

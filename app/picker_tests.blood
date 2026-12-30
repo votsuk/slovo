@@ -93,12 +93,30 @@ test "each speech model has its own voices and keeps the one that was chosen" {
     assert s.voice() == BUILT_IN_VOICE && on(mut s, .UseVoice("bf_emma")).is_empty()
 }
 
+test "every speech model has a first voice of its own, and every voice a name" {
+    for m in service.models() {
+        if m.job != .Speech { continue }
+        let voices = other_voices(m.id)
+        assert voices.is_empty() == (m.id == service.PHONON) && (voices.is_empty() || voices.contains(first_voice(m.id)))
+        for voice in voices { assert voice_name(voice) != voice || m.id == service.MAGPIE }
+    }
+    assert voice_label("M1") == "Alex" && introduction("chatterbox") == "Hi, this is my voice."
+}
+
+test "a model that is too large or too slow says so" {
+    let s = with([])
+    assert s.caution(service.PHONON).is_empty() && s.caution(service.SUPERTONIC).is_empty() && s.caution(service.MING).contains("Too slow")
+    assert !s.caution(service.DRAMA).contains("this computer")
+    s.memory = 17_179_869_184
+    assert s.caution(service.DRAMA).contains("28 GB") && s.caution(service.DRAMA).contains("this computer has 16 GB")
+}
+
 test "what cannot run here is not offered, and settings that name it fall back" {
     let s = with([service.GIGAAM, service.HY_7B, service.PHONON, service.KOKORO])
     s.settings.speech = service.KOKORO
     s.settings.translation = "gone.gguf"
     let _ = on(mut s, .ModelsFound(Models { installed: [service.PHONON, service.KOKORO], unfit: [service.KOKORO] }))
-    assert s.offers(.Speech).len() == 1 && s.chosen(.Speech) == service.PHONON && s.chosen(.Translation) == service.HY_7B
+    assert !s.offers(.Speech).any({ o => o.model.id == service.KOKORO }) && s.chosen(.Speech) == service.PHONON && s.chosen(.Translation) == service.HY_7B
 }
 
 priv fn side_names(s: State) -> str { std.text.join([o.model.name.clone() for o in s.compared(.Translation)], ", ") }

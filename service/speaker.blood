@@ -1,5 +1,5 @@
-/// The English voice of whichever model was chosen: Phonon works inside this process, and Kokoro in
-/// a server of its own.
+/// The English voice of whichever model was chosen: Phonon works inside this process, and the others
+/// in a server of their own.
 namespace service
 
 /// Must be given to `Speaker.close`.
@@ -7,14 +7,14 @@ pub linear struct Speaker {
     priv engine: Engine
     priv installed: Installation
     priv voice: str
-    /// How often Kokoro broke and was started again.
+    /// How often the server broke and was started again.
     pub restarts: u64
 }
 
 priv linear enum Engine {
     Phonon { speaker: voice.Speaker }
-    Kokoro { narrator: narrate.Narrator }
-    /// Kokoro, until the next phrase starts it again.
+    Server { narrator: narrate.Narrator }
+    /// The server, until the next phrase starts it again.
     Broken
 }
 
@@ -23,11 +23,11 @@ priv const FIRST_SPEECH_PORT: u16 = 8431
 
 pub fn Speaker.open(installed: Installation, voice_name: str) -> Speaker
 needs { voice.Native, std.sys.Net, std.sys.Process, std.sys.Clock } fails { voice.Error } {
-    let engine: Engine = if installed.speech == KOKORO { .Kokoro(start_kokoro(installed, voice_name)?) } else { .Phonon(voice.Speaker.open(installed.phonon(), voice_name)?) }
+    let engine: Engine = if engine_of(installed.speech).is_some() { .Server(start_server(installed, voice_name)?) } else { .Phonon(voice.Speaker.open(installed.phonon(), voice_name)?) }
     Speaker { engine, installed: installed.clone(), voice: voice_name.clone(), restarts: 0 }
 }
 
-/// `text` as 24 kHz mono. When Kokoro breaks on it, it is started again and asked once more.
+/// `text` as 24 kHz mono. When the server breaks on it, it is started again and asked once more.
 pub fn Speaker.speak(mut s: Speaker, text: str) -> Vec<f32>
 needs { voice.Native, std.sys.Net, std.sys.Process, std.sys.Clock } fails { voice.Error } {
     match move std.mem.replace(mut s.engine, .Broken) {
@@ -36,20 +36,20 @@ needs { voice.Native, std.sys.Net, std.sys.Process, std.sys.Clock } fails { voic
             s.put(.Phonon(phonon))
             return said?
         }
-        .Kokoro(kokoro) => {
-            let said = try say(mut kokoro, text)
+        .Server(narrator) => {
+            let said = try say(mut narrator, text)
             if said is .Ok(samples) {
-                s.put(.Kokoro(kokoro))
+                s.put(.Server(narrator))
                 return samples.clone()
             }
-            kokoro.stop()
+            narrator.stop()
         }
         .Broken => {}
     }
     s.restarts += 1
-    let kokoro = start_kokoro(s.installed, s.voice)?
-    let said = try say(mut kokoro, text)
-    if said is .Ok(_) { s.put(.Kokoro(kokoro)) } else { kokoro.stop() }
+    let narrator = start_server(s.installed, s.voice)?
+    let said = try say(mut narrator, text)
+    if said is .Ok(_) { s.put(.Server(narrator)) } else { narrator.stop() }
     said?
 }
 
@@ -67,26 +67,36 @@ priv fn Speaker.put(mut s: Speaker, move engine: Engine) needs { voice.Native, s
 priv fn Engine.close(move engine: Engine) needs { voice.Native, std.sys.Process } {
     match move engine {
         .Phonon(speaker) => speaker.close()
-        .Kokoro(narrator) => narrator.stop()
+        .Server(narrator) => narrator.stop()
         .Broken => {}
     }
 }
 
-/// Kokoro leaves almost half a second of silence before each phrase and after it.
-priv fn say(mut kokoro: narrate.Narrator, text: str) -> Vec<f32> needs { std.sys.Net, std.sys.Clock } fails { voice.Error } {
-    voice.without_silence(try { kokoro.speak(text)? } catch { e => fail in_words(e) })
+/// Kokoro leaves almost half a second of silence before each phrase and after it, and others some.
+priv fn say(mut narrator: narrate.Narrator, text: str) -> Vec<f32> needs { std.sys.Net, std.sys.Clock } fails { voice.Error } {
+    let said: Vec<f32> = []
+    for piece in narrator.pieces(text) { said.append_move(voice.without_silence(try { narrator.speak(piece)? } catch { e => fail in_words(e) })) }
+    said
 }
 
 /// Uses the first port that is free.
-priv fn start_kokoro(installed: Installation, voice_name: str) -> narrate.Narrator
+priv fn start_server(installed: Installation, voice_name: str) -> narrate.Narrator
 needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { voice.Error } {
+    let (.Some(m), .Some(engine)) = (model(installed.speech), engine_of(installed.speech)) else { fail voice.Error { reason: "${installed.speech} is not known" } }
     for port in FIRST_SPEECH_PORT..FIRST_SPEECH_PORT + PORTS {
-        match move try narrate.Narrator.start(installed.narrator, "${installed.models}/$KOKORO", voice_name, port) {
+        match move try narrate.Narrator.start(installed.narrator, engine, "${installed.models}/${m.files[0].path}", named(engine, installed, voice_name), port) {
             .Ok(n) => return n
             .Err(e) => { if !(e is .PortBusy { .. }) { fail in_words(e) } }
         }
     }
     fail voice.Error { reason: "other programs use every port from $FIRST_SPEECH_PORT to ${FIRST_SPEECH_PORT + PORTS - 1}" }
+}
+
+/// What every recording in `Installation.recordings` says.
+priv const RECORDED: str = "Good morning, and welcome. It is good to see so many of you here today. Before we begin, let us take a moment to be quiet."
+
+priv fn named(engine: narrate.Engine, installed: Installation, voice_name: str) -> narrate.Voice {
+    if engine.speaks_like_a_recording() { narrate.Voice { name: installed.recording(voice_name), words: RECORDED } } else { narrate.Voice { name: voice_name.clone() } }
 }
 
 priv fn in_words(e: narrate.Error) -> voice.Error {

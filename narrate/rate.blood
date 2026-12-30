@@ -1,0 +1,50 @@
+/// Other sample rates, brought to the one that the rest of the app works with.
+namespace narrate
+
+/// The rate of every sample this package returns, in Hz.
+priv const RATE: u64 = 24_000
+/// How many waves of the highest kept tone each sample is made of, on either side.
+priv const REACH: u64 = 16
+
+/// `samples` of `from` Hz as `RATE`, without the tones that no longer fit.
+fn resampled(samples: [f32], from: u64) -> Vec<f32> {
+    if from == RATE || samples.is_empty() { return samples.to_vec() }
+    let shared = shared_factor(from, RATE)
+    // The places between two samples repeat after this many steps.
+    let (phases, step) = (RATE / shared, from / shared)
+    let cutoff = 0.95 * std.f64.min(1.0, RATE.to_f64() / from.to_f64())
+    let half = std.f64.ceil(REACH.to_f64() / cutoff).to_u64()
+    let weights: Vec<f32> = Vec.with_capacity(phases * 2 * half)
+    for phase in 0..phases {
+        let row: Vec<f64> = []
+        let sum: f64 = 0.0
+        for k in 0..2 * half {
+            // From the wanted place to this sample.
+            let x = k.to_f64() - (half - 1).to_f64() - phase.to_f64() / phases.to_f64()
+            let w = sinc(x * cutoff) * (0.5 + 0.5 * std.f64.cos(PI * x / half.to_f64()))
+            row.push(w)
+            sum += w
+        }
+        for w in row { weights.push((w / sum).to_f32()) }
+    }
+    let count = samples.len() * RATE / from
+    let out: Vec<f32> = Vec.with_capacity(count)
+    for i in 0..count {
+        let at = i * step / phases
+        let row = i * step % phases * 2 * half
+        let sum: f32 = 0.0
+        for k in 0..2 * half {
+            let j = at + k + 1
+            if j >= half && j - half < samples.len() { sum += samples[j - half] * weights[row + k] }
+        }
+        out.push(sum)
+    }
+    out
+}
+
+priv const PI: f64 = 3.141592653589793
+
+priv fn sinc(x: f64) -> f64 { if std.f64.abs(x) < 1.0e-9 { 1.0 } else { std.f64.sin(PI * x) / (PI * x) } }
+
+/// The largest number that divides both.
+priv fn shared_factor(a: u64, b: u64) -> u64 { if b == 0 { a } else { shared_factor(b, a % b) } }

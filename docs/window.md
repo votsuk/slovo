@@ -39,7 +39,7 @@ Names and meaning are fixed. `needs`, `fails`, `mut` and `move` may be added as 
 ### service
 
     pub enum Source { Device { id: str, channel: u64 }, Recording { path: str } }
-    pub struct Installation { models: str, server: str, narrator: str, translation: str, speech: str }  // where the files are and which are chosen: find(), missing(voice), voices(), sample(voice, text)
+    pub struct Installation { models: str, server: str, narrator: str, recordings: str, translation: str, speech: str }  // where the files are and which are chosen: find(), missing(voice), voices(), sample(voice, text)
     pub struct Setup { installed: Installation, source, output_id: Option<str>, results_folder: str, glossary: Vec<core.Term>, voice: str }
     pub enum Event {
         Loading { what: str }

@@ -252,6 +252,8 @@ priv enum Button {
 pub struct State {
     /// Of this app. `main` sets it; `.None` when it is not a release.
     pub version: Option<semver.Version> = .None
+    /// Of this computer, in bytes; 0 when it is not known. `main` sets it.
+    pub memory: u64 = 0
     pub update: Update = .Unasked
     /// Someone clicked to look for a newer version. Otherwise nobody hears that there is none.
     priv asked: bool = false
@@ -493,14 +495,11 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
             if s.can_open(.Voice) && s.voices().contains(voice) {
                 // Nobody hears a service without an output, but whoever chooses a voice wants to.
                 let output_id = if s.settings.output is .Some(o) { o.id.clone() } else { "" }
-                let asks: Vec<Ask> = [.Sample { speech: s.chosen(.Speech), voice: voice.clone(), output_id }]
-                if s.chosen(.Speech) == service.KOKORO {
-                    if voice != s.settings.kokoro_voice { asks.push(.Save) }
-                    s.settings.kokoro_voice = voice
-                } else {
-                    if voice != s.settings.voice { asks.push(.Save) }
-                    s.settings.voice = voice
-                }
+                let model = s.chosen(.Speech)
+                let asks: Vec<Ask> = [.Sample { speech: model.clone(), voice: voice.clone(), output_id }]
+                let was = s.settings.clone()
+                if other_voices(model).is_empty() { s.settings.voice = voice } else { s.settings.other_voices.insert(model, voice) }
+                if s.settings != was { asks.push(.Save) }
                 return asks
             }
         }

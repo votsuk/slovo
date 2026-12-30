@@ -1,0 +1,29 @@
+namespace narrate
+
+test "numbers become the words that a reader says" {
+    for (written, said) in [
+        ("1 John 4:8 and John 3:16-18.", "First John four, eight and John three, sixteen to eighteen."),
+        ("Psalm 119:105–112", "Psalm one hundred nineteen, one hundred five to one hundred twelve"),
+        ("In chapter 1 John writes", "In chapter one John writes"),
+        ("About 3,000 people, 12 of them", "About three thousand people, twelve of them"),
+        ("In 1988, 1905, 1900, 2000, 2008 and 2026", "In nineteen eighty-eight, nineteen oh five, nineteen hundred, two thousand, two thousand eight and twenty twenty-six"),
+        ("the 1990s, the 21st, the 12th and the 30th", "the nineteen nineties, the twenty-first, the twelfth and the thirtieth"),
+        ("$2,500, $1 and $3.50 or $1.5 million", "two thousand five hundred dollars, one dollar and three dollars and fifty cents or one point five million dollars"),
+        ("at 10:00, 10:05 and 10:30", "at ten o'clock, ten oh five and ten, thirty"),
+        ("50% or 2.5%", "fifty percent or two point five percent"),
+        ("1,234,567 and 0 and 007", "one million two hundred thirty-four thousand five hundred sixty-seven and zero and zero zero seven"),
+        ("Верно, 5km.", "Верно, five km."),
+        ("Amen — hallelujah!", "Amen — hallelujah!"),
+        ("", ""),
+    ] {
+        assert numbers_in_words(written) == said
+    }
+}
+
+test "no digit is left, whatever stands around it" (seed: u64, mut t: std.Tape) {
+    let parts = ["7", "0", "12", "999", ",", ":", "-", "–", ".", "$", "%", "s", "th", " ", " John", "д"]
+    let text = ""
+    for _ in 0..t.pick(12) { text.push(parts[t.pick(parts.len())]) }
+    let said = numbers_in_words(text)
+    for i in 0..said.len() { assert !is_digit(said, i) }
+}

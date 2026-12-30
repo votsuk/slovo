@@ -1,6 +1,6 @@
 namespace narrate
 
-test "an answer is taken only when it is 24 kHz speech" {
+test "an answer is taken only when it is speech" {
     let wav = std.bytes.Bytes.new()
     wav.push_str("RIFF")
     wav.push_u32_le(40)
@@ -18,7 +18,17 @@ test "an answer is taken only when it is 24 kHz speech" {
     assert samples_in(wav.view_of()) == .Some([0.0, 0.5, -1.0])
     assert samples_in(wav.view_of()[..43]) == .None
     assert samples_in(std.bytes.of_str("{\"error\":{\"message\":\"unknown Kokoro voice id: nobody\"}}")) == .None
-    let other = wav.slice_mut(24, 25)
-    other[0] = 1
+    // 8 bits.
+    let bits = wav.slice_mut(34, 35)
+    bits[0] = 8
     assert samples_in(wav.view_of()) == .None
 }
+
+test "each model is asked for its voice in its own way" {
+    assert named(.Pocket) == "{\"model\":\"voice\",\"input\":\"Psalm twenty-three\",\"voice\":\"x\",\"seed\":1}"
+    assert named(.Chatterbox) == "{\"model\":\"voice\",\"input\":\"Psalm twenty-three\",\"seed\":1}"
+    assert named(.Ming).contains("\"options\":{\"template_name\":\"ip\",\"voice_id\":\"x\"}")
+    assert named(.Breeze).contains("\"voice_ref\":\"x\",\"reference_text\":\"Hi.\"")
+}
+
+priv fn named(e: Engine) -> str { std.json.encode(request(e, Voice { name: "x", words: "Hi." }, "Psalm 23")) }

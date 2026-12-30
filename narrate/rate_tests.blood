@@ -1,0 +1,18 @@
+namespace narrate
+
+priv fn tone(hz: f64, rate: u64) -> Vec<f32> { [std.f64.sin(2.0 * PI * hz * i.to_f64() / rate.to_f64()).to_f32() for i in 0..rate / 4] }
+
+test "a tone stays the same tone at another rate" {
+    for rate in [44_100u64, 22_050, 48_000] {
+        let (got, want) = (resampled(tone(1000.0, rate), rate), tone(1000.0, RATE))
+        assert std.num.max(got.len(), want.len()) - std.num.min(got.len(), want.len()) <= 1
+        for i in 200..got.len() - 200 { assert std.f32.abs(got[i] - want[i]) < 0.01 }
+    }
+}
+
+test "what is too high for the new rate is gone instead of turning into another tone" {
+    let got = resampled(tone(15_000.0, 44_100), 44_100)
+    for i in 200..got.len() - 200 { assert std.f32.abs(got[i]) < 0.01 }
+}
+
+test "the same rate changes nothing" { assert resampled([0.5, -0.5], RATE) == [0.5, -0.5] && resampled([], 44_100).is_empty() }

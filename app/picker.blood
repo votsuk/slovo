@@ -9,6 +9,11 @@ priv const CELL_PAD: f32 = 14.0
 /// Holds the bar still while the digits grow.
 priv const PERCENT_WIDTH: f32 = 32.0
 priv const LIST_PROGRESS: f32 = 200.0
+priv const LIST_ROW: f32 = 60.0
+/// With what someone has to know about the model.
+priv const LIST_ROW_WARNED: f32 = 76.0
+/// More than this scrolls. It fits into the smallest window.
+priv const LIST_MOST: f32 = 440.0
 /// The cross that cancels.
 priv const CROSS_WIDTH: f32 = 28.0
 
@@ -49,7 +54,8 @@ priv fn side_by_side(s: State, job: service.Job, mut v: ui.View<Msg>) {
                     v.text_box("mark", if o.recommended { "Recommended" } else { " " }, .Fill, .Hug, mark)
                     words(mut v, "name", o.model.name, .Large)
                     // As high as there is room: without that, half a point is missing below the last line.
-                    v.text_box("blurb", blurb(o.model.id), .Fill, .Fill, v.style(Voice.Note.style()))
+                    let caution = s.caution(o.model.id)
+                    if caution.is_empty() { v.text_box("blurb", blurb(o.model.id), .Fill, .Fill, v.style(Voice.Note.style())) } else { v.text_box("caution", caution, .Fill, .Fill, v.style(ui.Style { color: .Some(WARNING), ..Voice.Note.style() })) }
                 }
                 for i in 0..rows.len() {
                     v.col_ix(i, ui.Box {}) { mut v => cell(mut v, MEASURE_HEIGHT, CELL_PAD) { mut v =>
@@ -86,11 +92,14 @@ priv fn cell(mut v: ui.View<Msg>, h: f32, pad: f32, body: |mut ui.View<Msg>| -> 
 
 priv fn every_model(s: State, job: service.Job, mut v: ui.View<Msg>) {
     let all = s.offers(job)
-    v.col("list", ui.Box { pad: ui.Insets { left: SHEET_PAD, top: SPACE_TIGHT, right: SHEET_PAD, bottom: SPACE_SMALL } }) { mut v =>
+    let heights = [if s.caution(o.model.id).is_empty() { LIST_ROW } else { LIST_ROW_WARNED } for o in all]
+    let h = SPACE_TIGHT + SPACE_SMALL + (all.len() - 1).to_f32() * LINE_WIDTH
+    for one in heights { h += one }
+    v.scroll("list", ui.Box { h: .Fixed { pt: std.num.min<f32>(h, LIST_MOST) }, pad: ui.Insets { left: SHEET_PAD, top: SPACE_TIGHT, right: SHEET_PAD, bottom: SPACE_SMALL } }) { mut v =>
         for i in 0..all.len() {
             if i > 0 { divider(mut v) }
             let o = all[i]
-            v.row(o.model.id, ui.Box { min_h: 60.0, gap: SPACE, align: .Center }) { mut v =>
+            v.row(o.model.id, ui.Box { h: .Fixed { pt: heights[i] }, gap: SPACE, align: .Center }) { mut v =>
                 v.describe_label(o.model.name)
                 v.col("words", ui.Box { gap: SPACE_TIGHT }) { mut v =>
                     v.row("title", ui.Box { gap: SPACE_SMALL, align: .Center }) { mut v =>
@@ -101,6 +110,8 @@ priv fn every_model(s: State, job: service.Job, mut v: ui.View<Msg>) {
                         }
                     }
                     words(mut v, "blurb", blurb(o.model.id), .Note)
+                    let caution = s.caution(o.model.id)
+                    if !caution.is_empty() { alarm(mut v, "caution", caution, .Note, .Warning) }
                 }
                 v.row("action", ui.Box { w: .Hug, gap: SPACE_SMALL, align: .Center }) { mut v => model_action(s, o, LIST_PROGRESS, mut v) }
             }

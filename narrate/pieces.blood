@@ -1,0 +1,35 @@
+/// Text cut into what a model says without losing words.
+namespace narrate
+
+/// What to give `Narrator.speak` one after the other. In "Amen. Hallelujah!" Supertonic and Pocket
+/// leave out the second word, but not when each comes alone.
+pub fn Narrator.pieces(n: Narrator, text: str) -> Vec<str> {
+    if n.engine is .Supertonic || n.engine is .Pocket { pieces(text) } else { [text.clone()] }
+}
+
+/// A sentence of fewer words than this stands alone.
+priv const FEW_WORDS: u64 = 3
+priv const TITLES: [str; 4] = ["Mr.", "Mrs.", "Dr.", "St."]
+
+fn pieces(text: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let sentence: Vec<str> = []
+    // Whether the last piece may grow.
+    let is_open = false
+    let tokens = [t.clone() for t in text.split(" ") if !t.is_empty()]
+    for i in 0..tokens.len() {
+        sentence.push(tokens[i].clone())
+        if i + 1 < tokens.len() && !ends_sentence(tokens[i]) { continue }
+        let is_short = sentence.len() < FEW_WORDS
+        let said = std.text.join(std.mem.take(mut sentence), " ")
+        if is_open && !is_short { found[found.len() - 1].push(" $said") } else { found.push(said) }
+        is_open = !is_short
+    }
+    found
+}
+
+priv fn ends_sentence(token: str) -> bool {
+    for title in TITLES { if token == title { return false } }
+    for mark in [".", "!", "?", ".\"", "!\"", "?\"", ".”", "!”", "?”"] { if token.ends_with(mark) { return true } }
+    false
+}

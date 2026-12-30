@@ -43,31 +43,97 @@ const AMERICANS: [str; 15] = [
 const BRITONS: [str; 15] = [
     "Alfie", "Bryony", "Edwin", "Elodie-Rose", "Freya", "Hugh", "Imogen", "Lottie", "Maeve", "Pippa", "Reuben", "Spencer", "Teddy", "Tilly", "Toby",
 ]
-/// Kokoro's better voices, by the grades of those who made it. The first letter is the accent, and
-/// the second says whether it is a woman.
-pub const KOKORO_VOICES: [str; 14] = [
-    "af_alloy", "af_aoede", "af_bella", "bf_emma", "bm_fable", "am_fenrir", "bm_george", "af_heart", "bf_isabella", "af_kore", "am_michael", "af_nova", "am_puck", "af_sarah",
+/// The voices of the models that do not come with a file for each: the model, what the model calls the
+/// voice, its name, and its accent where that is known. Of Kokoro's voices only the better ones, by
+/// the grades of those who made it. Breeze and Drama have none, so they imitate four of Phonon's.
+priv const OTHER_VOICES: [(str, str, str, str); 54] = [
+    (service.SUPERTONIC, "M1", "Alex", ""),
+    (service.SUPERTONIC, "M5", "Daniel", ""),
+    (service.SUPERTONIC, "F5", "Emily", ""),
+    (service.SUPERTONIC, "M2", "James", ""),
+    (service.SUPERTONIC, "F3", "Jessica", ""),
+    (service.SUPERTONIC, "F2", "Lily", ""),
+    (service.SUPERTONIC, "F4", "Olivia", ""),
+    (service.SUPERTONIC, "M3", "Robert", ""),
+    (service.SUPERTONIC, "M4", "Sam", ""),
+    (service.SUPERTONIC, "F1", "Sarah", ""),
+    (service.KOKORO, "af_alloy", "Alloy", "American"),
+    (service.KOKORO, "af_aoede", "Aoede", "American"),
+    (service.KOKORO, "af_bella", "Bella", "American"),
+    (service.KOKORO, "bf_emma", "Emma", "British"),
+    (service.KOKORO, "bm_fable", "Fable", "British"),
+    (service.KOKORO, "am_fenrir", "Fenrir", "American"),
+    (service.KOKORO, "bm_george", "George", "British"),
+    (service.KOKORO, "af_heart", "Heart", "American"),
+    (service.KOKORO, "bf_isabella", "Isabella", "British"),
+    (service.KOKORO, "af_kore", "Kore", "American"),
+    (service.KOKORO, "am_michael", "Michael", "American"),
+    (service.KOKORO, "af_nova", "Nova", "American"),
+    (service.KOKORO, "am_puck", "Puck", "American"),
+    (service.KOKORO, "af_sarah", "Sarah", "American"),
+    (service.POCKET, "anna", "Anna", "British"),
+    (service.POCKET, "bill_boerst", "Bill", "American"),
+    (service.POCKET, "caro_davy", "Caro", "British"),
+    (service.POCKET, "charles", "Charles", "British"),
+    (service.POCKET, "eve", "Eve", "American"),
+    (service.POCKET, "george", "George", "American"),
+    (service.POCKET, "jane", "Jane", "American"),
+    (service.POCKET, "mary", "Mary", "American"),
+    (service.POCKET, "michael", "Michael", "American"),
+    (service.POCKET, "paul", "Paul", "British"),
+    (service.POCKET, "peter_yearsley", "Peter", "British"),
+    (service.POCKET, "vera", "Vera", "British"),
+    (service.CHATTERBOX, "chatterbox", "The built-in voice", ""),
+    (service.BREEZE, "like-freya", "Freya", "British"),
+    (service.BREEZE, "like-harper", "Harper", "American"),
+    (service.BREEZE, "like-hugh", "Hugh", "British"),
+    (service.BREEZE, "like-miles", "Miles", "American"),
+    (service.MING, "UK_Charlotte", "Charlotte", "British"),
+    (service.MING, "US_Emma", "Emma", "American"),
+    (service.MING, "UK_George", "George", "British"),
+    (service.MING, "US_James", "James", "American"),
+    (service.MAGPIE, "Aria", "Aria", ""),
+    (service.MAGPIE, "Jason", "Jason", ""),
+    (service.MAGPIE, "John", "John", ""),
+    (service.MAGPIE, "Leo", "Leo", ""),
+    (service.MAGPIE, "Sofia", "Sofia", ""),
+    (service.DRAMA, "like-freya", "Freya", "British"),
+    (service.DRAMA, "like-harper", "Harper", "American"),
+    (service.DRAMA, "like-hugh", "Hugh", "British"),
+    (service.DRAMA, "like-miles", "Miles", "American"),
 ]
-/// An American man, like `FIRST_VOICE`.
-pub const FIRST_KOKORO_VOICE: str = "am_michael"
+/// Mostly an American man, like `FIRST_VOICE`.
+priv const FIRST_VOICES: [(str, str); 8] = [
+    (service.SUPERTONIC, "M1"), (service.KOKORO, "am_michael"), (service.POCKET, "michael"), (service.CHATTERBOX, "chatterbox"),
+    (service.BREEZE, "like-miles"), (service.MING, "US_James"), (service.MAGPIE, "John"), (service.DRAMA, "like-miles"),
+]
+
+/// The voices of a speech model other than Phonon; none for Phonon.
+pub fn other_voices(model: str) -> Vec<str> { [id.clone() for (of, id, _, _) in OTHER_VOICES if of == model] }
+
+/// The one that speaks until another is chosen.
+pub fn first_voice(model: str) -> str {
+    for (of, id) in FIRST_VOICES { if of == model { return id.clone() } }
+    BUILT_IN_VOICE
+}
 
 /// The catalog's name for the built-in voice, which is there under both names.
 priv const BUILT_IN_NAME: str = "Reuben"
 
 pub fn voice_name(voice: str) -> str {
-    if is_in(KOKORO_VOICES, voice) { return "${std.text.upper(voice[3..4])}${voice[4..]}" }
+    for (_, id, name, _) in OTHER_VOICES { if id == voice { return name.clone() } }
     if voice == BUILT_IN_VOICE { BUILT_IN_NAME } else { voice.clone() }
 }
 
-/// The name with its accent, or alone for a voice that is not from the catalog.
+/// The name with its accent, or alone where nobody knows that.
 pub fn voice_label(voice: str) -> str {
     let name = voice_name(voice)
-    if is_in(KOKORO_VOICES, voice) { return "$name (${if voice.starts_with("b") { "British" } else { "American" }})" }
+    for (_, id, _, accent) in OTHER_VOICES { if id == voice { return if accent.is_empty() { name } else { "$name ($accent)" } } }
     if is_in(AMERICANS, name) { "$name (American)" } else if is_in(BRITONS, name) { "$name (British)" } else { name }
 }
 
 /// What a voice says when it is chosen.
-pub fn introduction(voice: str) -> str { "Hi, I'm ${voice_name(voice)}." }
+pub fn introduction(voice: str) -> str { if other_voices(service.CHATTERBOX).contains(voice) { "Hi, this is my voice." } else { "Hi, I'm ${voice_name(voice)}." } }
 
 priv fn is_in(names: [str], name: str) -> bool {
     for n in names {

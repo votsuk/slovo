@@ -32,6 +32,7 @@ needs {
     let places = Places { folder: folder.clone(), path: "$beside/../Helpers${if std.os.target() is .Windows { ";" } else { ":" }}${std.sys.Env.var("PATH") ?? ""}", installed: installed_at(beside) }
     let s = State.new(load_settings(folder))
     s.version = version_in(std.sys.Fs.read_text("$beside/../Resources/version") ?? "")
+    s.memory = memory_bytes()
     r.set_fonts(fonts(font_folder("$beside/../Resources/fonts")))
     r.set_idle_wait_ms(TICK_MS)
 

@@ -79,7 +79,7 @@ test "models are found once all of their files are there, and character voices a
     provide { std.sys.MemFs } {
         let installed = service.Installation { models: "/models", server: "/opt/llama-server", }
         let bad = find_models(installed)
-        assert bad.programs == ["llama-server"] && bad.installed.is_empty() && bad.unfit == [service.KOKORO] && bad.voices == [BUILT_IN_VOICE]
+        assert bad.programs == ["llama-server"] && bad.installed.is_empty() && bad.unfit == [m.id.clone() for m in service.models() if m.engine.is_some()] && bad.unfit.len() == 8 && bad.voices == [BUILT_IN_VOICE]
         let voices = "/models/${if std.os.target() is .MacOs { "phonon-coreml/phonon-31m-en" } else { "phonon-31m-en" }}/voices"
         for file in installed.missing(BUILT_IN_VOICE) {
             if file.ends_with("-en") { continue }

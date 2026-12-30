@@ -45,6 +45,8 @@ server=.deps/llama-server
 case $system in
     Darwin)
         cp .deps/llama.cpp/build/bin/llama-server .deps/audio.cpp/build/bin/audiocpp_server "$contents/Helpers/"
+        # Recordings for the models that imitate one.
+        cp -R app/voices "$contents/Resources/voices"
         # A signature takes everything in Helpers for a program, so the words are only linked there.
         cp -R .deps/audio.cpp/build/bin/espeak-ng-data "$contents/Resources/"
         ln -s ../Resources/espeak-ng-data "$contents/Helpers/espeak-ng-data"

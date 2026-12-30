@@ -17,7 +17,7 @@ A phrase gets one ID when it is sent to the translator and is never revised afte
 | `voice` | `voice/` | English speech through Phonon | FFI |
 | `helper` | `helper/` | A server that runs as a child process, and HTTP calls to it | Net, Process, Clock |
 | `translate` | `translate/` | Translation through `llama-server` | `helper` |
-| `narrate` | `narrate/` | English speech from Kokoro, through `audiocpp_server` | `helper`, `voice` |
+| `narrate` | `narrate/` | English speech from the other models, through `audiocpp_server` | `helper`, `voice` |
 | `sound` | `sound/` | Microphones, loudspeakers and sound files through miniaudio | FFI |
 | `service` | `service/` | The live pipeline, from a microphone or a recording to the loudspeaker and the saved results | All of the above |
 | `app` | `app/` | The window. `docs/window.md` describes it | `service`, `sound`, `voice`, `core`, `ui` |
@@ -94,7 +94,7 @@ The Live screen draws the last 200 to 299 lines only. Drawing a thousand takes 1
 
 ### Choosing models
 
-`service/catalog.blood` names every model that can be downloaded, and `Model.id` is also its file or folder. The settings keep the chosen ids; one that is unknown or cannot run here falls back to the recommended model. `service/speaker.blood` hides which engine speaks: Phonon inside the app, or Kokoro in a server beside it, which is started again once when it breaks.
+`service/catalog.blood` names every model that can be downloaded, and `Model.id` is also its file or folder. The settings keep the chosen ids; one that is unknown or cannot run here falls back to the recommended model. `service/speaker.blood` hides which engine speaks: Phonon inside the app, or another model in a server beside it, which is started again once when it breaks. `narrate` writes numbers out as words first, because most of those models read digits badly, and brings every answer to 24 kHz. Two of them have no voices of their own and imitate the recordings in `app/voices`, which Phonon spoke.
 
 ### translate
 

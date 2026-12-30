@@ -1,0 +1,201 @@
+/// Numbers as words. Most models read digits badly: "3,000" as three zeros, or not at all.
+namespace narrate
+
+/// `text` with every number as it is said: "1 John 4:8" becomes "First John four, eight".
+pub fn numbers_in_words(text: str) -> str {
+    let said: str = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let is_money = text.byte(at) == '$' && is_digit(text, at + 1)
+        if !is_money && !is_digit(text, at) {
+            let end = at + 1
+            while end < text.len() && !text.is_char_boundary(end) { end += 1 }
+            said.push(text[at..end])
+            at = end
+            continue
+        }
+        if at > 0 && is_letter(text, at - 1) { said.push(" ") }
+        at = if is_money { money(text, at + 1, mut said) } else { say_number(text, at, said.clone(), mut said) }
+        if is_letter(text, at) { said.push(" ") }
+    }
+    said
+}
+
+/// Digits that belong together, with or without commas between the thousands.
+priv struct Digits {
+    digits: str
+    end: u64
+    has_commas: bool
+}
+
+priv fn digits_at(text: str, at: u64) -> Digits {
+    let end = end_of_digits(text, at)
+    let found = Digits { digits: text[at..end].clone(), end, has_commas: false }
+    if end - at > 3 { return found }
+    while found.end < text.len() && text.byte(found.end) == ',' && end_of_digits(text, found.end + 1) == found.end + 4 {
+        found.digits.push(text[found.end + 1..found.end + 4])
+        found.end += 4
+        found.has_commas = true
+    }
+    found
+}
+
+priv fn end_of_digits(text: str, at: u64) -> u64 {
+    let end = at
+    while is_digit(text, end) { end += 1 }
+    end
+}
+
+/// Adds the number at `at` to `said`, with whatever belongs to it, and returns where that ends.
+/// `before` is what was said so far.
+priv fn say_number(text: str, at: u64, before: str, mut said: str) -> u64 {
+    let n = digits_at(text, at)
+    let rest = text[n.end..]
+    if n.has_commas {
+        said.push(cardinal(n.digits))
+        return with_percent(text, n.end, mut said)
+    }
+    for ending in ["st", "nd", "rd", "th"] {
+        if rest.starts_with(ending) && !is_letter(text, n.end + 2) {
+            said.push(ordinal(cardinal(n.digits)))
+            return n.end + 2
+        }
+    }
+    if rest.starts_with("s") && !is_letter(text, n.end + 1) && n.digits.ends_with("0") && n.digits.len() > 1 {
+        said.push(several(plain(n.digits)))
+        return n.end + 1
+    }
+    if is_book_after(rest) && !before.ends_with("chapter ") && !before.ends_with("verse ") {
+        for (digit, word) in [("1", "First"), ("2", "Second"), ("3", "Third")] {
+            if n.digits == digit {
+                said.push(word)
+                return n.end
+            }
+        }
+    }
+    if rest.starts_with(".") && is_digit(text, n.end + 1) {
+        let end = end_of_digits(text, n.end + 1)
+        said.push("${cardinal(n.digits)} point ${one_by_one(text[n.end + 1..end])}")
+        return with_percent(text, end, mut said)
+    }
+    // A chapter and its verse, or a time.
+    if rest.starts_with(":") && is_digit(text, n.end + 1) {
+        let end = end_of_digits(text, n.end + 1)
+        let second = text[n.end + 1..end]
+        said.push(cardinal(n.digits))
+        said.push(if second == "00" { " o'clock" } else if second.starts_with("0") { " ${one_by_one(second).replace("zero", "oh")}" } else { ", ${cardinal(second)}" })
+        return up_to(text, end, mut said)
+    }
+    said.push(plain(n.digits))
+    with_percent(text, up_to(text, n.end, mut said), mut said)
+}
+
+/// "16-18" is "sixteen to eighteen". The second number may be a verse of another chapter.
+priv fn up_to(text: str, at: u64, mut said: str) -> u64 {
+    for dash in ["-", "–", "—"] {
+        if text[at..].starts_with(dash) && is_digit(text, at + dash.len()) {
+            said.push(" to ")
+            return say_number(text, at + dash.len(), "", mut said)
+        }
+    }
+    at
+}
+
+priv fn with_percent(text: str, at: u64, mut said: str) -> u64 {
+    if at >= text.len() || text.byte(at) != '%' { return at }
+    said.push(" percent")
+    at + 1
+}
+
+priv fn money(text: str, at: u64, mut said: str) -> u64 {
+    let n = digits_at(text, at)
+    let end = n.end
+    said.push(cardinal(n.digits))
+    let cents = ""
+    if text[end..].starts_with(".") && is_digit(text, end + 1) {
+        let part = end_of_digits(text, end + 1)
+        cents = text[end + 1..part].clone()
+        end = part
+    }
+    for much in [" thousand", " million", " billion"] {
+        if text[end..].starts_with(much) {
+            if !cents.is_empty() { said.push(" point ${one_by_one(cents)}") }
+            said.push("$much dollars")
+            return end + much.len()
+        }
+    }
+    said.push(if n.digits == "1" { " dollar" } else { " dollars" })
+    if cents.len() == 2 && cents != "00" { said.push(" and ${cardinal(cents)} cents") }
+    end
+}
+
+priv const BOOKS: [str; 8] = ["Samuel", "Kings", "Chronicles", "Corinthians", "Thessalonians", "Timothy", "Peter", "John"]
+
+priv fn is_book_after(rest: str) -> bool {
+    for book in BOOKS { if rest.starts_with(" $book") { return true } }
+    false
+}
+
+/// A number that stands alone, which may be a year.
+priv fn plain(digits: str) -> str {
+    if digits.len() != 4 || digits < "1100" || digits > "2099" || digits.starts_with("200") { return cardinal(digits) }
+    let century = cardinal(digits[..2])
+    let year = digits[2..]
+    if year == "00" { "$century hundred" } else if year.starts_with("0") { "$century oh ${cardinal(year[1..])}" } else { "$century ${cardinal(year)}" }
+}
+
+priv const SMALL: [str; 20] = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+]
+priv const TENS: [str; 10] = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+priv const GROUPS: [(u64, str); 3] = [(1_000_000_000, "billion"), (1_000_000, "million"), (1_000, "thousand")]
+
+/// What nobody counts with, such as "007" or a long code, is read digit by digit.
+priv fn cardinal(digits: str) -> str {
+    if digits.len() > 12 || digits.len() > 1 && digits.starts_with("0") { return one_by_one(digits) }
+    let left = std.num.parse_u64(digits) ?? 0
+    if left == 0 { return "zero" }
+    let words: Vec<str> = []
+    for (size, name) in GROUPS {
+        if left < size { continue }
+        words.push("${below_thousand(left / size)} $name")
+        left = left % size
+    }
+    if left > 0 { words.push(below_thousand(left)) }
+    std.text.join(words, " ")
+}
+
+priv fn below_thousand(n: u64) -> str {
+    let words: Vec<str> = []
+    if n >= 100 { words.push("${SMALL[n / 100]} hundred") }
+    let rest = n % 100
+    if rest >= 20 {
+        words.push(if rest % 10 == 0 { TENS[rest / 10].clone() } else { "${TENS[rest / 10]}-${SMALL[rest % 10]}" })
+    } else if rest > 0 { words.push(SMALL[rest].clone()) }
+    std.text.join(words, " ")
+}
+
+priv fn one_by_one(digits: str) -> str {
+    std.text.join([SMALL[(digits.byte(i) - '0').to_u64()].clone() for i in 0..digits.len()], " ")
+}
+
+priv const UNEVEN: [(str, str); 7] = [
+    ("one", "first"), ("two", "second"), ("three", "third"), ("five", "fifth"), ("eight", "eighth"), ("nine", "ninth"), ("twelve", "twelfth"),
+]
+
+/// "twenty-one" as "twenty-first".
+priv fn ordinal(words: str) -> str {
+    for (one, first) in UNEVEN { if words.ends_with(one) { return "${words[..words.len() - one.len()]}$first" } }
+    if words.ends_with("y") { "${words[..words.len() - 1]}ieth" } else { "${words}th" }
+}
+
+/// "nineteen ninety" as "nineteen nineties".
+priv fn several(words: str) -> str { if words.ends_with("y") { "${words[..words.len() - 1]}ies" } else { "${words}s" } }
+
+priv fn is_digit(text: str, at: u64) -> bool { at < text.len() && text.byte(at) >= '0' && text.byte(at) <= '9' }
+
+priv fn is_letter(text: str, at: u64) -> bool {
+    if at >= text.len() { return false }
+    let c = text.byte(at) | 0x20
+    c >= 'a' && c <= 'z'
+}

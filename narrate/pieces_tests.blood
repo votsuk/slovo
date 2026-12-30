@@ -1,0 +1,8 @@
+namespace narrate
+
+test "very short sentences stand alone, and the others stay together" {
+    assert pieces("Amen. Hallelujah!") == ["Amen.", "Hallelujah!"]
+    assert pieces("We thank the Lord. He is good to us. Amen. Let us pray together.") == ["We thank the Lord. He is good to us.", "Amen.", "Let us pray together."]
+    assert pieces("St. John saw it all.") == ["St. John saw it all."]
+    assert pieces("and so on") == ["and so on"] && pieces("Yes") == ["Yes"] && pieces("").is_empty()
+}

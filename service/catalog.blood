@@ -17,7 +17,10 @@ pub struct Model {
     pub id: str
     pub job: Job
     pub name: str
+    /// The first one is the model itself.
     pub files: Vec<File>
+    /// For a model that speaks through `audiocpp_server`.
+    pub engine: Option<narrate.Engine> = .None
     /// The one file is an archive, whose content goes into this folder.
     pub unpacks_into: str = ""
 }
@@ -40,6 +43,13 @@ pub const HY_SMALL_LARGE: str = "Hy-MT3-1.8B-Q8_0.gguf"
 pub const INDEX: str = "Index-Translate-9B.Q4_K_M.gguf"
 pub const PHONON: str = "phonon-31m-en"
 pub const KOKORO: str = "kokoro-82m-q8_0.gguf"
+pub const SUPERTONIC: str = "supertonic-3-q8_0.gguf"
+pub const POCKET: str = "pocket-tts"
+pub const CHATTERBOX: str = "chatterbox-turbo-q8_0.gguf"
+pub const BREEZE: str = "breeze-tts-2-q4_0.gguf"
+pub const MING: str = "ming-3.0-tts-0.5b-q8_0.gguf"
+pub const MAGPIE: str = "magpie-tts-multilingual-357m-q8_0.gguf"
+pub const DRAMA: str = "drama-3-backbone-8bit-experts-Q4_K_S.gguf"
 pub const GIGAAM: str = "gigaam-v4-e2e-rnnt-Q8_0.gguf"
 
 priv const VOICE_DETECTION: str = "silero-vad-v6.2-F32.gguf"
@@ -59,9 +69,14 @@ pub fn models() -> Vec<Model> {
         translation(HY_7B_LARGE, "Hy-MT3 7B Q8", hy_7b, 8_725_748_608, "f116ef733c802630375183ba5f6c8f92506f2d354ed708f5b2b9efb7cf621849")
         translation(HY_SMALL_LARGE, "Hy-MT3 1.8B Q8", hy_small, 1_908_528_448, "03e246991a57d31fe01ac203331e032eabd327ffd0098e570411b811f6119af8")
         phonon()
-        Model { id: KOKORO, job: .Speech, name: "Kokoro 82M", files: [
-            hub(KOKORO, "audio-cpp/audio.cpp-gguf/resolve/0dc9c9307387635eb7731ae879671026c6994824/Kokoro-82M-GGUF", 189_550_976, "9a4ca6176460cdc8c7845b804c0bbe85a4791ee3ffff568a3fdadbb708c63f47"),
-        ] }
+        voice_model(SUPERTONIC, .Supertonic, "Supertonic 3", "$AUDIO_CPP/Supertonic-3-GGUF", 193_181_124, "9afe45ae82a5ffa0a4f0ec4d375ad280a7a2c126e8e1d0699d90514eabc7b918")
+        voice_model(KOKORO, .Kokoro, "Kokoro 82M", "$AUDIO_CPP/Kokoro-82M-GGUF", 189_550_976, "9a4ca6176460cdc8c7845b804c0bbe85a4791ee3ffff568a3fdadbb708c63f47")
+        pocket()
+        voice_model(CHATTERBOX, .Chatterbox, "Chatterbox Turbo", "$AUDIO_CPP/Chatterbox-Turbo-GGUF", 699_102_368, "acf02bed2b9ac94e271a01f556526818161a28009120f2337b9e8e10035c42b6")
+        voice_model(BREEZE, .Breeze, "Breeze TTS 2", "$AUDIO_CPP/Breeze-TTS-2-GGUF", 3_794_800_192, "56b3cc598b1f9220b6fb23dc9eaa098a9a1d0cc6604298a76faac79eef4824b8")
+        voice_model(MING, .Ming, "Ming-3.0-tts", "audio-cpp/Ming-3.0-TTS-0.5B-GGUF/resolve/2eb8d37c7f10672e69c8aa33091baa04c461b66c", 1_742_280_896, "fcf2aa25e8e9cf2065a936e506581735c64d6255fb7869f09fbb61a2dde09aa1")
+        voice_model(MAGPIE, .Magpie, "Magpie TTS", "$AUDIO_CPP/MagpieTTS-Multilingual-357M-GGUF", 1_562_142_912, "c762503a80f9af75db33379763b923c5c8a00ca79374e1e0d4051e6d68151377")
+        voice_model(DRAMA, .Drama, "Fish Audio Drama 3", "Jmica/Drama-3-GGUF/resolve/060acc8e5d9e5d16baf647c775dfe1a1438f5f35", 24_603_394_560, "4ffc1028e0133497a551c5661a6b709639c4ac0da38b8d421ee51f52ab4b0574")
     ]
 }
 
@@ -79,6 +94,25 @@ pub fn Model.bytes(m: Model) -> u64 {
 
 priv fn translation(id: str, name: str, place: str, bytes: u64, sha256: str) -> Model {
     Model { id: id.clone(), job: .Translation, name: name.clone(), files: [hub(id, place, bytes, sha256)] }
+}
+
+/// The collection of the makers of `audiocpp_server`.
+priv const AUDIO_CPP: str = "audio-cpp/audio.cpp-gguf/resolve/0dc9c9307387635eb7731ae879671026c6994824"
+
+priv fn voice_model(id: str, engine: narrate.Engine, name: str, place: str, bytes: u64, sha256: str) -> Model {
+    Model { id: id.clone(), job: .Speech, name: name.clone(), files: [hub(id, place, bytes, sha256)], engine: .Some(engine) }
+}
+
+/// Its voices are files of their own, which must lie beside it like this.
+priv fn pocket() -> Model {
+    let place = "$AUDIO_CPP/PocketTTS-GGUF/english"
+    let name = "pocket-tts-english-q8_0.gguf"
+    let files: Vec<File> = [File { path: "$POCKET/$name", ..hub(name, place, 127_867_968, "3f71cf6a51f93c2f2e554e98970a3f49fb9a98d0c64bed5a815e65be3d2ff588") }]
+    for (voice, bytes, sha256) in POCKET_VOICES {
+        let file = "embeddings/$voice.safetensors"
+        files.push(File { path: "$POCKET/$file", ..hub(file, place, bytes, sha256) })
+    }
+    Model { id: POCKET, job: .Speech, name: "Pocket TTS", files, engine: .Some(.Pocket) }
 }
 
 /// It comes as another file for each system. On a Mac all its voices are inside.
@@ -145,4 +179,21 @@ priv const PHONON_VOICES: [(str, str, str); 29] = [
     ("Toby", "dME3IWyZBvmh1n1q", "09ab315c7f4b72b4d71e66cb756184cedfb1f14d222d096e115bf95bfe7b29dc"),
     ("Trevor", "0zLApsZfVLLNaEGl", "dc1341c8937af5534e6bbcc5c0fc5e7c10312229b59061228074f93683fe2261"),
     ("Zoey", "NbpkqMVS3CJeq2j8", "97c7f8c253413574406ab80dd23f49c3ebb2517163b00a9bf86b9c4cf43e7e23"),
+]
+
+/// The English ones that may be used for anything. The others are for private use only, or another
+/// language is their own.
+priv const POCKET_VOICES: [(str, u64, str); 12] = [
+    ("anna", 7_816_440, "5ea82f78db006c9fd34e32ddd5aae82674b5b32646097977436458d00af80dfa"),
+    ("bill_boerst", 6_735_096, "75610127d44e0b05b442154f80f89f993df235aecc6cad7070f11000d006c188"),
+    ("caro_davy", 5_260_536, "a5961b63a2e7a5cfd7edc383aa9042fb70fd14a9dee6310cdc633881a7f2449a"),
+    ("charles", 6_194_424, "299edc20182eeccfbf94e308626f259da4fbf339daa8d5905218f2b1774639b8"),
+    ("eve", 6_538_488, "ea9c2faf862a6c9d2cb61910fdf02842ae56940382cc8c1000fdb1b43269692b"),
+    ("george", 6_243_576, "0c1c6c57c55a98d81254b33728150c7776f40647fe95258d1a6c1a02780b5d02"),
+    ("jane", 7_374_072, "37386227ca8ec5bf1b8e516c13d132ce5ff5437a304fe90129a1c62f41d9a008"),
+    ("mary", 6_194_424, "a8f2adf260cab966fe0a113d6b549d6efdeaa79de544ae0ff34b5b6a41445a59"),
+    ("michael", 7_275_768, "8937f724ac4719b9aa51ea0ba1f18f9de0af7a663ad6263558266c1a53c9722d"),
+    ("paul", 6_980_856, "ed7a019168f94dfe77009f1b0de59387abc6fbb0db954d38ce722ecb77da61aa"),
+    ("peter_yearsley", 3_736_816, "dd977a6e15591e347c9a23fa7cc09e35a65b462917f5eeb162baff6dc9e3f685"),
+    ("vera", 6_735_096, "4bf50ddd957b5d218b264fdcf18efbbc7384d12da3eca98ca19b9e8dd6976acc"),
 ]

@@ -278,15 +278,32 @@ pub fn blurb(id: str) -> str {
     ""
 }
 
-priv const BLURBS: [(str, str); 7] = [
+priv const BLURBS: [(str, str); 14] = [
     (service.HY_7B, "Careful with Bible verses and church words"),
     (service.INDEX, "As accurate, and a little freer with words"),
     (service.HY_SMALL, "Quick and small, but it gets Bible verses wrong"),
     (service.HY_7B_LARGE, "Less compressed, but no better in our test, and slower"),
     (service.HY_SMALL_LARGE, "A bit better than the small one, but it gets Bible verses wrong too"),
     (service.PHONON, "The quickest, with the most voices. Uses little memory"),
+    (service.SUPERTONIC, "Nearly as quick as Phonon, with other voices"),
     (service.KOKORO, "Other voices, American and British. Speaks a little later"),
+    (service.POCKET, "Small, with the voices of real people"),
+    (service.CHATTERBOX, "One voice. Got the most Bible names wrong in our test"),
+    (service.BREEZE, "Listeners like it better than Phonon"),
+    (service.MING, "Listeners like it a little better than Phonon, but it skipped words in our test"),
+    (service.MAGPIE, "Five voices that listeners like as much as Kokoro's"),
+    (service.DRAMA, "The voice that listeners like best of all free ones"),
 ]
+
+/// What someone has to know before they download it, or "".
+pub fn State.caution(s: State, id: str) -> str {
+    if id == service.CHATTERBOX { return "Hardly keeps up with a live service on a MacBook M5" }
+    if id == service.MING || id == service.MAGPIE { return "Too slow for a live service on a MacBook M5" }
+    if id == service.BREEZE { return "Too slow for a live service on a MacBook M5. Not for commercial use" }
+    if id != service.DRAMA { return "" }
+    let here = if s.memory == 0 { "" } else { ", and this computer has ${s.memory / 1_073_741_824} GB" }
+    "Huge: needs about 28 GB of memory for itself$here. We could not test it"
+}
 
 /// Measured on a MacBook with an M5 and 16 GB. `docs/models.md` says how. A memory of 0 is unknown.
 priv fn facts(id: str) -> Vec<Fact> {
@@ -296,15 +313,25 @@ priv fn facts(id: str) -> Vec<Fact> {
     else if id == service.HY_7B_LARGE { translation_facts(1, 9, 15, 0) }
     else if id == service.HY_SMALL_LARGE { translation_facts(6, 15, 3, 23) }
     else if id == service.PHONON { speech_facts(1, 1106, AMERICANS.len() + BRITONS.len(), 3) }
-    else if id == service.KOKORO { speech_facts(4, 1062, KOKORO_VOICES.len(), 10) }
+    else if id == service.SUPERTONIC { speech_facts(3, 0, other_voices(id).len(), 5) }
+    else if id == service.KOKORO { speech_facts(9, 1062, other_voices(id).len(), 10) }
+    else if id == service.POCKET { speech_facts(8, 0, other_voices(id).len(), 5) }
+    else if id == service.CHATTERBOX { speech_facts(49, 0, other_voices(id).len(), 32) }
+    else if id == service.BREEZE { speech_facts(86, 1236, other_voices(id).len(), 42) }
+    else if id == service.MING { speech_facts(122, 1175, other_voices(id).len(), 16) }
+    else if id == service.MAGPIE { speech_facts(131, 1060, other_voices(id).len(), 13) }
+    else if id == service.DRAMA { [Fact { text: "Not measured", score: .None }, liked_by(1285), voices(other_voices(id).len()), fewer(280, "28 GB")] }
     else { [] }
 }
 
 priv fn translation_facts(wrong: u64, small: u64, tenths: u64, memory: u64) -> Vec<Fact> { [mistakes(wrong), mistakes(small), fewer(tenths, "${decimal(tenths)} s"), if memory == 0 { Fact { text: "Not measured", score: .None } } else { fewer(memory, "${decimal(memory)} GB") }] }
 
-priv fn speech_facts(tenths: u64, liked: u64, voices: u64, memory: u64) -> Vec<Fact> {
-    [fewer(tenths, "${decimal(tenths)} s"), Fact { text: "$liked", score: .Some(liked.to_f64()) }, Fact { text: "$voices", score: .Some(voices.to_f64()) }, fewer(memory, "${decimal(memory)} GB")]
-}
+/// Nobody has compared those with 0 for `liked`.
+priv fn speech_facts(tenths: u64, liked: u64, count: u64, memory: u64) -> Vec<Fact> { [fewer(tenths, "${decimal(tenths)} s"), liked_by(liked), voices(count), fewer(memory, "${decimal(memory)} GB")] }
+
+priv fn liked_by(score: u64) -> Fact { if score == 0 { Fact { text: "Not known", score: .None } } else { Fact { text: "$score", score: .Some(score.to_f64()) } } }
+
+priv fn voices(count: u64) -> Fact { Fact { text: "$count", score: .Some(count.to_f64()) } }
 
 /// One more or less among 99 phrases is chance, so only a clear difference counts.
 priv fn mistakes(n: u64) -> Fact { Fact { text: "$n of 99", score: .Some(0.0 - (n / 5).to_f64()) } }

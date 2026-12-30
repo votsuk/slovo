@@ -11,52 +11,123 @@ pub enum Error {
     Broken { reason: str }
 }
 
-/// A server that has loaded Kokoro and speaks in one voice. Must be given to `Narrator.stop`.
+/// What `audiocpp_server` can speak with. Each has voices of its own.
+@derive(Copy, Eq, Show, std.Variants)
+pub enum Engine { Kokoro, Supertonic, Pocket, Chatterbox, Magpie, Ming, Breeze, Drama }
+
+/// What the server calls it.
+priv fn Engine.family(e: Engine) -> str {
+    match e {
+        .Kokoro => "kokoro_tts"
+        .Supertonic => "supertonic"
+        .Pocket => "pocket_tts"
+        .Chatterbox => "chatterbox_turbo"
+        .Magpie => "magpie_tts"
+        .Ming => "ming3_tts"
+        .Breeze => "breeze_tts"
+        .Drama => "fish_drama3"
+    }
+}
+
+/// These have no voices, but speak like a recording: the voice is the path of a WAV file.
+pub fn Engine.speaks_like_a_recording(e: Engine) -> bool { e is .Breeze || e is .Drama }
+
+/// A server that has loaded a model and speaks in one voice. Must be given to `Narrator.stop`.
 pub linear struct Narrator {
     priv server: helper.Server
-    priv voice: str
+    priv engine: Engine
+    priv voice: Voice
+}
+
+pub struct Voice {
+    /// One of the engine's own names, such as Kokoro's `am_michael`, an American man, or the path of
+    /// a recording. A wrong one is only noticed by `Narrator.speak`.
+    pub name: str
+    /// What is said in the recording.
+    pub words: str = ""
 }
 
 /// The first start on a computer prepares the graphics processor, which takes about ten seconds.
+/// Drama has to be read from the disk first, all 25 GB of it.
 priv const START_LIMIT_MS: u64 = 60_000
+priv const LONG_START_LIMIT_MS: u64 = 300_000
 /// A phrase this late is no use to a listener.
 priv const ANSWER_LIMIT_MS: u64 = 15_000
+/// The slow ones are late with nearly everything, but are not broken.
+priv const SLOW_ANSWER_LIMIT_MS: u64 = 60_000
+
+priv fn Engine.answer_limit(e: Engine) -> u64 { if e is .Kokoro || e is .Supertonic || e is .Pocket { ANSWER_LIMIT_MS } else { SLOW_ANSWER_LIMIT_MS } }
 
 @derive(std.Json)
 priv struct Request {
     model: str = MODEL_ID
     input: str
-    voice: str
-    language: str
+    @std.Json(omit_empty)
+    voice: str = ""
+    @std.Json(omit_empty)
+    language: str = ""
+    @std.Json(omit_empty)
+    voice_ref: str = ""
+    @std.Json(omit_empty)
+    reference_text: str = ""
+    @std.Json(omit_empty)
+    options: Map<str, str> = Map.new()
     /// The same text always gives the same audio.
     seed: u64 = 1
 }
 
 priv const MODEL_ID: str = "voice"
 
-/// Starts `server_path` with the Kokoro file `model`. `voice` is one of Kokoro's names, such as
-/// `am_michael`: an American man. A wrong one is only noticed by `speak`.
-pub fn Narrator.start(server_path: str, model: str, voice: str, port: u16) -> Narrator
+priv fn request(e: Engine, voice: Voice, text: str) -> Request {
+    let r = Request { input: numbers_in_words(text) }
+    match e {
+        .Kokoro => {
+            r.voice = voice.name.clone()
+            r.language = if voice.name.starts_with("b") { "en-gb" } else { "en-us" }
+        }
+        .Supertonic | .Magpie => {
+            r.voice = voice.name.clone()
+            r.language = "en"
+        }
+        .Pocket => { r.voice = voice.name.clone() }
+        // It has only one.
+        .Chatterbox => {}
+        .Ming => {
+            r.language = "en"
+            r.options.insert("template_name", "ip")
+            r.options.insert("voice_id", voice.name.clone())
+        }
+        .Breeze | .Drama => {
+            r.voice_ref = voice.name.clone()
+            r.reference_text = voice.words.clone()
+        }
+    }
+    r
+}
+
+/// Starts `server_path` with the file `model`, which is one of `engine`.
+pub fn Narrator.start(server_path: str, engine: Engine, model: str, move voice: Voice, port: u16) -> Narrator
 needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { Error } {
     let words = [
         "--no-ui", "--host", "127.0.0.1", "--port", "$port", "--backend", if std.os.target() is .MacOs { "metal" } else { "cpu" },
-        "--model", model.clone(), "--family", "kokoro_tts", "--model-id", MODEL_ID, "--task", "tts", "--mode", "offline",
+        "--model", model.clone(), "--family", engine.family(), "--model-id", MODEL_ID,
+        "--task", if engine.speaks_like_a_recording() { "clon" } else { "tts" }, "--mode", "offline",
     ]
-    try { Narrator { server: helper.Server.start(server_path, words, port, START_LIMIT_MS)?, voice: voice.clone() } } catch {
+    let limit = if engine is .Drama { LONG_START_LIMIT_MS } else { START_LIMIT_MS }
+    try { Narrator { server: helper.Server.start(server_path, words, port, limit)?, engine, voice } } catch {
         helper.Error.PortBusy { port: taken } => fail .PortBusy { port: taken }
         helper.Error.NotStarted { reason } => fail .NotStarted { reason }
     }
 }
 
-/// Speaks `text` and returns when all of it is ready: 24 kHz mono samples in [-1, 1], with a lot of
-/// silence at both ends.
+/// Speaks `text` and returns when all of it is ready: 24 kHz mono samples in [-1, 1], often with a
+/// lot of silence at both ends.
 pub fn Narrator.speak(mut n: Narrator, text: str) -> Vec<f32> needs { std.sys.Net, std.sys.Clock } fails { Error } {
-    let request = Request { input: text.clone(), voice: n.voice.clone(), language: if n.voice.starts_with("b") { "en-gb" } else { "en-us" } }
-    let reply = try { n.server.post("/v1/audio/speech", std.json.encode(request), ANSWER_LIMIT_MS)? } catch {
+    let reply = try { n.server.post("/v1/audio/speech", std.json.encode(request(n.engine, n.voice, text)), n.engine.answer_limit())? } catch {
         e => fail .Broken { reason: "$e" }
     }
     if reply.status != 200 { fail .Broken { reason: "status ${reply.status}: ${reply.text()}" } }
-    if samples_in(reply.body) is .Some(samples) { samples } else { fail .Broken { reason: "the answer is not 24 kHz speech" } }
+    if samples_in(reply.body) is .Some(samples) { samples } else { fail .Broken { reason: "the answer is not 16-bit speech" } }
 }
 
 /// Kills the server and waits until it is gone.
@@ -65,19 +136,21 @@ pub fn Narrator.stop(move n: Narrator) needs { std.sys.Process } {
     server.stop()
 }
 
-/// The header that Kokoro's answers have: 16-bit mono at 24 kHz, and nothing but samples behind it.
+/// The header that all answers have: 16-bit mono, and nothing but samples behind it.
 priv const HEADER: u64 = 44
 
 priv fn samples_in(wav: [u8]) -> Option<Vec<f32>> {
     if wav.len() < HEADER || std.text.from_utf8_lossy(wav[..4]) != "RIFF" || std.text.from_utf8_lossy(wav[36..40]) != "data" { return .None }
-    if number(wav, 20) != 0x1_0001 || number(wav, 24) != 24_000 || number(wav, 34) & 0xffff != 16 { return .None }
+    if number(wav, 20) != 0x1_0001 || number(wav, 34) & 0xffff != 16 { return .None }
+    let rate = number(wav, 24)
+    if rate < 8_000 || rate > 192_000 { return .None }
     let samples: Vec<f32> = Vec.with_capacity((wav.len() - HEADER) / 2)
     for i in 0..(wav.len() - HEADER) / 2 {
         let at = HEADER + i * 2
         let bits = wav[at].to_i32() | wav[at + 1].to_i32() << 8
         samples.push((if bits >= 0x8000 { bits - 0x1_0000 } else { bits }).to_f32() / 32768.0)
     }
-    .Some(samples)
+    .Some(resampled(samples, rate))
 }
 
 /// Four bytes, the lowest first.

@@ -10,6 +10,7 @@ test "settings come back as they were saved" {
             terms: [core.Term { russian: "хор", english: "“choir”\n" }],
             retention: .Week,
         }
+        s.other_voices.insert(service.KOKORO.clone(), "bf_emma")
         save_settings("/data/Slovo", s)?
         let back = load_settings("/data/Slovo")
         assert back.settings == s && back.kept_as == ""

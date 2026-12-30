@@ -2,7 +2,7 @@
 namespace service
 
 priv fn model_folder() -> str needs { std.sys.Env } {
-    "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Slovo/models"
+    std.sys.Env.var_non_empty("SLOVO_MODELS") ?? "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Slovo/models"
 }
 
 /// A test that needs only one stage does the rest of the run itself.

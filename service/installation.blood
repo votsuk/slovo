@@ -6,8 +6,10 @@ pub struct Installation {
     pub models: str
     /// `llama-server`. A path: an app that was opened with a double click has a `PATH` without Homebrew.
     pub server: str
-    /// `audiocpp_server`, which Kokoro needs; "" when it is not there.
+    /// `audiocpp_server`, which every speech model but Phonon needs; "" when it is not there.
     pub narrator: str = ""
+    /// The folder of the recordings that some speech models imitate.
+    pub recordings: str = "app/voices"
     /// The `Model.id` of the chosen ones.
     pub translation: str = HY_7B
     pub speech: str = PHONON
@@ -17,7 +19,12 @@ priv const VOICE_ENDING: str = ".safetensors"
 
 /// `path` is the `PATH`, in which the programs are looked for.
 pub fn Installation.find(models: str, path: str) -> Installation needs { std.sys.Fs } {
-    Installation { models: models.clone(), server: find_program("llama-server", path) ?? "llama-server", narrator: find_program("audiocpp_server", path) ?? "" }
+    let narrator = find_program("audiocpp_server", path) ?? ""
+    let found = Installation { models: models.clone(), server: find_program("llama-server", path) ?? "llama-server", narrator: narrator.clone() }
+    // In the app, or in the project while it is being written.
+    let inside = "${std.path.parent(narrator) ?? "."}/../Resources/voices"
+    if std.sys.Fs.exists(inside) ?? false { found.recordings = inside }
+    found
 }
 
 /// Phonon comes as another file for each system.
@@ -26,7 +33,9 @@ fn Installation.phonon(i: Installation) -> str {
 }
 
 /// Whether this model can work here, once it is downloaded.
-pub fn Installation.can_run(i: Installation, id: str) -> bool { id != KOKORO || !i.narrator.is_empty() }
+pub fn Installation.can_run(i: Installation, id: str) -> bool { engine_of(id).is_none() || !i.narrator.is_empty() }
+
+fn engine_of(id: str) -> Option<narrate.Engine> { if model(id) is .Some(m) { m.engine } else { .None } }
 
 /// What a model needs in the folder `models`: its files, or the folder it was unpacked to.
 fn Installation.places(models: str, m: Model) -> Vec<str> {
@@ -56,13 +65,16 @@ pub fn Installation.missing(i: Installation, voice_name: str) -> Vec<str> needs 
     for id in [GIGAAM, i.translation.clone(), i.speech.clone()] {
         if model(id) is .Some(m) { wanted.append_move(Installation.places(i.models, m)) } else { wanted.push("${i.models}/$id") }
     }
-    if i.speech == KOKORO {
+    if engine_of(i.speech) is .Some(engine) {
         wanted.push(if i.narrator.is_empty() { "audiocpp_server" } else { i.narrator.clone() })
+        if engine.speaks_like_a_recording() { wanted.push(i.recording(voice_name)) }
     } else if voice_name != voice.DEFAULT_VOICE || std.os.target() is .MacOs {
         wanted.push("${i.phonon()}/voices/$voice_name$VOICE_ENDING")
     }
     [path.clone() for path in wanted if !(std.sys.Fs.exists(path) ?? false)]
 }
+
+fn Installation.recording(i: Installation, voice_name: str) -> str { "${i.recordings}/$voice_name.wav" }
 
 /// The voices of Phonon that were added, which may include the default one. None where their folder
 /// cannot be read.
@@ -72,7 +84,7 @@ pub fn Installation.voices(i: Installation) -> Vec<str> needs { std.sys.Fs } {
 }
 
 /// `text` as this voice of the chosen model says it, 24 kHz mono, for someone who is choosing one.
-/// Loads the voice each time, which takes about half a second, but the first time with Kokoro ten.
+/// Loads the voice each time, which takes about half a second, but with a large model many.
 pub fn Installation.sample(i: Installation, voice_name: str, text: str) -> Vec<f32>
 needs { voice.Native, std.sys.Net, std.sys.Process, std.sys.Clock } fails { voice.Error } {
     let speaker = Speaker.open(i, voice_name)?

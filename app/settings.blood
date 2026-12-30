@@ -52,9 +52,10 @@ pub struct Settings {
     /// The `service.Model.id` of the chosen ones.
     pub translation: str = service.HY_7B
     pub speech: str = service.PHONON
-    /// Each speech model has voices of its own.
+    /// Of Phonon. Each speech model has voices of its own.
     pub voice: str = FIRST_VOICE
-    pub kokoro_voice: str = FIRST_KOKORO_VOICE
+    /// Of the other speech models, by their `service.Model.id`.
+    pub other_voices: Map<str, str> = Map.new()
     pub terms: Vec<core.Term> = core.church_terms()
     pub retention: Retention = .Month
 }

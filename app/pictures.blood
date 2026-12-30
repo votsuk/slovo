@@ -32,6 +32,7 @@ pub enum Scene {
     TranslationModels
     AllModels
     SpeechModels
+    AllSpeechModels
     ModelsComing
     ModelFailed
     Vocabulary
@@ -124,10 +125,11 @@ pub fn state(scene: Scene, said: [app.Line]) -> app.State {
         }
         .Languages | .VoiceMenu => send(mut s, .Show(.Languages))
         .FirstModels => send(mut s, .Show(.Languages))
-        .TranslationModels | .AllModels | .SpeechModels | .ModelFailed => {
+        .TranslationModels | .AllModels | .SpeechModels | .AllSpeechModels | .ModelFailed => {
             send(mut s, .Show(.Languages))
-            send(mut s, .OpenModels(if scene is .SpeechModels { .Speech } else { .Translation }))
-            if scene is .AllModels { send(mut s, .ShowAllModels(true)) }
+            send(mut s, .OpenModels(if scene is .SpeechModels | .AllSpeechModels { .Speech } else { .Translation }))
+            s.memory = 17_179_869_184
+            if scene is .AllModels | .AllSpeechModels { send(mut s, .ShowAllModels(true)) }
             if scene is .ModelFailed {
                 send(mut s, .DownloadModel(service.INDEX))
                 send(mut s, .Failed(.DownloadModel { id: service.INDEX, why: .NoConnection }))

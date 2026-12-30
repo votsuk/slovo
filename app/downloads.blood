@@ -160,3 +160,10 @@ fn free_in(os: std.os.Os, said: str) -> Option<u64> {
     if columns.len() < 4 { return .None }
     if (try std.num.parse_u64(columns[3])).ok() is .Some(kilobytes) { .Some(kilobytes * 1024) } else { .None }
 }
+
+/// How much memory this computer has; 0 where nothing depends on it, or when nobody knows.
+pub fn memory_bytes() -> u64 needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return 0 }
+    let output = std.sys.Process.run(std.sys.Command { stdout: .Capture, ..std.sys.argv_command(["/usr/sbin/sysctl", "-n", "hw.memsize"]) }) catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => return 0 }
+    std.num.parse_u64(output.stdout.trim()) ?? 0
+}
