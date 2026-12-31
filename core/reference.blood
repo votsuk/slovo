@@ -1,0 +1,325 @@
+/// Understands which place in the Bible a preacher names: "Луки 2 глава, тринадцатый стих и ниже".
+namespace core
+
+/// A place that was named, numbered as in the Russian Bible.
+struct Mention {
+    /// The code of the book, as in the files of the Bibles: "LUK".
+    book: str
+    /// `.None` for a book of one chapter, whose number nobody says.
+    chapter: Option<Named>
+    verses: Vec<Named>
+}
+
+/// A number and where it stands in the text, in bytes.
+@derive(Copy)
+struct Named {
+    value: u64
+    start: u64
+    end: u64
+}
+
+/// "PSA 46"
+fn Mention.chapter_place(m: Mention) -> str {
+    "${m.book} ${if m.chapter is .Some(c) { c.value } else { 1 }}"
+}
+
+/// "PSA 46:7"
+fn Mention.verse_place(m: Mention, verse: u64) -> str { "${m.chapter_place()}:$verse" }
+
+/// Whether one of its numbers stands in the bytes `from..to`.
+fn Mention.stands_in(m: Mention, from: u64, to: u64) -> bool {
+    let numbers = m.verses.clone()
+    if m.chapter is .Some(c) { numbers.push(c) }
+    for n in numbers { if n.start >= from && n.end <= to { return true } }
+    false
+}
+
+/// The place named in `russian`. `.None` when no chapter is named with its book, when it may be one of
+/// several books ("послание к Коринфянам"), and when the Bible has no such place, which `exists` tells
+/// of "LUK 2" and "LUK 2:13".
+priv fn read_mention(russian: str, exists: str -> bool) -> Option<Mention> {
+    let tokens = reference_tokens(russian)
+    let books = named_books(tokens)
+    if books.is_empty() { return .None }
+    let found = Found { chapters: [], verses: [] }
+    for i in 0..tokens.len() { found.read_label(tokens, i) }
+    for book in books { found.read_after(tokens, book) }
+    let code = nearest(books, found)
+    let named = [Named { value: tokens[i].number, start: tokens[i].start, end: tokens[i].end } for i in found.chapters]
+    let verses = [Named { value: tokens[i].number, start: tokens[i].start, end: tokens[i].end } for i in found.verses]
+    let has_one = ONE_CHAPTER.contains(code) && !verses.is_empty()
+    if code.is_empty() || named.is_empty() && !has_one { return .None }
+    let m = Mention { book: code, chapter: if named.is_empty() { .None } else { .Some(named[0]) }, verses }
+    if !exists(m.chapter_place()) { return .None }
+    for v in m.verses { if !exists(m.verse_place(v.value)) { return .None } }
+    .Some(m)
+}
+
+priv const ONE_CHAPTER: str = "OBA PHM 2JN 3JN JUD"
+
+/// A word or a number of the phrase.
+priv struct Token {
+    /// As the glossary compares words.
+    word: str
+    /// 0 for a word.
+    number: u64 = 0
+    /// Digits, or a form such as "седьмой". "Семь" counts something, so it names a place only after
+    /// "глава" or "стих".
+    points: bool = false
+    /// The punctuation before it.
+    gap: str
+    start: u64
+    end: u64
+}
+
+priv fn reference_tokens(text: str) -> Vec<Token> {
+    let tokens: Vec<Token> = []
+    let after: u64 = 0
+    for s in spots(text) {
+        let t = Token { word: single_consonants(s.word), gap: text[after..s.start].trim(), start: s.start, end: s.end }
+        after = s.end
+        let digits = std.num.parse_u64(s.word) ?? 0
+        if digits > 0 {
+            t.number = digits
+            t.points = true
+        } else if spoken_number(t.word) is .Some((n, points)) {
+            t.number = n
+            t.points = points
+        }
+        if !tokens.is_empty() {
+            let last = tokens.len() - 1
+            let p = tokens[last].number
+            // "7-й"
+            if tokens[last].points && t.gap == "-" && s.start == tokens[last].end + 1 && is_one_of(t.word, NUMBER_ENDINGS) {
+                tokens[last].end = t.end
+                continue
+            }
+            // "сто двадцать второй"
+            let joins = p >= 20 && p < 100 && p % 10 == 0 && t.number < 10 || p == 100 && t.number < 100
+            if joins && t.number > 0 && !tokens[last].points && t.gap == "" {
+                tokens[last].number += t.number
+                tokens[last].points = t.points
+                tokens[last].end = t.end
+                continue
+            }
+        }
+        tokens.push(t)
+    }
+    tokens
+}
+
+priv const NUMBER_ENDINGS: str = " й я е ю го му м х ой ый ая ом ую ти "
+
+priv fn spoken_number(word: str) -> Option<(u64, bool)> {
+    if word.starts_with("треть") && word != "треть" { return .Some((3, true)) }
+    for (count, place, n) in SPOKEN_NUMBERS {
+        if word == single_consonants(count) { return .Some((n, false)) }
+        if is_form_of(word, single_consonants(place)) { return .Some((n, true)) }
+    }
+    .None
+}
+
+priv const SPOKEN_NUMBERS: [(str, str, u64); 28] = [
+    ("один", "первый", 1), ("два", "второй", 2), ("три", "третий", 3), ("четыре", "четвертый", 4),
+    ("пять", "пятый", 5), ("шесть", "шестой", 6), ("семь", "седьмой", 7), ("восемь", "восьмой", 8),
+    ("девять", "девятый", 9), ("десять", "десятый", 10), ("одиннадцать", "одиннадцатый", 11),
+    ("двенадцать", "двенадцатый", 12), ("тринадцать", "тринадцатый", 13), ("четырнадцать", "четырнадцатый", 14),
+    ("пятнадцать", "пятнадцатый", 15), ("шестнадцать", "шестнадцатый", 16), ("семнадцать", "семнадцатый", 17),
+    ("восемнадцать", "восемнадцатый", 18), ("девятнадцать", "девятнадцатый", 19), ("двадцать", "двадцатый", 20),
+    ("тридцать", "тридцатый", 30), ("сорок", "сороковой", 40), ("пятьдесят", "пятидесятый", 50),
+    ("шестьдесят", "шестидесятый", 60), ("семьдесят", "семидесятый", 70), ("восемьдесят", "восьмидесятый", 80),
+    ("девяносто", "девяностый", 90), ("сто", "сотый", 100),
+]
+
+/// A book named in the phrase, by its first token and the one after its last.
+priv struct Book {
+    /// "" when it may be one of several.
+    code: str
+    at: u64
+    after: u64
+}
+
+priv fn named_books(tokens: [Token]) -> Vec<Book> {
+    let names = [(codes.split(" "), glossary_words(name)) for (codes, name) in BOOKS]
+    let books: Vec<Book> = []
+    let at: u64 = 0
+    while at < tokens.len() {
+        let after = at + 1
+        for (codes, name) in names {
+            if at + name.len() > tokens.len() { continue }
+            let fits = true
+            for i in 0..name.len() { fits = fits && is_form_of(tokens[at + i].word, name[i]) }
+            if !fits { continue }
+            after = at + name.len()
+            let is_baptist = after < tokens.len() && tokens[after].word.starts_with("крестител")
+            if !is_baptist { books.push(Book { code: one_of(codes, tokens, at), at, after }) }
+            break
+        }
+        at = after
+    }
+    books
+}
+
+/// Which of the books that share a name: "первое послание к Коринфянам".
+priv fn one_of(codes: [str], tokens: [Token], at: u64) -> str {
+    if codes.len() == 1 { return codes[0].clone() }
+    let is_john = codes[0] == "JHN"
+    let is_letter = false
+    let i = at
+    while i > 0 {
+        i -= 1
+        let t = tokens[i]
+        if t.number > 0 {
+            let n = if is_john { t.number } else { t.number - 1 }
+            // "В 15 главе Иоанна" does not come here: "главе" stands between.
+            return if t.points && n < codes.len() { codes[n].clone() } else { "" }
+        }
+        if t.word.starts_with("послани") { is_letter = true }
+        if t.word != "к" && !t.word.starts_with("послани") && !t.word.starts_with("книг") && !t.word.starts_with("апостол")
+            && !t.word.starts_with("павл") && !t.word.starts_with("свят") && !t.word.starts_with("соборн") { break }
+    }
+    if is_john && !is_letter { codes[0].clone() } else { "" }
+}
+
+/// The numbers of the phrase that name a place, by token.
+priv struct Found {
+    chapters: Vec<u64>
+    verses: Vec<u64>
+}
+
+priv fn Found.has(f: Found, i: u64) -> bool { f.chapters.contains(i) || f.verses.contains(i) }
+
+/// Whether token `i` is a number that no label has.
+priv fn Found.is_free(f: Found, tokens: [Token], i: u64) -> bool { i < tokens.len() && tokens[i].points && !f.has(i) }
+
+/// "3 глава", "глава 3", "46-й псалом", "7-й, восьмой стих", "с 11 по 17 стихи", "стихи 3-5".
+priv fn Found.read_label(mut f: Found, tokens: [Token], i: u64) {
+    let label = tokens[i].word
+    let is_verse = is_form_of(label, "стих") && label != "стихов"
+    let is_psalm = is_one_of(label, " псалом псалме псалма ")
+    if !is_verse && !is_psalm && !(is_form_of(label, "глава") && label != "глав") { return }
+    let before = [j for j in numbers_before(tokens, i) if !f.has(j)]
+    let after = [j for j in numbers_after(tokens, i) if !f.has(j)]
+    // "Два стиха" and "2 псалма" are counted, not named.
+    let counts = is_one_of(label, " стиха псалма ") && before.len() == 1 && tokens[before[0]].number < 5
+        && !(before[0] > 0 && is_one_of(tokens[before[0] - 1].word, " с со до "))
+    if !is_verse {
+        if !before.is_empty() && tokens[before[0]].points && !counts {
+            f.chapters.push(before[0])
+        } else if !after.is_empty() {
+            f.chapters.push(after[0])
+        }
+        return
+    }
+    if before.is_empty() {
+        f.verses.append_copy(after)
+    } else if tokens[before[0]].points && !counts {
+        let first = before[before.len() - 1]
+        if first >= 2 && is_until(tokens[first - 1]) && tokens[first - 2].number > 0 { before.push(first - 2) }
+        before.reverse()
+        f.verses.append_copy(before)
+    }
+    // "с 35 стиха по 58"
+    if i + 2 < tokens.len() && is_until(tokens[i + 1]) && tokens[i + 2].number > 0 { f.verses.push(i + 2) }
+}
+
+priv fn is_until(t: Token) -> bool { t.word == "по" || t.word == "до" }
+
+/// "Колосянам 3:16", "Матфея 19, 3", "Иуды 3".
+priv fn Found.read_after(mut f: Found, tokens: [Token], book: Book) {
+    let i = book.after
+    if !f.is_free(tokens, i) || tokens[i].gap != "" || is_counted(tokens, i) { return }
+    if ONE_CHAPTER.contains(book.code) && !book.code.is_empty() {
+        f.verses.push(i)
+        return
+    }
+    let has_verse = f.is_free(tokens, i + 1) && is_one_of(tokens[i + 1].gap, " : . , ")
+    let has_last = has_verse && f.is_free(tokens, i + 2) && tokens[i + 2].gap == "-"
+    f.chapters.push(i)
+    if has_verse { f.verses.push(i + 1) }
+    if has_last { f.verses.push(i + 2) }
+}
+
+/// The numbers right before the label, the nearest first: "6, 7", "8 и 9", "13-14".
+priv fn numbers_before(tokens: [Token], label: u64) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let i = label
+    let gap = tokens[i].gap
+    while i > 0 && (gap == "" || !found.is_empty() && is_one_of(gap, " , - – — ")) {
+        i -= 1
+        if tokens[i].word == "и" && !found.is_empty() && i > 0 { i -= 1 }
+        if tokens[i].number == 0 { break }
+        found.push(i)
+        gap = tokens[i].gap
+    }
+    found
+}
+
+/// The numbers right after the label, in order.
+priv fn numbers_after(tokens: [Token], label: u64) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let i = label + 1
+    while i < tokens.len() {
+        if !found.is_empty() && tokens[i].word == "и" && i + 1 < tokens.len() { i += 1 }
+        let gap = tokens[i].gap
+        if tokens[i].number == 0 || is_counted(tokens, i) || !(gap == "" || !found.is_empty() && is_one_of(gap, " , - – — ")) { break }
+        found.push(i)
+        i += 1
+    }
+    found
+}
+
+/// "Псалом 2 раза", "Иоанну 30 лет".
+priv fn is_counted(tokens: [Token], i: u64) -> bool {
+    if i + 1 >= tokens.len() || tokens[i + 1].gap != "" { return false }
+    for begin in ["раз", "год", "лет", "дн", "час", "минут", "процент", "человек"] {
+        if tokens[i + 1].word.starts_with(begin) { return true }
+    }
+    false
+}
+
+/// The code of the book next to the numbers; "" without numbers.
+priv fn nearest(books: [Book], found: Found) -> str {
+    let (code, least): (str, u64) = ("", std.u64.MAX)
+    for book in books {
+        for list in [found.chapters.view_of(), found.verses.view_of()] {
+            for i in list {
+                let distance = if i > book.at { i - book.at } else { book.at - i }
+                if distance < least {
+                    least = distance
+                    code = book.code.clone()
+                }
+            }
+        }
+    }
+    code
+}
+
+/// `new` in the form of the number `old`: "47" for "46", "6-й" for "7-й" and for "седьмой".
+priv fn renumbered(old: str, new: u64) -> str {
+    let digits: u64 = 0
+    while digits < old.len() && old.byte(digits) >= '0' && old.byte(digits) <= '9' { digits += 1 }
+    if digits > 0 { return "$new${old[digits..]}" }
+    for (ending, short) in [("го", "го"), ("му", "му"), ("м", "м"), ("я", "я"), ("ю", "ю"), ("й", "й"), ("е", "е"), ("х", "х")] {
+        if old.ends_with(ending) { return "$new-$short" }
+    }
+    "$new"
+}
+
+/// Dictionary forms, as in the glossary, and the codes of the books with that name in the order of
+/// their numbers. The Gospel of John comes before his letters.
+priv const BOOKS: [(str, str); 71] = [
+    ("GEN", "Бытие"), ("EXO", "Исход"), ("LEV", "Левит"), ("NUM", "Числа"), ("NUM", "Чисел"), ("DEU", "Второзаконие"),
+    ("JOS", "Навин"), ("JDG", "Судьи"), ("JDG", "Судей"), ("RUT", "Руфь"), ("1SA 2SA 1KI 2KI", "Царств"),
+    ("1SA 2SA", "Самуил"), ("1CH 2CH", "Паралипоменон"), ("1CH 2CH", "Хроник"), ("EZR", "Ездра"), ("NEH", "Неемия"),
+    ("EST", "Есфирь"), ("JOB", "Иов"), ("PSA", "Псалом"), ("PSA", "Псалтирь"), ("PSA", "Псалтырь"), ("PRO", "Притча"),
+    ("ECC", "Екклесиаст"), ("ECC", "Экклесиаст"), ("ECC", "Экклезиаст"), ("SNG", "Песнь Песней"), ("ISA", "Исаия"),
+    ("ISA", "Исайя"), ("LAM", "Плач Иеремии"), ("JER", "Иеремия"), ("EZK", "Иезекииль"), ("EZK", "Иезекиль"),
+    ("EZK", "Езекииль"), ("EZK", "Езекиль"), ("DAN", "Даниил"), ("HOS", "Осия"), ("JOL", "Иоиль"), ("AMO", "Амос"),
+    ("OBA", "Авдий"), ("JON", "Иона"), ("MIC", "Михей"), ("NAM", "Наум"), ("HAB", "Аввакум"), ("ZEP", "Софония"),
+    ("HAG", "Аггей"), ("ZEC", "Захария"), ("MAL", "Малахия"), ("MAT", "Матфей"), ("MAT", "Матвей"), ("MRK", "Марк"),
+    ("LUK", "Лука"), ("JHN 1JN 2JN 3JN", "Иоанн"), ("ACT", "Деяния"), ("ROM", "Римлянам"), ("1CO 2CO", "Коринфянам"),
+    ("GAL", "Галатам"), ("EPH", "Ефесянам"), ("EPH", "Эфесянам"), ("PHP", "Филиппийцам"), ("COL", "Колоссянам"),
+    ("1TH 2TH", "Фессалоникийцам"), ("1TH 2TH", "Солунянам"), ("1TI 2TI", "Тимофей"), ("TIT", "Тит"), ("PHM", "Филимон"),
+    ("HEB", "Евреям"), ("JAS", "Иаков"), ("1PE 2PE", "Петр"), ("JUD", "Иуда"), ("REV", "Откровение"), ("REV", "Апокалипсис"),
+]

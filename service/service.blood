@@ -27,8 +27,9 @@ pub enum Event {
     Listening
     /// The loudest sample of the last 0.1 seconds, from 0 to 1.
     Level { peak: f32 }
-    /// `problem` says why nobody hears it. `at_ms` counts from `Listening`.
-    Phrase { id: u64, at_ms: u64, russian: str, english: str, delay_ms: u64, problem: str }
+    /// `problem` says why nobody hears it. `at_ms` counts from `Listening`. `reference` names the verse
+    /// whose words are in `english`: "John 3:16, KJV".
+    Phrase { id: u64, at_ms: u64, russian: str, english: str, reference: str = "", delay_ms: u64, problem: str }
     /// What the phones should play now, 24 kHz mono. Only when `Controls.has_phones`.
     Spoken { english: str, samples: Vec<f32> }
     /// Something a person should know while the service goes on. `about` is enough to say it in plain

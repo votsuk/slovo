@@ -32,6 +32,8 @@ pub struct Places {
     pub folder: str
     /// The `PATH`. An app that was opened with a double click has one without Homebrew.
     pub path: str
+    /// The folder of the Bible that comes with the app.
+    pub bibles: str
     pub installed: Installed
 }
 
@@ -84,7 +86,7 @@ needs {
 } {
     while (try starts.recv()).ok() is .Some(chosen) {
         let setup = service.Setup {
-            installed: service.Installation { translation: chosen.translation.clone(), speech: chosen.speech.clone(), ..places.models() },
+            installed: service.Installation { translation: chosen.translation.clone(), speech: chosen.speech.clone(), bible: chosen.bible.clone(), bibles: places.bibles.clone(), ..places.models() },
             source: chosen.source.clone(),
             output_id: chosen.output_id.clone(),
             results_folder: "${places.folder}/services/${chosen.folder}",

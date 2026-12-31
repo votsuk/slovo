@@ -29,6 +29,7 @@ Parts by others, under licenses of their own
 
 desktop/                       Blood, MIT License: desktop/LICENSE
 app/look_icons.blood           drawings from Hex, Rune and Lucide: app/icons-LICENSE.txt
+bibles/                        see "The Bibles" below
 app/fonts/                     Inter, SIL Open Font License: app/fonts/Inter-LICENSE.txt
 site/public/fonts/             site/public/fonts/LICENSE.txt
 site/public/sounds/            site/public/sounds/LICENSE.txt
@@ -38,3 +39,23 @@ The finished app also contains libraries that are downloaded when it is built.
 Their licenses are inside it, in Resources/licenses. tools/build-deps.sh names
 the source of each, also of eSpeak NG (GPL 3 or later) in the app for the Mac. The models are separate
 works that people download themselves, each with a license of its own.
+
+
+The Bibles
+
+bibles/kjv.txt, and web.txt and msb.txt, which people download in the app, put
+the Russian Synodal Bible of 1876 beside an English one. The texts are from
+eBible.org and are in the public domain: the King James Version, the World
+English Bible and the Majority Standard Bible. In the United Kingdom the King
+James Version belongs to the Crown, and printing it there needs permission.
+"World English Bible" is a trademark of eBible.org. The words of its verses are
+unchanged; its headings are left out.
+
+Which verse belongs to which comes from the Copenhagen Alliance's
+versification-specification, CC BY-SA 4.0, with corrections:
+https://github.com/Copenhagen-Alliance/versification-specification
+So these three files, as they put the Bibles side by side, are under the same
+license and not under the GNU General Public License:
+https://creativecommons.org/licenses/by-sa/4.0/
+The words of the Bibles themselves stay free for everyone.
+tools/make-bibles.py makes the files and names every source.

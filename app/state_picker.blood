@@ -49,14 +49,16 @@ pub struct OfferedModel {
 
 // What is chosen.
 
-/// The model in the settings, or the recommended one when that cannot run here.
+/// The model in the settings, or the recommended one when that cannot run here. The recommended Bible
+/// comes with the app, so it also stands in for one whose file is gone.
 pub fn State.chosen(s: State, job: service.Job) -> str {
     let set = match job {
         .Hearing => service.GIGAAM
         .Translation => s.settings.translation
         .Speech => s.settings.speech
+        .Bible => s.settings.bible
     }
-    if service.model(set) is .Some(m) && m.job == job && s.can_run(set) { return set.clone() }
+    if service.model(set) is .Some(m) && m.job == job && s.can_run(set) && (job != .Bible || s.has_model(set)) { return set.clone() }
     first_of(job)
 }
 
@@ -66,12 +68,15 @@ fn first_of(job: service.Job) -> str {
         .Hearing => service.GIGAAM
         .Translation => service.HY_7B
         .Speech => service.PHONON
+        .Bible => service.KJV
     }
 }
 
 fn State.can_run(s: State, id: str) -> bool { if s.models is .Some(m) { !m.unfit.contains(id) } else { true } }
 
-pub fn State.has_model(s: State, id: str) -> bool { s.models is .Some(m) && m.installed.contains(id) }
+pub fn State.has_model(s: State, id: str) -> bool { comes_with_the_app(id) || s.models is .Some(m) && m.installed.contains(id) }
+
+priv fn comes_with_the_app(id: str) -> bool { service.model(id) is .Some(m) && m.files.is_empty() }
 
 pub fn State.is_ready(s: State, job: service.Job) -> bool { s.has_model(s.chosen(job)) }
 
@@ -89,6 +94,7 @@ fn State.models_strip(s: State) -> Option<Strip> {
         .Translation => "translation"
         .Speech => "text-to-speech"
         .Hearing => "speech-to-text"
+        .Bible => "Bible"
     } for job in open]
     .Some(Strip { tone: .Warning, what: "Slovo needs its models before it can translate.", advice: "Download them in Languages: ${std.text.join(names, ", ")}." })
 }
@@ -149,6 +155,7 @@ fn State.take_model(mut s: State, id: str) -> Vec<Ask> {
         .Hearing => return []
         .Translation => { s.settings.translation = id.clone() }
         .Speech => { s.settings.speech = id.clone() }
+        .Bible => { s.settings.bible = id.clone() }
     }
     [.Save]
 }
@@ -156,7 +163,7 @@ fn State.take_model(mut s: State, id: str) -> Vec<Ask> {
 /// One that is in use stays: without it nothing can start.
 pub fn State.can_delete(s: State, id: str) -> bool {
     let .Some(m) = service.model(id) else { return false }
-    s.can_change_sound() && s.has_model(id) && s.chosen(m.job) != id
+    s.can_change_sound() && s.has_model(id) && !comes_with_the_app(id) && s.chosen(m.job) != id
 }
 
 fn State.delete_model(mut s: State, id: str) -> Vec<Ask> {
@@ -278,7 +285,7 @@ pub fn blurb(id: str) -> str {
     ""
 }
 
-priv const BLURBS: [(str, str); 14] = [
+priv const BLURBS: [(str, str); 17] = [
     (service.HY_7B, "Careful with Bible verses and church words"),
     (service.INDEX, "As accurate, and a little freer with words"),
     (service.HY_SMALL, "Quick and small, but it gets Bible verses wrong"),
@@ -293,6 +300,9 @@ priv const BLURBS: [(str, str); 14] = [
     (service.MING, "Listeners like it a little better than Phonon, but it skipped words in our test"),
     (service.MAGPIE, "Five voices that listeners like as much as Kokoro's"),
     (service.DRAMA, "The voice that listeners like best of all free ones"),
+    (service.KJV, "The classic words that many know by heart"),
+    (service.WEB, "Modern English that keeps close to the old wording"),
+    (service.MSB, "Modern English that is easy to follow"),
 ]
 
 /// What someone has to know before they download it, or "".
@@ -340,8 +350,19 @@ priv fn fewer(n: u64, text: str) -> Fact { Fact { text: text.clone(), score: .So
 
 priv fn decimal(tenths: u64) -> str { "${tenths / 10}.${tenths % 10}" }
 
-/// The rows of the comparison for models that stand side by side.
+/// How each Bible sounds.
+priv const SAMPLES: [(str, str); 3] = [
+    (service.KJV, "For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life."),
+    (service.WEB, "For God so loved the world, that he gave his only born Son, that whoever believes in him should not perish, but have eternal life."),
+    (service.MSB, "For God so loved the world that He gave His one and only Son, that everyone who believes in Him shall not perish but have eternal life."),
+]
+
+/// The rows of the comparison for models that stand side by side. Bibles are compared by a verse.
 pub fn measures(job: service.Job, ids: [str]) -> Vec<Measure> {
+    if job is .Bible {
+        let verses = [std.text.join([verse.clone() for (known, verse) in SAMPLES if known == id], "") for id in ids]
+        return [Measure { label: "John 3:16", values: verses, best: .None }]
+    }
     let labels: Vec<str> = if job is .Speech { ["Time per phrase", "Listeners' score", "Voices", "Memory"] } else { ["Wrong meaning", "Small mistakes", "Time per phrase", "Memory"] }
     let known = [facts(id) for id in ids]
     let rows: Vec<Measure> = []

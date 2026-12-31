@@ -1,0 +1,226 @@
+/// Finds where in a long text a few spoken words come from, though some were misheard, left out or
+/// put in another form.
+namespace core
+
+/// A long text, prepared for searching. Words are numbers here: two that share their first 5 letters
+/// are one, because Russian endings change with every case and the recognizer often mistakes them.
+struct Finder {
+    /// The text, word by word.
+    text: Vec<u32>
+    numbers: Map<str, u32>
+    /// By number, the first 4 letters, as a number too. Words that share them are taken for each other.
+    begins: Vec<u32>
+    begin_numbers: Map<str, u32>
+    /// By number, how much it says that this word was found: "и" says little.
+    weights: Vec<f64>
+    /// Where each pair of neighbours stands, and each pair with one word between: `pair_key` and the
+    /// place in one number, in order.
+    pairs: Vec<u64>
+}
+
+/// A spoken word, looked up.
+@derive(Copy)
+struct Spoken {
+    number: u32
+    begin: u32
+    weight: f64
+}
+
+/// Spoken word `spoken` is word `at` of the text.
+@derive(Copy, Eq, Show)
+struct Hit {
+    spoken: u64
+    at: u64
+}
+
+/// The best way to lay the spoken words over a part of the text.
+struct Match {
+    score: f64
+    /// In order. Empty when nothing fits.
+    hits: Vec<Hit>
+}
+
+/// For a word that the text does not have.
+priv const UNKNOWN: u32 = 0xFFFF_FFFF
+priv const UNKNOWN_WEIGHT: f64 = 10.0
+/// What it costs that a word was said differently, and that one is missing on either side.
+priv const DIFFERENT: f64 = 2.5
+priv const MISSING: f64 = 2.0
+/// More than the numbers and places there can be.
+priv const LIMIT: u64 = 1 << 20
+
+fn Finder.new() -> Finder {
+    Finder { text: [], numbers: Map.new(), begins: [], begin_numbers: Map.new(), weights: [], pairs: [] }
+}
+
+/// Adds one word of the text. `finish` must follow the last one.
+fn Finder.add(mut f: Finder, word: str) {
+    let short = first_letters(word, 5)
+    let number = number_of(mut f.numbers, short)
+    if number.to_u64() == f.begins.len() {
+        f.begins.push(number_of(mut f.begin_numbers, first_letters(short, 4)))
+        f.weights.push(0.0)
+    }
+    f.weights[number.to_u64()] += 1.0
+    f.text.push(number)
+}
+
+fn Finder.finish(mut f: Finder) {
+    let total = f.text.len().to_f64()
+    for w in mut f.weights { w = std.f64.ln(total / w) }
+    for gap in 1..=2 {
+        for at in 0..std.u64.saturating_sub(f.text.len(), gap) {
+            f.pairs.push(pair_key(f.text[at], f.text[at + gap], gap) * LIMIT + at)
+        }
+    }
+    f.pairs.sort_unstable()
+}
+
+priv fn pair_key(a: u32, b: u32, gap: u64) -> u64 { (a.to_u64() * LIMIT + b.to_u64()) * 2 + gap - 1 }
+
+priv fn number_of(mut numbers: Map<str, u32>, word: str) -> u32 {
+    if numbers.lookup(word) is .Some(n) { return n }
+    let n = numbers.len().to_u32()
+    numbers.insert(word.clone(), n)
+    n
+}
+
+priv fn first_letters(word: str, count: u64) -> str {
+    let end: u64 = 0
+    let n: u64 = 0
+    for c in word.chars() {
+        if n == count { break }
+        end += std.text.from_scalar(c).len()
+        n += 1
+    }
+    word[..end].clone()
+}
+
+fn Finder.look_up(f: Finder, words: [str]) -> Vec<Spoken> {
+    let terms: Vec<Spoken> = []
+    for word in words {
+        let short = first_letters(word, 5)
+        let begin = f.begin_numbers.lookup(first_letters(short, 4)) ?? UNKNOWN
+        terms.push(match f.numbers.lookup(short) {
+            .Some(n) => Spoken { number: n, begin, weight: f.weights[n.to_u64()] }
+            .None => Spoken { number: UNKNOWN, begin, weight: UNKNOWN_WEIGHT }
+        })
+    }
+    terms
+}
+
+fn Finder.is_same(f: Finder, term: Spoken, at: u64) -> bool { term.begin == f.begins[f.text[at].to_u64()] }
+
+/// Lays `spoken` over the words `from..to` of the text (Smith and Waterman's local alignment).
+fn Finder.compare(f: Finder, spoken: [Spoken], from: u64, to: u64) -> Match {
+    let wide = to - from + 1
+    let scores: Vec<f64> = Vec.filled((spoken.len() + 1) * wide, 0.0)
+    let steps: Vec<u8> = Vec.filled((spoken.len() + 1) * wide, NOWHERE)
+    let end: u64 = 0
+    for i in 1..=spoken.len() {
+        let term = spoken[i - 1]
+        for j in 1..wide {
+            let here = i * wide + j
+            let same = f.is_same(term, from + j - 1)
+            let ways = [
+                (scores[here - wide - 1] + if same { term.weight } else { -DIFFERENT }, if same { SAME } else { OTHER }),
+                (scores[here - wide] - MISSING, ONLY_SPOKEN),
+                (scores[here - 1] - MISSING, ONLY_WRITTEN),
+            ]
+            for (score, step) in ways {
+                if score > scores[here] {
+                    scores[here] = score
+                    steps[here] = step
+                }
+            }
+            if scores[here] > scores[end] { end = here }
+        }
+    }
+    let hits: Vec<Hit> = []
+    let here = end
+    while steps[here] != NOWHERE {
+        let step = steps[here]
+        if step == SAME { hits.push(Hit { spoken: here / wide - 1, at: from + here % wide - 1 }) }
+        here -= if step == ONLY_SPOKEN { wide } else if step == ONLY_WRITTEN { 1 } else { wide + 1 }
+    }
+    hits.reverse()
+    Match { score: scores[end], hits }
+}
+
+/// How `compare` came to a place.
+priv const NOWHERE: u8 = 0
+priv const SAME: u8 = 1
+priv const OTHER: u8 = 2
+priv const ONLY_SPOKEN: u8 = 3
+priv const ONLY_WRITTEN: u8 = 4
+
+/// Places this many words apart are looked at together, and so many of them, the likeliest first.
+priv const STRIDE: u64 = 4
+priv const CANDIDATES: u64 = 25
+
+/// The likeliest places in the whole text. Every pair of spoken words votes for the places where the
+/// phrase would begin; a pair that is everywhere has little to say.
+fn Finder.search(f: Finder, spoken: [Spoken]) -> Vec<Match> {
+    let votes: Map<u64, f64> = Map.new()
+    // So that a phrase that began before the text does not begin below zero.
+    let shift = (spoken.len() / STRIDE + 1) * STRIDE
+    for gap in 1..=2 {
+        for i in 0..std.u64.saturating_sub(spoken.len(), gap) {
+            let (a, b) = (spoken[i].number, spoken[i + gap].number)
+            if a == UNKNOWN || b == UNKNOWN { continue }
+            let key = pair_key(a, b, gap)
+            let (first, end) = (f.pairs_before(key * LIMIT), f.pairs_before((key + 1) * LIMIT))
+            if first == end { continue }
+            let vote = 1.0 / (1.0 + std.f64.ln((end - first).to_f64()))
+            for p in first..end {
+                let begin = (f.pairs[p] % LIMIT + shift - i) / STRIDE
+                votes.insert(begin, (votes.lookup(begin) ?? 0.0) + vote)
+            }
+        }
+    }
+    let begins = [(vote, begin) for (begin, vote) in votes.entries()]
+    begins.sort_by { a, b => if a.0 > b.0 || a.0 == b.0 && a.1 < b.1 { .Less } else { .Greater } }
+    let found: Vec<Match> = []
+    for (_, begin) in begins.slice(0, std.num.min(CANDIDATES, begins.len())) {
+        let from = std.u64.saturating_sub(begin * STRIDE, shift + STRIDE)
+        let to = std.num.min(f.text.len(), begin * STRIDE + spoken.len() + 10 - shift)
+        let m = f.compare(spoken, from, to)
+        if !m.hits.is_empty() { found.push(m) }
+    }
+    found
+}
+
+/// How many of `pairs` are smaller than this.
+priv fn Finder.pairs_before(f: Finder, key: u64) -> u64 {
+    let (low, high): (u64, u64) = (0, f.pairs.len())
+    while low < high {
+        let middle = (low + high) / 2
+        if f.pairs[middle] < key { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+/// These three need hits.
+fn Match.begin(m: Match) -> u64 { m.hits[0].at }
+
+/// The word after the last one.
+fn Match.end(m: Match) -> u64 { m.hits[m.hits.len() - 1].at + 1 }
+
+/// How much of what was said there, from the first word that fits to the last, does fit.
+fn Match.share_of_spoken(m: Match) -> f64 {
+    m.hits.len().to_f64() / (m.hits[m.hits.len() - 1].spoken + 1 - m.hits[0].spoken).to_f64()
+}
+
+/// The same for what is written there.
+fn Match.share_of_written(m: Match) -> f64 { m.hits.len().to_f64() / (m.end() - m.begin()).to_f64() }
+
+/// The most words in a row that fit.
+fn Match.run(m: Match) -> u64 {
+    let (longest, run): (u64, u64) = (0, 0)
+    for i in 0..m.hits.len() {
+        let next = i > 0 && m.hits[i].at == m.hits[i - 1].at + 1 && m.hits[i].spoken == m.hits[i - 1].spoken + 1
+        run = if next { run + 1 } else { 1 }
+        longest = std.num.max(longest, run)
+    }
+    longest
+}

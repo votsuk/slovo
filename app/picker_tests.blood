@@ -16,7 +16,7 @@ priv fn done(asks: [Ask]) -> str {
         .TrashModel { id } => "trash $id"
         .Save => "save"
         .LookAround => "look"
-        .Start { chosen } => "start with ${chosen.translation} and ${chosen.speech} as ${chosen.voice}"
+        .Start { chosen } => "start with ${chosen.translation} and ${chosen.speech} as ${chosen.voice}${if chosen.bible is .Some(id) && id != service.KJV { ", reading $id" } else { "" }}"
         .Sample { speech, voice, .. } => "$voice of $speech"
         _ => "other"
     } for ask in asks], ", ")
@@ -68,7 +68,7 @@ test "a download can be canceled, and one that failed says why and lets the next
     for id in [service.INDEX, service.HY_SMALL, service.KOKORO] { let _ = on(mut s, .DownloadModel(id.clone())) }
     assert done(on(mut s, .CancelDownload(service.HY_SMALL))) == "" && s.standing(service.HY_SMALL) is .NotInstalled
     assert done(on(mut s, .Failed(.DownloadModel { id: service.INDEX, why: .NoSpace }))) == "get ${service.KOKORO}"
-    assert s.picker_strips()[0].what == "There is not enough room on the disk for this model."
+    assert s.picker_strips()[0].what == "There is not enough room on the disk for this download."
     assert done(on(mut s, .CancelDownload(service.KOKORO))) == "stop"
     // It failed because it was canceled.
     assert on(mut s, .Failed(.DownloadModel { id: service.KOKORO, why: .NoConnection })).is_empty() && s.picker_strips().len() == 1
@@ -132,6 +132,34 @@ test "only a clear difference between models stands out" {
     let rows = measures(.Translation, [service.HY_7B, service.INDEX, service.HY_SMALL])
     assert [row.best for row in rows] == [.None, .None, .Some(2), .Some(2)]
     assert measures(.Translation, [service.HY_7B_LARGE])[3].values[0] == "Not measured"
+}
+
+test "the King James Version is always there, and another Bible can take its place" {
+    let s = with([service.GIGAAM, service.HY_7B, service.PHONON])
+    assert s.standing(service.KJV) is .InUse && s.standing(service.WEB) is .NotInstalled && s.model_text(.Bible) == "King James Version"
+    assert on(mut s, .DownloadModel(service.KJV)).is_empty() && !s.can_delete(service.KJV)
+    assert done(on(mut s, .DownloadModel(service.WEB))) == "get ${service.WEB}"
+    assert done(on(mut s, .ModelArrived(service.WEB))) == "save, look" && s.chosen(.Bible) == service.WEB
+    assert s.standing(service.KJV) is .Installed && !s.can_delete(service.KJV) && !s.can_delete(service.WEB)
+    assert done(on(mut s, .Start)) == "start with ${service.HY_7B} and ${service.PHONON} as default, reading ${service.WEB}"
+    assert on(mut s, .UseVerses(false)).is_empty() && s.settings.speaks_verses
+    let _ = on(mut s, .Service(.Stopped("")))
+    // Its file is gone, and Start works all the same.
+    let _ = on(mut s, .ModelsFound(Models { installed: [service.GIGAAM, service.HY_7B, service.PHONON] }))
+    assert s.chosen(.Bible) == service.KJV && s.can_start()
+}
+
+test "with the switch off no Bible is read" {
+    let s = with([service.GIGAAM, service.HY_7B, service.PHONON])
+    assert done(on(mut s, .UseVerses(true))) == "" && done(on(mut s, .UseVerses(false))) == "save"
+    let asks = on(mut s, .Start)
+    assert asks.any({ ask => ask is .Start { chosen } && chosen.bible.is_none() })
+}
+
+test "every Bible shows how it sounds" {
+    let bibles = [m.id.clone() for m in service.models() if m.job is .Bible]
+    let rows = measures(.Bible, bibles)
+    assert bibles.len() == 3 && rows.len() == 1 && rows[0].values.all({ verse => verse.starts_with("For God so loved the world") })
 }
 
 test "sizes are written as people know them, and no model is without its line" {

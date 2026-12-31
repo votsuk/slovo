@@ -50,6 +50,25 @@ test "every file is complete after each phrase, and silence says why" {
     }
 }
 
+test "a verse is saved with its place, and one that was spoken before is not lost" {
+    provide { std.sys.MemFs } {
+        let r = Results.new("/out")
+        defer r.close()
+        let verse = phrase(1, 0)
+        verse.reference = "John 3:16, KJV"
+        r.add(move verse, [0.5])?
+        let rest = phrase(2, 5000)
+        rest.silence = .Some(.SaidBefore)
+        rest.times.play_start_ms = 0
+        rest.times.play_end_ms = 0
+        r.add(move rest, [])?
+        assert std.sys.Fs.read_text("/out/phrases.jsonl")?.contains("\"reference\":\"John 3:16, KJV\"")
+        assert std.sys.Fs.read_text("/out/transcript.md")?.ends_with("One \\| two (John 3:16, KJV) | |\n| 0:05 | Один \\| два | *Spoken with the line above* | |\n")
+        let whole = r.finish(10_000)?
+        assert whole.spoken == 2 && whole.skipped == 0
+    }
+}
+
 test "words said while nothing could be saved are written once it works" {
     provide { std.sys.MemFs } {
         // A file where the folder should be stands for a full disk.

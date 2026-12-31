@@ -1,0 +1,22 @@
+namespace core
+
+test "old spellings are written as they sound" {
+    assert aloud("Thus saith the Lord GOD; I am the LORD.") == "Thus saith the Lord God; I am the Lord."
+    assert aloud("shewbread and Cæsar's") == "showbread and Caesar's"
+    assert aloud("Shew us the Father, and it sufficeth us.") == "Show us the Father, and it sufficeth us."
+    assert aloud("Let him eschew evil, and he shewed them") == "Let him eschew evil, and he showed them"
+    assert aloud("the USA") == "the USA"
+}
+
+test "nothing hangs at the end" {
+    for text in ["For God so loved the world,", "For God so loved the world:—", "For God so loved the world;”", "For God so loved the world"] {
+        assert aloud(text) == "For God so loved the world"
+    }
+    assert aloud("whom shall I fear?") == "whom shall I fear?"
+    assert aloud("“Amen!”") == "“Amen!"
+}
+
+test "Selah is a mark for singers, but also a city" {
+    assert aloud("for ever and ever. Selah.") == "for ever and ever."
+    assert aloud("and took Selah by war,") == "and took Selah by war"
+}

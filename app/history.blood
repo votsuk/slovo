@@ -13,10 +13,16 @@ pub struct PastService {
 pub struct Line {
     pub at_ms: u64
     pub russian: str
+    /// "" when it was spoken with the line above, because a verse is spoken in whole clauses.
     pub english: str
+    /// Where in the Bible it is from: "John 3:16, KJV".
+    pub reference: str = ""
     /// Whether the listeners heard it. English that was refused may be a wrong verse, so it is never shown.
     pub spoken: bool
 }
+
+/// Whether the listeners heard a phrase, by its `service.Event.Phrase.problem`.
+pub fn was_heard(problem: str) -> bool { problem.is_empty() || problem == service.SAID_BEFORE }
 
 /// "2026-12-27 10-00-00": sorts by time, and Windows allows it.
 pub fn folder_name(at: std.time.DateTime) -> str { std.time.format_civil(at, "%Y-%m-%d %H-%M-%S") }
@@ -74,7 +80,7 @@ pub fn Line.time_text(l: Line) -> str { clock_text(l.at_ms) }
 
 /// What to show under the Russian.
 pub fn Line.english_text(l: Line) -> str {
-    if l.spoken { l.english.clone() } else { "Not translated. Listeners heard nothing here." }
+    if !l.spoken { "Not translated. Listeners heard nothing here." } else if l.english.is_empty() { "Spoken with the line above." } else { l.english.clone() }
 }
 
 /// The part of `summary.json` that the list shows.
@@ -89,6 +95,8 @@ priv struct Totals {
 priv struct Saved {
     russian: str
     english: str
+    /// Services from before there were Bibles have none.
+    reference: str = ""
     problem: str
     times: SavedTimes
 }
@@ -133,7 +141,8 @@ pub fn read_service(path: str) -> Vec<Line> needs { std.sys.Fs } fails { std.sys
         at_ms: s.times.spoken_start_ms,
         russian: s.russian.clone(),
         english: s.english.clone(),
-        spoken: s.problem.is_empty(),
+        reference: s.reference.clone(),
+        spoken: was_heard(s.problem),
     } for s in saved_phrases(path)?]
 }
 

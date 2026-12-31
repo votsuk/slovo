@@ -15,6 +15,7 @@ pub fn main() -> u8 {
         let setup = service.Setup {
             installed: service.Installation {
                 translation: std.path.file_name(args[2]) ?? "",
+                bible: .Some(service.KJV.clone()),
                 ..service.Installation.find(std.path.parent(args[2]) ?? ".", std.sys.Env.var("PATH") ?? "")
             },
             source: .Recording(args[0].clone()),

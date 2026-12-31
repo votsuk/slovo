@@ -4,6 +4,8 @@ namespace app
 priv const LABEL_WIDTH: f32 = 148.0
 priv const HEAD_HEIGHT: f32 = 104.0
 priv const MEASURE_HEIGHT: f32 = 40.0
+/// For a whole verse.
+priv const VERSE_HEIGHT: f32 = 132.0
 priv const ACTION_HEIGHT: f32 = 56.0
 priv const CELL_PAD: f32 = 14.0
 /// Holds the bar still while the digits grow.
@@ -18,7 +20,12 @@ priv const LIST_MOST: f32 = 440.0
 priv const CROSS_WIDTH: f32 = 28.0
 
 pub fn model_picker(s: State, p: Picker, mut v: ui.View<Msg>) {
-    let title = if p.job is .Speech { "Text-to-speech model" } else { "Translation model" }
+    let title = match p.job {
+        .Hearing => "Speech-to-text model"
+        .Translation => "Translation model"
+        .Speech => "Text-to-speech model"
+        .Bible => "English Bible"
+    }
     sheet(mut v, "models", title, SHEET_WIDTH, .CloseModels) { mut v =>
         sheet_header(mut v, title, .CloseModels, if p.all { .Some(.ShowAllModels(false)) } else { .None })
         let strips = s.picker_strips()
@@ -34,12 +41,13 @@ pub fn model_picker(s: State, p: Picker, mut v: ui.View<Msg>) {
 priv fn side_by_side(s: State, job: service.Job, mut v: ui.View<Msg>) {
     let shown = s.compared(job)
     let rows = measures(job, [o.model.id.clone() for o in shown])
+    let row_height = if job is .Bible { VERSE_HEIGHT } else { MEASURE_HEIGHT }
     let w = (SHEET_WIDTH - 2.0 * SHEET_PAD - LABEL_WIDTH) / shown.len().to_f32()
     v.row("compare", ui.Box { pad: ui.Insets { left: SHEET_PAD, top: SPACE_SMALL, right: SHEET_PAD, bottom: SPACE_SMALL } }) { mut v =>
         v.col("labels", ui.Box { w: .Fixed { pt: LABEL_WIDTH } }) { mut v =>
             v.spacer("head", .Fill, .Fixed { pt: HEAD_HEIGHT })
             for i in 0..rows.len() {
-                v.col_ix(i, ui.Box {}) { mut v => cell(mut v, MEASURE_HEIGHT, 0.0) { mut v => words(mut v, "label", rows[i].label, .Muted) } }
+                v.col_ix(i, ui.Box {}) { mut v => cell(mut v, row_height, 0.0) { mut v => words(mut v, "label", rows[i].label, .Muted) } }
             }
             cell(mut v, ACTION_HEIGHT, 0.0) { mut _v => }
         }
@@ -58,7 +66,7 @@ priv fn side_by_side(s: State, job: service.Job, mut v: ui.View<Msg>) {
                     if caution.is_empty() { v.text_box("blurb", blurb(o.model.id), .Fill, .Fill, v.style(Voice.Note.style())) } else { v.text_box("caution", caution, .Fill, .Fill, v.style(ui.Style { color: .Some(WARNING), ..Voice.Note.style() })) }
                 }
                 for i in 0..rows.len() {
-                    v.col_ix(i, ui.Box {}) { mut v => cell(mut v, MEASURE_HEIGHT, CELL_PAD) { mut v =>
+                    v.col_ix(i, ui.Box {}) { mut v => cell(mut v, row_height, CELL_PAD) { mut v =>
                         words(mut v, "value", rows[i].values[at], if rows[i].best == .Some(at) { .Body } else { .Muted })
                     } }
                 }

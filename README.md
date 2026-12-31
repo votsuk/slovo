@@ -34,6 +34,8 @@ To practice without a preacher, choose a recording in Audio: WAV, MP3 or FLAC, a
 
 If the app says that the translation stopped by itself, `last-problem.txt` in the folder below says why.
 
+When the preacher reads from the Russian Synodal Bible, listeners hear the same verse from a published English Bible and not a translation of it. The King James Version is in the app. Two in modern English can be downloaded under **Languages**, where this can also be switched off.
+
 Everything is kept in one folder: `settings.json`, the models, and in `services/` one folder for each service, with the files described under "Run the sermon test".
 
 | System | Folder |
@@ -58,11 +60,13 @@ For a computer without internet, get them on another one. With this repository t
 
     tools/get-models.sh models
 
+The World English Bible and the Majority Standard Bible (12 MB each) are chosen there too. The King James Version is already in the app.
+
 More [voices](https://huggingface.co/gradium/phonon-voices/tree/main) for Phonon go into the folder `voices` beside it.
 
 ## Let people listen on their phones
 
-Switch it on in **Listeners**. The first time it takes about a minute to get an address. People scan the code, tap Listen and put on headphones, without an app and without the Wi-Fi of the church. They can lock the phone. The code stays the same, so it can be printed once.
+Switch it on in **Listeners**. The first time it takes about a minute to get an address. People scan the code, tap Listen and put on headphones, without an app and without the Wi-Fi of the church. They can lock the phone. Everything said so far can be read there too, and the words being spoken are white. The code stays the same, so it can be printed once.
 
 The computer needs the internet for this, and so do the phones. Only the English leaves the computer. It goes through [OpenTunnel](https://github.com/anomalyco/opentunnel), encrypted all the way to the phone, but whoever has the code can listen. An hour takes about 15 MB on each phone, and 100 phones need about 3 Mbit/s of upload. Without internet the loudspeaker goes on as before.
 
@@ -104,6 +108,11 @@ Push a tag. GitHub builds the app for every system and publishes them together.
 |---|---|
 | `v0.0.1-dev.1` | a dev version, marked as a pre-release |
 | `v0.0.1` | a stable version, marked as the latest |
+
+The files of the two Bibles to download are in a release of their own, `bibles-1`, which stays as it is: the app knows their checksums. The notes must say where the texts are from and name the license, as in `COPYRIGHT`. Files that differ get a new release and new lines in `service/catalog.blood`. It is marked as a pre-release, so that GitHub never calls it the latest version of Slovo.
+
+    python3 -I tools/make-bibles.py .work/bible-sources .work/bibles
+    gh release create bibles-1 .work/bibles/web.txt .work/bibles/msb.txt --prerelease --title "Bibles for Slovo" --notes-file .work/bibles/notes.md
 
 The tag is the only place where the version is written. Run `blood test` before tagging: GitHub tests only `core`, `app` and `sound`, and on Windows and Linux one recording with the small translation model. There an old version must also update itself to the newest one that is published. The pictures of the window are among the artifacts of the run. When one system fails, nothing is published. Fix it and push the next tag. When GitHub has no Mac free, which happens often, `.github/workflows/rerun.yml` asks again until there is one.
 

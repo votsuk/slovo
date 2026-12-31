@@ -2,13 +2,15 @@
 /// that was tested, so the file behind it never changes.
 namespace service
 
-/// What a model does in a service, which needs one of each.
+/// What a model does in a service, which needs one of each. Bibles are chosen and downloaded like models.
 @derive(Copy, Eq, Show)
 pub enum Job {
     /// Russian speech to Russian text.
     Hearing
     Translation
     Speech
+    /// The English one, next to the Russian Synodal Bible.
+    Bible
 }
 
 @derive(Eq, Show)
@@ -17,12 +19,14 @@ pub struct Model {
     pub id: str
     pub job: Job
     pub name: str
-    /// The first one is the model itself.
+    /// The first one is the model itself. None for what comes with the app.
     pub files: Vec<File>
     /// For a model that speaks through `audiocpp_server`.
     pub engine: Option<narrate.Engine> = .None
     /// The one file is an archive, whose content goes into this folder.
     pub unpacks_into: str = ""
+    /// What a reference to this Bible ends with.
+    pub mark: str = ""
 }
 
 @derive(Eq, Show)
@@ -52,6 +56,10 @@ pub const MAGPIE: str = "magpie-tts-multilingual-357m-q8_0.gguf"
 pub const DRAMA: str = "drama-3-backbone-8bit-experts-Q4_K_S.gguf"
 pub const GIGAAM: str = "gigaam-v4-e2e-rnnt-Q8_0.gguf"
 
+pub const KJV: str = "kjv.txt"
+pub const WEB: str = "web.txt"
+pub const MSB: str = "msb.txt"
+
 priv const VOICE_DETECTION: str = "silero-vad-v6.2-F32.gguf"
 
 /// The best of each job first.
@@ -77,6 +85,9 @@ pub fn models() -> Vec<Model> {
         voice_model(MING, .Ming, "Ming-3.0-tts", "audio-cpp/Ming-3.0-TTS-0.5B-GGUF/resolve/2eb8d37c7f10672e69c8aa33091baa04c461b66c", 1_742_280_896, "fcf2aa25e8e9cf2065a936e506581735c64d6255fb7869f09fbb61a2dde09aa1")
         voice_model(MAGPIE, .Magpie, "Magpie TTS", "$AUDIO_CPP/MagpieTTS-Multilingual-357M-GGUF", 1_562_142_912, "c762503a80f9af75db33379763b923c5c8a00ca79374e1e0d4051e6d68151377")
         voice_model(DRAMA, .Drama, "Fish Audio Drama 3", "Jmica/Drama-3-GGUF/resolve/060acc8e5d9e5d16baf647c775dfe1a1438f5f35", 24_603_394_560, "4ffc1028e0133497a551c5661a6b709639c4ac0da38b8d421ee51f52ab4b0574")
+        Model { id: KJV, job: .Bible, name: "King James Version", files: [], mark: "KJV" }
+        bible(WEB, "World English Bible", "WEB", 12_006_432, "a591edc63343cec0c2aafd0796fe259eaa4679b4148e435e57fcbeb3adfe6b5d")
+        bible(MSB, "Majority Standard Bible", "MSB", 11_596_942, "b5bdd5ce8a68fb7ca02819d6460bb5a436b318ea06e9ba6390c3604b5c1b2c8c")
     ]
 }
 
@@ -101,6 +112,13 @@ priv const AUDIO_CPP: str = "audio-cpp/audio.cpp-gguf/resolve/0dc9c9307387635eb7
 
 priv fn voice_model(id: str, engine: narrate.Engine, name: str, place: str, bytes: u64, sha256: str) -> Model {
     Model { id: id.clone(), job: .Speech, name: name.clone(), files: [hub(id, place, bytes, sha256)], engine: .Some(engine) }
+}
+
+/// Made by tools/make-bibles.py, and published with this project. A new edition needs a new release:
+/// apps that people have go on asking for this one.
+priv fn bible(id: str, name: str, mark: str, bytes: u64, sha256: str) -> Model {
+    let url = "https://github.com/votsuk/slovo/releases/download/bibles-1/$id"
+    Model { id: id.clone(), job: .Bible, name: name.clone(), files: [File { path: id.clone(), url, bytes, sha256: sha256.clone() }], mark: mark.clone() }
 }
 
 /// Its voices are files of their own, which must lie beside it like this.

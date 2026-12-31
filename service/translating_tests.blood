@@ -36,6 +36,33 @@ test "after two bad answers nothing may be spoken" {
     assert prompts.len() == 2
 }
 
+/// What `interpret_all` makes of a phrase, with one answer of the model for every question.
+priv fn with_verse(pieces: [core.Piece], move answers: Vec<std.Result<Option<str>, translate.Error>>) -> str {
+    let asked: u64 = 0
+    let done = try interpret_all(pieces, [], [], { _chat =>
+        asked += 1
+        answers[asked - 1].clone()
+    })
+    match done {
+        .Ok(i) => "$asked asked, ${i.verdict}: ${i.english} (${i.reference}) [${i.refused}]"
+        .Err(e) => explained(e)
+    }
+}
+
+test "a verse needs no model, and is heard even when the words beside it are not" {
+    let verse = core.Piece.Verse { reference: "John 3:16", english: "For God so loved the world," }
+    let talk = core.Piece.Talk("Послушайте, что говорит Писание:")
+    let died: std.Result<Option<str>, translate.Error> = .Err(.Died("gone"))
+    assert with_verse([verse.clone()], []) == "0 asked, Verdict.Good: For God so loved the world, (John 3:16) []"
+    assert with_verse([talk.clone(), verse.clone()], [.Ok(.Some("Listen to Scripture:"))])
+        == "1 asked, Verdict.Good: Listen to Scripture: For God so loved the world, (John 3:16) []"
+    assert with_verse([talk.clone(), verse.clone()], [.Ok(.Some("[1]")), .Ok(.None)])
+        == "2 asked, Verdict.Good: For God so loved the world, (John 3:16) [[1]]"
+    assert with_verse([verse, talk.clone()], [died.clone()]) == "1 asked, Verdict.Good: For God so loved the world, (John 3:16) []"
+    assert with_verse([talk.clone()], [.Ok(.None), .Ok(.None)]) == "2 asked, Verdict.TooLong:  () []"
+    assert with_verse([talk], [died]) == "the translation server stopped: gone"
+}
+
 /// A stand-in for `llama-server` whose first answer goes wrong in the way the model's file name
 /// says. What it answers later is how often it has been started.
 priv const FAKE_SERVER: str = r##"#!/usr/bin/env python3

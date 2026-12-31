@@ -17,4 +17,6 @@
 
 **Models.** They are not included. Open **Languages** in Slovo and download a translation model, a text-to-speech model and the speech-to-text model; the recommended ones are 5.5 GB together. Those you already have are found by themselves.
 
+**Phones.** Switch it on in **Listeners**, and people hear and read the English on their own phones: they scan a code and need no app. This sends the English over the internet, so it is off at first.
+
 The Windows and Linux versions are new. They have been tried only on test computers without a graphics card, microphone or loudspeaker.

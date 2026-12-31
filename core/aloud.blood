@@ -1,0 +1,14 @@
+/// What the voice is given to read.
+namespace core
+
+/// `english` as the voice should read it. King James English is spelled in ways that voices get wrong:
+/// they made "Gay day" of "GOD" and "she bread" of "shewbread", and spoke a word of their own after a
+/// colon at the end. "Selah", which nobody can translate, is left out: the Russian Bible does not have it.
+/// The words on the screen stay those of the Bible.
+pub fn aloud(english: str) -> str {
+    let text = " $english".replace("LORD", "Lord").replace("GOD", "God").replace("æ", "ae").replace("Æ", "Ae")
+    // Only where a word begins, for "eschew" is spelled right.
+    for before in [" ", "“", "‘", "("] { text = text.replace("${before}shew", "${before}show").replace("${before}Shew", "${before}Show") }
+    for mark in [".", "!", "?", ",", ";", ":"] { text = text.replace("$mark Selah.", mark) }
+    without_end_marks(text[1..], "\"“”‘’'()[]—-,;: ").clone()
+}

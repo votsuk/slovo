@@ -3,19 +3,32 @@ namespace core
 
 /// The words of `text` in lowercase with `ё` as `е`. Punctuation separates words, except an
 /// apostrophe, which is dropped so that "don't" stays one word.
-priv fn words(text: str) -> Vec<str> {
-    let found: Vec<str> = []
+priv fn words(text: str) -> Vec<str> { [s.word.clone() for s in spots(text)] }
+
+/// A word of `words` and where it stands in the text, in bytes.
+priv struct Spot {
+    word: str
+    start: u64
+    end: u64
+}
+
+priv fn spots(text: str) -> Vec<Spot> {
+    let found: Vec<Spot> = []
     let word: str = ""
-    for c in std.text.lower(text).chars() {
-        if is_word_char(c) {
-            std.text.push_scalar(mut word, if c == 'ё' { 'е' } else { c })
+    let (start, end, at): (u64, u64, u64) = (0, 0, 0)
+    for c in text.chars() {
+        let next = at + std.text.from_scalar(c).len()
+        if is_word_char(std.text.lower_char(c)) {
+            if word.is_empty() { start = at }
+            let small = std.text.lower_char(c)
+            std.text.push_scalar(mut word, if small == 'ё' { 'е' } else { small })
+            end = next
         } else if c != '\'' && c != RIGHT_QUOTE && !word.is_empty() {
-            found.push(std.mem.take(mut word))
+            found.push(Spot { word: std.mem.take(mut word), start, end })
         }
+        at = next
     }
-    if !word.is_empty() {
-        found.push(word)
-    }
+    if !word.is_empty() { found.push(Spot { word, start, end }) }
     found
 }
 

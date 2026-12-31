@@ -7,6 +7,7 @@ priv struct Line {
     id: u64
     russian: str
     english: str
+    reference: str
     verdict: str
     retried: bool
     refused_english: str
@@ -38,6 +39,7 @@ pub struct Steps {
 pub struct Report {
     pub recording_ms: u64
     pub phrases: u64
+    /// With those that were spoken together with the phrase before.
     pub spoken: u64
     pub skipped: u64
     pub without_words: u64
@@ -128,6 +130,7 @@ priv fn json_line(p: Phrase) -> str {
         id: p.times.id,
         russian: p.russian.clone(),
         english: p.english.clone(),
+        reference: p.reference.clone(),
         verdict: "${p.verdict}",
         retried: p.retried,
         refused_english: p.refused.clone(),
@@ -146,7 +149,11 @@ priv const TRANSCRIPT_HEAD: str = "# Sermon test\n\nFor the reviewer: mark each 
 
 priv fn transcript_row(p: Phrase) -> str {
     if p.silence is .Some(.NoWords) { return "" }
-    let english = if p.silence.is_none() { p.english.clone() } else { "*Silent (${p.problem()})*" }
+    let english = match p.silence {
+        .None => if p.reference.is_empty() { p.english.clone() } else { "${p.english} (${p.reference})" }
+        .Some(.SaidBefore) => "*Spoken with the line above*"
+        .Some(_) => "*Silent (${p.problem()})*"
+    }
     "| ${clock_time(p.times.spoken_start_ms)} | ${cell(p.russian)} | ${cell(english)} | |\n"
 }
 
@@ -163,11 +170,13 @@ priv fn clock_time(ms: u64) -> str {
 pub fn report(done: [Phrase], recording_ms: u64) -> Report {
     let spoken = [p.times for p in done if p.silence.is_none()]
     let without_words: u64 = 0
+    let said_before: u64 = 0
     let retried: u64 = 0
     let server_restarts: u64 = 0
     let playing_ms: u64 = 0
     for p in done {
         if p.silence is .Some(.NoWords) { without_words += 1 }
+        if p.silence is .Some(.SaidBefore) { said_before += 1 }
         if p.retried { retried += 1 }
         if p.restarted { server_restarts += 1 }
         playing_ms += p.times.play_end_ms - p.times.play_start_ms
@@ -178,8 +187,8 @@ pub fn report(done: [Phrase], recording_ms: u64) -> Report {
     Report {
         recording_ms,
         phrases: done.len() - without_words,
-        spoken: spoken.len(),
-        skipped: done.len() - without_words - spoken.len(),
+        spoken: spoken.len() + said_before,
+        skipped: done.len() - without_words - said_before - spoken.len(),
         without_words,
         retried,
         server_restarts,

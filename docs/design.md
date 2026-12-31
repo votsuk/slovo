@@ -12,7 +12,7 @@ A phrase gets one ID when it is sent to the translator and is never revised afte
 
 | Package | Folder | Holds | May use |
 |---|---|---|---|
-| `core` | `core/` | Every decision: where to cut, which glossary terms apply, the prompt, output checks, playback timing, delay figures | Nothing. Pure, `caps: []` |
+| `core` | `core/` | Every decision: where to cut, which glossary terms apply, which verse is being read, the prompt, output checks, playback timing, delay figures | Nothing. Pure, `caps: []` |
 | `speech` | `speech/` | Voice detection and Russian recognition through transcribe.cpp | FFI |
 | `voice` | `voice/` | English speech through Phonon | FFI |
 | `helper` | `helper/` | A server that runs as a child process, and HTTP calls to it | Net, Process, Clock |
@@ -111,10 +111,25 @@ The Live screen draws the last 200 to 299 lines only. Drawing a thousand takes 1
 - **The sound never stops**, also between phrases and services. A phone that is locked would take the page for done.
 - **The page keeps one second ready** by filling a `ManagedMediaSource` or `MediaSource` itself. A browser that plays the address by itself was 5.5 seconds behind on an iPhone and 8.5 in Chrome, whatever it was sent at first. Only iPhones before iOS 17 still do that.
 - **What is missed is skipped.** Without reception the page puts in silence, and once it is more than three seconds behind it jumps to the end.
+- **All that was said can be read**, also by whoever comes later, up to 2000 phrases. A line reaches the page before its sound, with the time until that begins and how long it lasts. The page adds the sound that it keeps ready, and turns the words white as they are heard. Nothing tells when each word is said, so that goes by their length.
 - **Sound at 32 kbit/s is 15 MB an hour** for each phone, and the computer sends every phone its own. OpenTunnel allows 256 connections, and a phone with the page in view has two, so it ends at about 128 phones.
 - The service sends its phrases as `Event.Spoken`. With `Controls.set_phones` it goes on speaking when the loudspeaker is unplugged. Muting is for the loudspeaker alone.
 
 `node listeners/check.mjs listeners/target/release/slovo-listeners` tries it through the real OpenTunnel with 100 phones, and `.github/workflows/listeners.yml` does so on Windows. `node listeners/trial.mjs PORT RESULTS` plays the results of an earlier service to a real phone.
+
+### The Bible
+
+When the preacher reads or quotes the Synodal Bible, `core.Reader` finds the verse and `translate_all` takes the words of the chosen English Bible instead of asking the model.
+
+- **The data** is one file for each English Bible, made by `tools/make-bibles.py`: a line for every clause, with its place in both Bibles, the Russian and the English. A preacher pauses in the middle of verses, so whole verses would be too coarse.
+- **Finding a verse** takes about 0.1 ms. Words are compared without their endings and rare ones count more. A place that the preacher names, and the verse read last, make the verses near them more likely.
+- **A phrase may be half verse, half talk.** `core.Piece` tells them apart. Talk goes to the model as always; if its answer is refused, the verse is still spoken.
+- **English is spoken in whole clauses.** When the rest of a clause comes in the next phrase, that phrase has nothing left to say. It is saved with the problem `SAID_BEFORE` and counts as spoken.
+- **Numbers differ.** Most Psalms have another number in the Synodal Bible. "Псалом 22" is given to the model as Psalm 23 when the phrase names the book.
+- `core.aloud` changes only what the voice gets, because it reads "LORD" and "shewbread" wrong. The screen and the files keep the words of the edition.
+- Without its file the chosen Bible falls back to the King James Version, which comes with the app.
+
+Two passages that are almost the same, as in the Gospels, can be mistaken for each other when the preacher does not name the place. Only the public-domain Bibles are offered: the publishers of the NIV, NKJV and ESV do not allow this use without an agreement.
 
 ### translate
 
