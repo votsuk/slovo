@@ -1,6 +1,6 @@
 #!/bin/bash
 # Packs the app into a DMG. With the Apple secrets in the environment it is signed with the
-# Developer ID and notarized; without any it stays ad-hoc signed, which only a dev version may be.
+# Developer ID and notarized; without any it stays ad-hoc signed, and macOS blocks it the first time.
 #
 #     tools/make-dmg.sh APP VERSION DMG
 set -euo pipefail
@@ -13,12 +13,12 @@ missing=()
 for name in APPLE_CERTIFICATE APPLE_NOTARY_KEY APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER; do
     [ -n "${!name:-}" ] || missing+=("$name")
 done
-if [ ${#missing[@]} -eq 4 ] && [[ $version == *-dev.* ]]; then
+if [ ${#missing[@]} -eq 4 ]; then
     signed=false
 elif [ ${#missing[@]} -eq 0 ]; then
     signed=true
 else
-    echo "::error::$version must be signed with a Developer ID. These secrets are not set: ${missing[*]}" >&2
+    echo "::error::$version can't be signed with a Developer ID. These secrets are not set: ${missing[*]}" >&2
     exit 1
 fi
 

@@ -7,7 +7,7 @@
 | Other Linux | `-linux-x64.AppImage` | the same |
 | Linux on ARM | `-linux-arm64`, the same three | Ubuntu 24.04, Debian 13, Fedora 40 or newer, and a graphics card |
 
-**Mac.** Open the DMG and drag Slovo to Applications. If macOS says it could not verify the app, which happens with dev versions, click **Done**. Then open System Settings, Privacy & Security, scroll down to Security and click **Open Anyway**.
+**Mac.** Open the DMG and drag Slovo to Applications. If macOS says it could not verify the app, which happens until Slovo is signed, click **Done**. Then open System Settings, Privacy & Security, scroll down to Security and click **Open Anyway**.
 
 **Windows.** Open the installer. If Windows says it protected your PC, click **More info**, then **Run anyway**.
 
