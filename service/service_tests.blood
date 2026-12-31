@@ -86,7 +86,7 @@ priv fn slow_window(controls: Controls, wires: Wires, events: std.sync.Channel<E
             .Level { .. } => log.push("; level")
             .Trouble { message, .. } => log.push("; $message")
             .Solved { .. } => log.push("; solved")
-            .Phrase { .. } => log.push("; phrase")
+            .Phrase { .. } | .Spoken { .. } => log.push("; phrase")
             .Stopped(reason) => {
                 log.push("; stopped '$reason'")
                 break
@@ -198,6 +198,7 @@ fails { sound.Error, std.sys.IoError } {
     let w = watch(live, 120_000, { ms, controls =>
         if ms >= 56_000 { controls.stop() }
         controls.set_muted(ms >= 10_000 && ms < 17_000)
+        controls.set_phones(true)
         if ms >= 31_000 && !killed { killed = on_servers("pkill -9") }
         std.sync.Shared.with_mutex(desk, { mut h =>
             if h.muted && muted_ms.is_none() { muted_ms = .Some(ms) }
@@ -222,7 +223,9 @@ fails { sound.Error, std.sys.IoError } {
     let report = Report.saved("$folder/live") ?? report([], 0)
     let spoken = [s.ms for s in w.seen if s.event is .Phrase { problem, .. } && problem.is_empty()].len()
     let (plays, muted_plays) = std.sync.Shared.with_mutex(desk, { mut h => (h.plays, h.muted_plays) })
-    assert report.spoken == spoken && plays == spoken && muted_plays >= 1 && muted_plays < plays
+    // The phones hear what the loudspeaker does, and go on when it is lost.
+    let sent = [s.ms for s in w.seen if s.event is .Spoken { samples, .. } && !samples.is_empty()].len()
+    assert report.spoken == spoken && sent == spoken && plays <= spoken && plays > spoken / 2 && muted_plays >= 1 && muted_plays < plays
     assert report.server_restarts == 1 && report.recording_ms > 50_000 && report.recording_ms < 58_000
 }
 
@@ -253,7 +256,7 @@ priv fn check_events(w: Watched) {
                 if problem.is_empty() { assert listening_ms + at_ms + delay_ms + 100 > ms }
                 if russian.contains("Что такое хор") { choir_ms = at_ms }
             }
-            .Trouble { .. } | .Solved { .. } => {}
+            .Spoken { .. } | .Trouble { .. } | .Solved { .. } => {}
             .Stopped { .. } => { assert i == w.seen.len() - 1 }
         }
     }

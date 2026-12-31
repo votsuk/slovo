@@ -1,0 +1,90 @@
+/// Lets people hear the English on their own phones, through a page with an address of its own.
+/// `slovo-listeners` does all of it beside this process; nothing else knows how.
+namespace listeners
+
+@derive(Eq, Show)
+pub enum State {
+    Off
+    /// The first time there is no address yet, and getting one takes about a minute.
+    Opening
+    /// `code` has the rows of what people scan, with "1" for every dark square, and `listening` is
+    /// how many phones play now.
+    Open { address: str, code: Vec<str>, listening: u64 }
+    /// No phone hears anything. It is tried again without being asked.
+    Trouble { reason: str }
+}
+
+/// What broke; start another `Broadcast`.
+@derive(Show)
+pub struct Error {
+    pub reason: str
+}
+
+/// The running program. Must be given to `Broadcast.stop`.
+pub linear struct Broadcast {
+    priv server: helper.Server
+}
+
+/// Beyond those of the translation and the speech servers.
+priv const PORT: u16 = 8451
+/// It answers at once, whatever the internet does.
+priv const LIMIT_MS: u64 = 5000
+
+@derive(std.Json)
+priv struct Said {
+    words: str
+    /// 16-bit samples in base64.
+    sound: str
+}
+
+@derive(std.Json)
+priv struct Answer {
+    state: str
+    address: str = ""
+    code: Vec<str> = []
+    listening: u64 = 0
+    reason: str = ""
+}
+
+/// `folder` keeps the key of the address. Without it people would have to scan another code.
+pub fn Broadcast.start(program: str, folder: str) -> Broadcast needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { Error } {
+    try { Broadcast { server: helper.Server.start(program, ["$PORT", folder.clone()], PORT, LIMIT_MS)? } } catch {
+        e => fail Error { reason: "$e" }
+    }
+}
+
+/// Lets the phones hear `samples`, 24 kHz mono, after everything said before, and shows `words`.
+pub fn Broadcast.say(mut b: Broadcast, words: str, samples: [f32]) needs { std.sys.Net, std.sys.Clock } fails { Error } {
+    let _ = b.ask("/say", std.json.encode(Said { words: words.clone(), sound: std.enc.base64_str(in_16_bits(samples), .Standard) }))?
+}
+
+/// The service is over. What the phones have not heard yet is left out.
+pub fn Broadcast.hush(mut b: Broadcast) needs { std.sys.Net, std.sys.Clock } fails { Error } { let _ = b.ask("/hush", "{}")? }
+
+pub fn Broadcast.state(mut b: Broadcast) -> State needs { std.sys.Net, std.sys.Clock } fails { Error } { read(b.ask("/state", "{}")?.text())? }
+
+pub fn Broadcast.stop(move b: Broadcast) needs { std.sys.Process } {
+    let Broadcast { server } = move b
+    server.stop()
+}
+
+priv fn Broadcast.ask(mut b: Broadcast, path: str, body: str) -> helper.Reply needs { std.sys.Net, std.sys.Clock } fails { Error } {
+    let reply = b.server.post(path, body, LIMIT_MS) catch { e => fail Error { reason: "$e" } }
+    if reply.status >= 300 { fail Error { reason: "$path answered ${reply.status}: ${reply.text()}" } }
+    reply
+}
+
+priv fn read(text: str) -> State fails { Error } {
+    let a = std.json.decode<Answer>(text) catch { _ => fail Error { reason: "this is no state: $text" } }
+    match a.state {
+        "open" => .Open { address: a.address.clone(), code: a.code.clone(), listening: a.listening }
+        "opening" => .Opening
+        _ => .Trouble(a.reason.clone())
+    }
+}
+
+priv fn in_16_bits(samples: [f32]) -> Vec<u8> {
+    let bytes = std.bytes.Bytes.with_capacity(samples.len() * 2)
+    for s in samples { bytes.push_u16_le((std.num.clamp<f32>(s, -1.0, 1.0) * 32767.0).to_i16().to_u16()) }
+    std.bytes.Bytes.into_vec(move bytes)
+}

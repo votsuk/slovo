@@ -58,6 +58,8 @@ pub struct Settings {
     pub other_voices: Map<str, str> = Map.new()
     pub terms: Vec<core.Term> = core.church_terms()
     pub retention: Retention = .Month
+    /// Whether people may listen on their phones, which sends the English over the internet.
+    pub phones: bool = false
 }
 
 pub struct Loaded {

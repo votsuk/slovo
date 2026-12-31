@@ -1,6 +1,6 @@
 # The app as a file to install
 
-`tools/build-deps.sh`, once, and then `tools/make-app.sh` make the app in `.work/`. Inside are the program, its own `llama-server` in `Helpers`, on a Mac also `audiocpp_server` for the text-to-speech models but Phonon, and in `Resources` the fonts, the recordings that some of those imitate, the version and the licenses of everything it is made of. These lie the same way on every system. What people download is made from it:
+`tools/build-deps.sh`, once, and then `tools/make-app.sh` make the app in `.work/`. Inside are the program, its own `llama-server` and `slovo-listeners` in `Helpers`, on a Mac also `audiocpp_server` for the text-to-speech models but Phonon, and in `Resources` the fonts, the recordings that some of those imitate, the version and the licenses of everything it is made of. These lie the same way on every system. What people download is made from it:
 
 | System | Made by |
 |---|---|

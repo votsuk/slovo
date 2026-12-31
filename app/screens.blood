@@ -1,9 +1,9 @@
-/// The six screens. They only say what goes where: `state_view` has the words and the rules, and
+/// The seven screens. They only say what goes where: `state_view` has the words and the rules, and
 /// `look` has the parts.
 namespace app
 
-priv const SCREENS: [(Screen, str, Icon); 6] = [
-    (.Live, "Live", .Live), (.Audio, "Audio", .Audio), (.Languages, "Languages", .Languages),
+priv const SCREENS: [(Screen, str, Icon); 7] = [
+    (.Live, "Live", .Live), (.Listeners, "Listeners", .Phone), (.Audio, "Audio", .Audio), (.Languages, "Languages", .Languages),
     (.Vocabulary, "Vocabulary", .Vocabulary), (.History, "History", .History), (.Settings, "Settings", .Settings),
 ]
 /// More would push the page off a small window. The most urgent come first, and the next one shows
@@ -21,6 +21,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             |mut v| footer(s, mut v),
             |mut v| match s.screen {
                 .Live => live_page(s, mut v)
+                .Listeners => listeners_page(s, mut v)
                 .Audio => audio_page(s, mut v)
                 .Languages => languages_page(s, mut v)
                 .Vocabulary => vocabulary_page(s, mut v)
@@ -84,11 +85,16 @@ priv fn live_page(s: State, mut v: ui.View<Msg>) {
             row(mut v, "delay", .History, "Delay", "") { mut v => short(mut v, "text", s.delay_text(), .Body) }
             divider(mut v)
             let (text, tone) = s.english_text()
-            let icon: Icon = if tone is .Some(_) { .SpeakerOff } else { .Speaker }
+            let icon: Icon = if tone is .Some(_) || s.muted || s.settings.output.is_none() { .SpeakerOff } else { .Speaker }
             if s.settings.output.is_some() {
                 switch_row(mut v, "english", icon, "English sound", text, tone ?? .Info, !s.muted, .Mute(!s.muted))
             } else {
                 alarm_row(mut v, "english", icon, "English sound", text, tone ?? .Info) { mut _v => }
+            }
+            if s.settings.phones {
+                divider(mut v)
+                let (text, tone) = s.phones_text()
+                row(mut v, "phones", .Phone, "Phones", "") { mut v => alarm(mut v, "text", text, .Body, tone) }
             }
             divider(mut v)
             row(mut v, "time", .Live, "Time running", "") { mut v => short(mut v, "text", s.running_text(), .Body) }
@@ -104,6 +110,32 @@ priv fn live_page(s: State, mut v: ui.View<Msg>) {
                     lines(s.transcript, from, mut v)
                 }
             }
+        }
+    }
+}
+
+priv fn listeners_page(s: State, mut v: ui.View<Msg>) {
+    page_header(mut v, "Listeners") { mut v =>
+        if s.has_phones() { button(mut v, "print", "Print the code…", .Plain, .PrintCode) }
+    }
+    page_body(mut v) { mut v =>
+        strips(s, mut v)
+        card(mut v, "phones") { mut v =>
+            switch_row(mut v, "on", .Phone, "Let people listen on their phones", PHONES_NOTE, .Info, s.settings.phones, .Phones(!s.settings.phones))
+        }
+        v.spacer("gap", .Fill, .Fixed { pt: SPACE_MEDIUM })
+        match s.phones {
+            .Off => {}
+            .Opening => card(mut v, "opening") { mut v => empty_state(mut v, .Phone, "Getting the address…", "The first time this takes about a minute. It stays the same from then on.") }
+            .Open { address, code, listening } => card(mut v, "code") { mut v =>
+                v.col("scan", ui.Box { gap: SPACE_MEDIUM, pad: ui.Insets.all(SPACE_LARGE) }) { mut v =>
+                    v.row("middle", ui.Box { justify: .Center }) { mut v => scan_code(mut v, "code", "Code to scan with the camera of a phone", code) }
+                    centered(mut v, "address", address.replace("https://", ""), .Note)
+                }
+                divider(mut v)
+                row(mut v, "listening", .Speaker, listening_text(listening), "") { mut _v => }
+            }
+            .Trouble(_) => {}
         }
     }
 }

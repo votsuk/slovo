@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 
 use crate::live::{HEAD_START, Live, RATE};
-use crate::tunnel;
+use crate::{code, tunnel};
 
 const FONT: &[u8] = include_bytes!("../../site/public/fonts/openmono-kinky-latin-400-normal.woff2");
 
@@ -30,10 +30,18 @@ pub fn for_slovo(live: Arc<Live>, state: watch::Receiver<tunnel::State>) -> Rout
         .route("/health", get(StatusCode::OK))
         .route("/say", post(say))
         .route(
+            "/hush",
+            post(async |State(live): State<Arc<Live>>, Json(_): Json<Value>| live.hush()),
+        )
+        .route(
             "/state",
             post(
                 async move |State(live): State<Arc<Live>>, Json(_): Json<Value>| {
-                    let mut now = json!(*state.borrow());
+                    let state = state.borrow().clone();
+                    let mut now = json!(state);
+                    if let tunnel::State::Open { address } = state {
+                        now["code"] = json!(code::rows(&address));
+                    }
                     now["listening"] = json!(live.listening());
                     Json(now)
                 },
@@ -68,9 +76,19 @@ async fn say(State(live): State<Arc<Live>>, Json(phrase): Json<Phrase>) -> Statu
 }
 
 /// For everyone who has the address.
-pub fn for_phones(live: Arc<Live>, reports: Option<PathBuf>) -> Router {
+pub fn for_phones(
+    live: Arc<Live>,
+    state: watch::Receiver<tunnel::State>,
+    reports: Option<PathBuf>,
+) -> Router {
     let phones = Router::new()
-        .route("/", get(Html(include_str!("page.html"))))
+        .route(
+            "/",
+            get((
+                [(header::CACHE_CONTROL, "no-store")],
+                Html(include_str!("page.html")),
+            )),
+        )
         .route(
             "/font.woff2",
             get((
@@ -81,7 +99,14 @@ pub fn for_phones(live: Arc<Live>, reports: Option<PathBuf>) -> Router {
                 FONT,
             )),
         )
-        .route("/words", get(words));
+        .route("/words", get(words))
+        .route(
+            "/poster",
+            get(async move || match &*state.borrow() {
+                tunnel::State::Open { address } => Ok(Html(code::poster(address))),
+                _ => Err(StatusCode::SERVICE_UNAVAILABLE),
+            }),
+        );
     let trial = reports.map(|file| {
         Arc::new(Trial {
             file,
@@ -116,15 +141,10 @@ pub fn for_phones(live: Arc<Live>, reports: Option<PathBuf>) -> Router {
 #[derive(Deserialize)]
 struct Asked {
     id: Option<String>,
-    head_start: Option<usize>,
 }
 
 fn sound(live: &Live, asked: &Asked, trial: Option<&Trial>) -> impl IntoResponse + use<> {
-    let head_start = asked
-        .head_start
-        .filter(|_| trial.is_some())
-        .unwrap_or(HEAD_START);
-    let (recent, pieces) = live.listen(head_start);
+    let (recent, pieces) = live.listen(HEAD_START);
     if let (Some(trial), Some(id)) = (trial, &asked.id) {
         let from = recent.first().map_or(live.now(), |first| first.from);
         trial.begun.lock().unwrap().insert(id.clone(), from);

@@ -9,5 +9,6 @@ parts=$(cd "$(dirname "$0")/../app/bundle" && pwd)
 sign() { codesign --force --options runtime --timestamp --sign "$identity" "$@"; }
 sign --identifier app.slovo.llama-server "$app/Contents/Helpers/llama-server"
 sign --identifier app.slovo.audiocpp-server "$app/Contents/Helpers/audiocpp_server"
+sign --identifier app.slovo.listeners "$app/Contents/Helpers/slovo-listeners"
 sign --entitlements "$parts/entitlements.plist" "$app"
 codesign --verify --deep --strict "$app"

@@ -60,7 +60,7 @@ try {
   tell(`a new address took ${took.toFixed(1)} s`)
 
   assert.match(await (await fetch(address)).text(), /Slovo, live in English/)
-  for (const path of ["/say", "/state", "/health", "/report"]) assert.equal((await fetch(address + path)).status, 404, path)
+  for (const path of ["/say", "/hush", "/state", "/health", "/report"]) assert.equal((await fetch(address + path)).status, 404, path)
   assert.equal((await ask("/say", { words: "x", sound: "" }, { "content-type": "text/plain" })).status, 415)
 
   const words = await fetch(`${address}/words`)
@@ -72,6 +72,11 @@ try {
   assert.match((await lines.read()).value, /Grace and peace/)
   tell(`words reached a phone after ${Date.now() - said} ms`)
   await lines.cancel()
+
+  assert.equal((await ask("/hush")).status, 200)
+  const { code } = await (await ask("/state")).json()
+  assert(code.length > 20 && code.every(row => row.length === code.length))
+  assert.match(await (await fetch(`${address}/poster`)).text(), /Scan this with your camera/)
 
   const { first, mp3 } = await listen(address, 5000)
   for (let at = 0; at + 1 < mp3.length; at += 96) assert.equal(mp3.readUInt16BE(at), 0xfff3, `no frame at ${at}`)

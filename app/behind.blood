@@ -77,7 +77,7 @@ needs { std.sys.Fs, std.sys.Process, sound.Native, Bell } {
 }
 
 /// Runs one service after the other, until `starts` is closed.
-pub fn run_services(places: Places, starts: std.sync.Channel<Start>, controls: service.Controls, mail: Mail)
+pub fn run_services(places: Places, starts: std.sync.Channel<Start>, controls: service.Controls, phones: std.sync.Channel<Phones>, mail: Mail)
 needs {
     std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock, std.tasks.Tasks,
     speech.Native, voice.Native, sound.Native, service.Devices, Bell,
@@ -101,21 +101,94 @@ needs {
         let awake = keep_awake()
         let _ = all {
             service.run(setup, controls, events),
-            bring(places, events, mail),
+            bring(places, events, phones, mail),
         }
         if move awake is .Some(child) { child.abort() }
     }
 }
 
-priv fn bring(places: Places, events: std.sync.Channel<service.Event>, mail: Mail) needs { Bell, std.sys.Fs } {
+priv fn bring(places: Places, events: std.sync.Channel<service.Event>, phones: std.sync.Channel<Phones>, mail: Mail) needs { Bell, std.sys.Fs } {
     while (try events.recv()).ok() is .Some(event) {
+        if event is .Spoken { english, samples } {
+            let _ = phones.send(.Say { english: english.clone(), samples: samples.clone() })
+            continue
+        }
         if event is .Stopped(reason) && !reason.is_empty() && reason != service.ENDED {
             // Too technical for the screen, but the only trace of what broke.
             let _ = (try std.sys.write_text("${places.folder}/last-problem.txt", "$reason\n")).ok()
         }
         let last = event is .Stopped(_)
         mail.send(.Service(move event))
-        if last { return }
+        if last {
+            let _ = phones.send(.Hush)
+            return
+        }
+    }
+}
+
+/// What the phones of the listeners are to do.
+pub enum Phones {
+    /// Let people listen from now on.
+    Open
+    Close
+    /// After everything said before.
+    Say { english: str, samples: Vec<f32> }
+    /// The service is over.
+    Hush
+}
+
+/// Lets people listen on their phones while someone wants that, until `phones` is closed. When it
+/// breaks it is begun again, always with the same address. The service never waits for it.
+pub fn run_listeners(places: Places, phones: std.sync.Channel<Phones>, mail: Mail) needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock, Bell } {
+    let wanted = false
+    loop {
+        if !wanted {
+            let .Some(what) = (try phones.recv()).ok() else { return }
+            wanted = what is .Open
+            continue
+        }
+        let broken = try { wanted = broadcast(places, phones, mail)?; "" } catch { listeners.Error { reason } => reason }
+        if broken.is_empty() { continue }
+        mail.send(.Listeners(.Trouble(broken)))
+        let again_ns = std.sys.Clock.now() + BREAK_NS
+        while wanted && std.sys.Clock.now() < again_ns {
+            match phones.recv_timeout(BREAK_NS) {
+                .Ok(what) => { wanted = !(what is .Close) }
+                .Err(_) => { wanted = !phones.is_closed() }
+            }
+        }
+    }
+}
+
+/// Between two attempts.
+priv const BREAK_NS: u64 = 3_000_000_000
+/// How often the window hears how many listen.
+priv const COUNT_NS: u64 = 1_000_000_000
+
+/// Returns false once nobody wants it any more.
+priv fn broadcast(places: Places, phones: std.sync.Channel<Phones>, mail: Mail) -> bool
+needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock, Bell } fails { listeners.Error } {
+    // In the app, or in the project while it is being written.
+    let program = service.find_program("slovo-listeners", places.path) ?? "listeners/target/release/slovo-listeners"
+    let running = listeners.Broadcast.start(program, "${places.folder}/listeners")?
+    defer running.stop()
+    let told: listeners.State = .Opening
+    let count_ns = std.sys.Clock.now()
+    loop {
+        match phones.recv_timeout(COUNT_NS) {
+            .Ok(.Say { english, samples }) => running.say(english, samples)?
+            .Ok(.Hush) => running.hush()?
+            .Ok(.Close) => return false
+            .Ok(.Open) => {}
+            .Err(_) => if phones.is_closed() { return false }
+        }
+        if std.sys.Clock.now() < count_ns { continue }
+        count_ns = std.sys.Clock.now() + COUNT_NS
+        let state = running.state()?
+        if state != told {
+            told = state
+            mail.send(.Listeners(told.clone()))
+        }
     }
 }
 

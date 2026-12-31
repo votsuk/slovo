@@ -1,9 +1,9 @@
 #!/bin/bash
 # Downloads and builds what Slovo needs: the packages of Blood, and the native engines from pinned
-# commits into .deps/, with their libraries copied into speech/vendor and voice/vendor. Needs blood,
-# cmake, cargo, jq and a C++ compiler: Xcode's command line tools, Clang or Visual Studio. On Windows
-# it runs in the bash that comes with Git. On Linux tools/linux-packages.sh installs the rest, and
-# wgpu goes into /usr/local.
+# commits into .deps/, with their libraries copied into speech/vendor and voice/vendor. Also builds our
+# own listeners/, which lets phones hear the English. Needs blood, cmake, cargo, jq and a C++ compiler:
+# Xcode's command line tools, Clang or Visual Studio. On Windows it runs in the bash that comes with
+# Git. On Linux tools/linux-packages.sh installs the rest, and wgpu goes into /usr/local.
 #
 #     tools/build-deps.sh
 set -euo pipefail
@@ -61,14 +61,16 @@ download() {
     echo "$2" > ".deps/$3/.sha256"
 }
 
-# rust_licenses PROJECT: the licenses of every Rust library in it, which whoever gets the app must get too
+# rust_licenses FOLDER: the licenses of every Rust library in it, which whoever gets the app must get too
 rust_licenses() {
-    cargo metadata --locked --format-version 1 --filter-platform "$target" --manifest-path ".deps/$1/Cargo.toml" |
+    cargo metadata --locked --format-version 1 --filter-platform "$target" --manifest-path "$1/Cargo.toml" |
         jq -r '.packages[] | select(.source) | [(.manifest_path | gsub("\\\\"; "/")), "\(.name) \(.version), \(.license // "see below")", "Copyright (c) \(.authors | join(", ")), \(.repository // "")"] | join("|")' |
         tr -d '\r' |
         while IFS='|' read -r manifest title authors; do
             printf '\n===== %s =====\n' "$title"
             texts=$(find "$(dirname "$manifest")" -maxdepth 1 -type f \( -iname 'license*' -o -iname 'copying*' -o -iname 'notice*' \) -exec cat {} +)
+            # The MP3 encoder names the GNU Lesser General Public License only, which rests on the text of the other.
+            case $title in mp3lame-*) texts="$texts"$'\n'$(cat "$(dirname "$manifest")"/lame/{LICENSE,COPYING} 2>/dev/null || true) ;; esac
             # Some come without a text. All of those in the app may be used under the MIT license.
             if [ -n "$texts" ]; then printf '%s\n' "$texts"; else
                 printf '%s\n\n' "$authors"
@@ -85,7 +87,10 @@ speech/vendor.sh
 fetch xn-ptts https://github.com/gradium-ai/xn-ptts 443cd5077f395498aed68535892fe0a502a39229
 (cd .deps/xn-ptts && cargo build --release --locked -p ptts-ffi)
 voice/vendor.sh
-rust_licenses xn-ptts > voice/vendor/licenses.txt
+rust_licenses .deps/xn-ptts > voice/vendor/licenses.txt
+
+(cd listeners && cargo build --release --locked)
+rust_licenses listeners > listeners/target/licenses.txt
 
 # v1.2.0 of llama.cpp, whose own programs for Windows and Linux carry the name b13368.
 fetch llama.cpp https://github.com/ggml-org/llama.cpp 7b923e60af99239b876f33c192b736623ab573cf
@@ -109,7 +114,7 @@ case $target in
         rm -rf "$words" && mkdir -p "$words/lang/gmw"
         (cd .deps/audio.cpp/build/_deps/espeak-static/build/espeak-ng-data && cp phondata phonindex phontab intonations en_dict ../../../../bin/espeak-ng-data/ && cp lang/gmw/en* ../../../../bin/espeak-ng-data/lang/gmw/)
         # The linker only warns about this, and the app would quit at launch on an older Mac.
-        for file in speech/vendor/lib/*.a voice/vendor/lib/*.a .deps/llama.cpp/build/bin/llama-server .deps/audio.cpp/build/bin/audiocpp_server; do
+        for file in speech/vendor/lib/*.a voice/vendor/lib/*.a .deps/llama.cpp/build/bin/llama-server .deps/audio.cpp/build/bin/audiocpp_server listeners/target/release/slovo-listeners; do
             if otool -l "$file" | awk -v most="$MACOSX_DEPLOYMENT_TARGET" '$1 == "minos" && $2 + 0 > most + 0 { found = 1 } END { exit !found }'; then
                 echo "build-deps: $file needs a newer macOS than $MACOSX_DEPLOYMENT_TARGET" >&2
                 exit 1
@@ -136,5 +141,5 @@ if [[ $target == *-linux-* ]]; then
     $as_root cp -R .deps/wgpu/include/webgpu /usr/local/include/
     $as_root cp .deps/wgpu/lib/libwgpu_native.so /usr/local/lib/
     fetch wgpu-native https://github.com/gfx-rs/wgpu-native 6aed50955d934ac36049ba8d002034841633ae02
-    rust_licenses wgpu-native > .deps/wgpu/licenses.txt
+    rust_licenses .deps/wgpu-native > .deps/wgpu/licenses.txt
 fi

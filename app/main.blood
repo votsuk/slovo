@@ -50,13 +50,17 @@ needs {
     defer std.sync.Channel.release(move wishes)
     let wanted: std.sync.Channel<Option<str>> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move wanted)
+    let phones: std.sync.Channel<Phones> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move phones)
     let window: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     let mail = Mail { inbox, window }
     let controls = service.Controls.new()
+    if s.settings.phones { let_phones(true, controls, phones) }
     let status: u8 = 0
     scope {
         let clerk = fork { run_errands(places, errands, mail) }
-        let host = fork { run_services(places, starts, controls, mail) }
+        let host = fork { run_services(places, starts, controls, phones, mail) }
+        let announcer = fork { run_listeners(places, phones, mail) }
         let converter = fork { run_conversions(places, picks, mail) }
         // With a loudspeaker of its own, so that it can never close the one of a service.
         let sampler = fork { provide { service.Devices.Real } { run_samples(places, samples, mail) } }
@@ -104,6 +108,8 @@ needs {
                     .TrashModel { id } => { let _ = errands.send(.TrashModel(id.clone())) }
                     .Stop => controls.stop()
                     .Mute { muted } => controls.set_muted(muted)
+                    .Phones { on } => let_phones(on, controls, phones)
+                    .OpenPoster { address } => if !open_page("$address/poster") { asks.append_move(on(mut s, .Failed(.OpenPoster))) }
                     // The system wants these two from the thread of the window.
                     .PickRecording => if std.os.target() is .Linux { let _ = errands.send(.PickRecording) } else if pick_recording() is .Some(answer) { asks.append_move(on(mut s, answer)) }
                     .ShowFolder { folder: name } => if !show_folder("$folder/services/$name") { asks.append_move(on(mut s, .Failed(.ShowFolder))) }
@@ -134,6 +140,8 @@ needs {
         std.sync.Channel.close(samples)
         std.sync.Channel.close(wanted)
         host.join_ok()
+        std.sync.Channel.close(phones)
+        announcer.join_ok()
         // Only now, because this may replace the app, and the service used what is inside.
         std.sync.Channel.close(wishes)
         clerk.join_ok()
@@ -143,6 +151,12 @@ needs {
         porter.join_ok()
     }
     status
+}
+
+/// The service has to know too: it speaks for them when there is no loudspeaker.
+priv fn let_phones(on: bool, controls: service.Controls, phones: std.sync.Channel<Phones>) {
+    controls.set_phones(on)
+    let _ = phones.send(if on { .Open } else { .Close })
 }
 
 priv fn declare(s: State, mut shell: ui.app.Shell<ui.app.Main, Msg>) {

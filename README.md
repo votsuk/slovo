@@ -1,6 +1,6 @@
 # Slovo
 
-Turns a live Russian sermon into spoken English, on this computer, with no internet connection. Only updates and the download of the models need one. It is written in Blood 0.0.26; the models run in native engines. `docs/design.md` explains how it works.
+Turns a live Russian sermon into spoken English, on this computer, with no internet connection. Only updates, the download of the models and listening on phones need one. It is written in Blood 0.0.26; the models run in native engines. `docs/design.md` explains how it works.
 
 There are two programs: **the app**, a window for the volunteer who runs the service, and the **sermon test**, which plays a recording at real speed and measures what listeners would have heard, and when.
 
@@ -60,13 +60,19 @@ For a computer without internet, get them on another one. With this repository t
 
 More [voices](https://huggingface.co/gradium/phonon-voices/tree/main) for Phonon go into the folder `voices` beside it.
 
+## Let people listen on their phones
+
+Switch it on in **Listeners**. The first time it takes about a minute to get an address. People scan the code, tap Listen and put on headphones, without an app and without the Wi-Fi of the church. They can lock the phone. The code stays the same, so it can be printed once.
+
+The computer needs the internet for this, and so do the phones. Only the English leaves the computer. It goes through [OpenTunnel](https://github.com/anomalyco/opentunnel), encrypted all the way to the phone, but whoever has the code can listen. An hour takes about 15 MB on each phone, and 100 phones need about 3 Mbit/s of upload. Without internet the loudspeaker goes on as before.
+
 ## Set up for building
 
 1. Install Blood 0.0.26, CMake and Rust, so that `blood`, `cmake` and `cargo` are on the `PATH`. Also:
    - Mac: Xcode's command line tools.
    - Windows: Visual Studio with C++, LLVM 16 or newer, `jq`, and Git, whose Git Bash runs the scripts in `tools/`.
    - Linux: `sudo tools/linux-packages.sh` on Ubuntu, and `/usr/lib/llvm-19/bin` on the `PATH`.
-2. Build the engines. This downloads `transcribe.cpp`, `xn-ptts`, `llama.cpp` and, on a Mac, `audio.cpp` at fixed versions, builds them in `.deps/` and copies the libraries into the packages. On Windows and Linux it takes the finished `llama-server` of llama.cpp, which uses any graphics card through Vulkan. The first time takes a few minutes.
+2. Build the engines. This downloads `transcribe.cpp`, `xn-ptts`, `llama.cpp` and, on a Mac, `audio.cpp` at fixed versions, builds them in `.deps/` and copies the libraries into the packages. It also builds `listeners/`. On Windows and Linux it takes the finished `llama-server` of llama.cpp, which uses any graphics card through Vulkan. The first time takes a few minutes.
 
        tools/build-deps.sh
 

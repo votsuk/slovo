@@ -15,6 +15,11 @@ pub enum Scene {
     Troubles
     Muted
     NoOutput
+    Phones
+    PhonesOff
+    PhonesOpening
+    PhonesTrouble
+    LivePhones
     Quiet
     Leaving
     Ended
@@ -92,6 +97,13 @@ pub fn state(scene: Scene, said: [app.Line]) -> app.State {
         .NoOutput => {
             send(mut s, .UseOutput(.None))
             listen(mut s, said, 0.24)
+        }
+        .PhonesOff => send(mut s, .Show(.Listeners))
+        .Phones | .PhonesOpening | .PhonesTrouble | .LivePhones => {
+            send(mut s, .Phones(true))
+            if scene is .Phones | .LivePhones { send(mut s, .Listeners(.Open { address: "https://slovo.abcdefghijkl.opentunnel.xyz", code: some_code(), listening: 3 })) }
+            if scene is .PhonesTrouble { send(mut s, .Listeners(.Trouble("no internet"))) }
+            if scene is .LivePhones { listen(mut s, said, 0.24) } else { send(mut s, .Show(.Listeners)) }
         }
         .Quiet => listen(mut s, said, 0.012)
         .Ended => {
@@ -186,6 +198,9 @@ fn last_click(scene: Scene) -> Option<app.Msg> {
         _ => .None
     }
 }
+
+/// As large as a real one, but it says nothing.
+priv fn some_code() -> Vec<str> { [std.text.join([if (x * 7 + y * 11 + x * y) % 5 < 2 { "1" } else { "0" } for x in 0..29u64], "") for y in 0..29u64] }
 
 priv fn send(mut s: app.State, move msg: app.Msg) { let _ = app.on(mut s, move msg) }
 

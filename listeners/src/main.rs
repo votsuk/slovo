@@ -10,6 +10,7 @@
 //! PORT is the one for Slovo, FOLDER keeps the key of the address, so that it stays the same.
 //! REPORTS is a file for tests: the page then writes there how far behind each phone is.
 
+mod code;
 mod live;
 mod pages;
 mod tunnel;
@@ -34,8 +35,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let live = Arc::new(live::Live::new()?);
     let (tell, state) = watch::channel(tunnel::State::Opening);
     tokio::select! {
-        done = axum::serve(own, pages::for_slovo(live.clone(), state)) => done?,
-        done = axum::serve(public, pages::for_phones(live.clone(), reports)) => done?,
+        done = axum::serve(own, pages::for_slovo(live.clone(), state.clone())) => done?,
+        done = axum::serve(public, pages::for_phones(live.clone(), state, reports)) => done?,
         () = live.run() => {}
         () = tunnel::keep_open(folder.into(), public_port, tell) => {}
     }

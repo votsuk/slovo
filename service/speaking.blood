@@ -5,14 +5,16 @@ namespace service
 priv struct Output {
     id: Option<str>
     plug: Plug
-    /// Without a loudspeaker, when the last phrase would have ended.
+    /// When the last phrase ends, or would without a loudspeaker.
     end_ms: u64
 }
 
 /// The loudspeaker knows best what is still waiting in it.
 priv fn Output.free_at(o: Output, now_ms: u64) -> u64 needs { Devices } {
-    if o.id.is_none() { std.num.max(now_ms, o.end_ms) } else { now_ms + Devices.waiting_ms() }
+    if o.plays() { now_ms + Devices.waiting_ms() } else { std.num.max(now_ms, o.end_ms) }
 }
+
+priv fn Output.plays(o: Output) -> bool { o.id.is_some() && o.plug.in_use() }
 
 /// Whether the phrases can be heard, or need not be. Also brings back a lost loudspeaker.
 priv fn Output.works(mut o: Output, began: Began, controls: Controls, wires: Wires) -> bool needs { Devices, std.sys.Clock } {
@@ -55,7 +57,7 @@ needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.P
         if phrase.silence.is_none() {
             if wires.is_halting() {
                 phrase.silence = .Some(.Stopped)
-            } else if !works {
+            } else if !works && !controls.has_phones() {
                 phrase.silence = .Some(.NoLoudspeaker)
             } else if core.is_too_late(phrase.times.spoken_end_ms, output.free_at(began.ms())) {
                 phrase.silence = .Some(.TooLate)
@@ -78,7 +80,8 @@ needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.P
             // Speeding up takes a moment, and nothing can play before it exists.
             let start_ms = output.free_at(began.ms())
             try {
-                if output.id.is_some() { Devices.play(samples)? }
+                if output.plays() { Devices.play(samples)? }
+                if controls.has_phones() { wires.tell(.Spoken { english: phrase.english.clone(), samples: samples.clone() }) }
                 phrase.times.play_start_ms = start_ms
                 phrase.times.play_end_ms = start_ms + playing_ms(samples)
                 output.end_ms = phrase.times.play_end_ms

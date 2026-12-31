@@ -32,77 +32,162 @@ button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
   <button id="listen">Listen</button>
 </main>
 <script>
-// Seconds that a phone may fall behind before it joins again, and between two attempts to do so.
-const PATIENCE = 3, PAUSE = 3
+// All in seconds: how much sound is kept ready, how little is filled up with silence, how much is
+// too much, and how long nothing may come before the page asks again.
+const READY = 1, LOW = 0.3, PATIENCE = 3, PAUSE = 4
+// 24 ms of MP3: 24 kHz mono at 32 kbit/s, as `live.rs` makes it. Without content it is silent.
+const FRAME = 96, FRAME_TIME = 0.024
+const SILENCE = new Uint8Array(FRAME * 20)
+for (let at = 0; at < SILENCE.length; at += FRAME) SILENCE.set([0xff, 0xf3, 0x44, 0xc4], at)
 
 const player = document.getElementById("player")
 const mark = document.getElementById("mark")
 const words = document.getElementById("words")
 const button = document.getElementById("listen")
-// One element for good: only the one that a tap started may start again while the phone is locked.
-const audio = new Audio()
 const trial = new URLSearchParams(location.search)
+// One element for good: only the one that a tap started may go on while the phone is locked.
+const audio = new Audio()
+audio.disableRemotePlayback = true // or iPhones refuse a source of ours
 
-let wanted = false
-let joined = 0      // when it last tried to join
-let playing = null  // the time of the clock and of the sound when it last began to play
-let joins = 0, id = ""
+// A browser that plays an address by itself keeps five to eight seconds ready. With a source of
+// ours it is one second, and the sound never stops, so that no phone takes the page for done.
+const Source = self.ManagedMediaSource ?? self.MediaSource
+const exact = Source?.isTypeSupported("audio/mpeg") && !trial.has("plain")
 
-function show(state, text) {
-  player.className = state
-  mark.textContent = text
-  button.textContent = wanted ? "Stop" : "Listen"
+let listening = null // what ends it, while someone listens
+let came = 0         // when sound last came
+let id = "", got = 0 // the connection, and the seconds that came through it
+let joins = 0
+let said = "" // empty while there is no service
+
+function show() {
+  const live = listening && Date.now() - came < PAUSE * 1000 && !audio.paused && audio.currentTime > 0
+  player.className = !listening ? "" : live ? "live" : "waiting"
+  mark.textContent = !listening ? "Off" : live ? "Live" : joins > 1 ? "Reconnecting" : "Connecting"
+  button.textContent = listening ? "Stop" : "Listen"
+  words.className = said ? "" : "none"
+  words.textContent = said || (listening ? "Nobody is speaking yet. The English begins by itself." : "Use headphones, then tap Listen. You can lock your phone.")
 }
 
-function join() {
-  joined = Date.now()
-  playing = null
+function address() {
   joins += 1
   id = Math.random().toString(36).slice(2)
-  const asked = new URLSearchParams({ id })
-  if (trial.has("head_start")) asked.set("head_start", trial.get("head_start"))
-  audio.src = "/sound?" + asked
-  audio.play().catch(() => {})
-  show("waiting", joins > 1 ? "Reconnecting" : "Connecting")
+  got = 0
+  return "/sound?id=" + id
 }
 
 function listen() {
-  wanted = true
-  joins = 0
-  join()
+  stop()
+  listening = new AbortController()
+  joins = came = 0
+  exact ? feed(listening.signal) : follow(listening.signal)
+  audio.play().catch(() => {})
+  show()
 }
 
 function stop() {
-  wanted = false
-  playing = null
+  listening?.abort()
+  listening = null
   audio.pause()
   audio.removeAttribute("src")
   audio.load()
-  show("", "Off")
+  show()
 }
 
-/** How many seconds later than at first it is heard now. */
-function behind() {
-  return playing ? (Date.now() - playing.clock) / 1000 - (audio.currentTime - playing.sound) : 0
+/** Seconds of sound that are ready. */
+const ready = () => audio.buffered.length ? audio.buffered.end(audio.buffered.length - 1) - audio.currentTime : 0
+
+function feed(ended) {
+  const source = new Source()
+  const pieces = []
+  let buffer
+  const next = () => {
+    if (ended.aborted || !buffer || buffer.updating) return
+    const old = audio.currentTime - 30
+    if (audio.buffered.length && audio.buffered.start(0) < old - 30) buffer.remove(0, old)
+    else if (pieces.length) buffer.appendBuffer(pieces.shift())
+  }
+  const add = piece => { pieces.push(piece); next() }
+  source.addEventListener("sourceopen", () => {
+    buffer = source.addSourceBuffer("audio/mpeg")
+    buffer.mode = "sequence"
+    buffer.onupdateend = () => { keep(); next() }
+    keep()
+  }, { once: true })
+  const keep = () => {
+    if (ended.aborted || !buffer || buffer.updating || pieces.length) return
+    if (ready() < LOW) add(SILENCE)
+    else if (ready() > PATIENCE) audio.currentTime += ready() - READY
+    show()
+  }
+  audio.src = URL.createObjectURL(source)
+  every(250, keep, ended)
+  receive(add, ended)
 }
 
-button.onclick = () => wanted ? stop() : listen()
-audio.onplaying = () => {
-  playing ??= { clock: Date.now(), sound: audio.currentTime }
-  if (wanted) show("live", "Live")
+/** Hands over whole frames for as long as someone listens, through as many connections as it takes. */
+async function receive(add, ended) {
+  while (!ended.aborted) {
+    const connection = new AbortController()
+    const end = () => connection.abort()
+    ended.addEventListener("abort", end)
+    let patience = setTimeout(end, PAUSE * 1000)
+    try {
+      const answer = await fetch(address(), { signal: connection.signal, cache: "no-store" })
+      if (!answer.ok) throw answer.status
+      const reader = answer.body.getReader()
+      let rest = new Uint8Array()
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        clearTimeout(patience)
+        patience = setTimeout(end, PAUSE * 1000)
+        came = Date.now()
+        const all = new Uint8Array(rest.length + value.length)
+        all.set(rest)
+        all.set(value, rest.length)
+        const whole = all.length - all.length % FRAME
+        rest = all.slice(whole)
+        got += whole / FRAME * FRAME_TIME
+        if (whole) add(all.slice(0, whole))
+      }
+    } catch {}
+    clearTimeout(patience)
+    ended.removeEventListener("abort", end)
+    if (!ended.aborted) await new Promise(done => setTimeout(done, 1000))
+  }
 }
-// A call, or headphones pulled out. What was missed is not wanted later.
-audio.onpause = () => { if (wanted && playing && !audio.ended && !audio.error) stop() }
 
-function look() {
-  if (!wanted) return
-  const waited = (Date.now() - joined) / 1000
-  const lost = audio.error || audio.ended || behind() > PATIENCE || (!playing && waited > 3 * PAUSE)
-  if (lost && waited > PAUSE) join()
+/** For browsers without a source of ours: iPhones before iOS 17. */
+function follow(ended) {
+  let asked, begun
+  const join = () => {
+    asked = Date.now()
+    begun = null
+    audio.src = address()
+    audio.play().catch(() => {})
+  }
+  join()
+  every(1000, () => {
+    const now = Date.now()
+    if (audio.currentTime > 0) begun ??= now - audio.currentTime * 1000
+    const behind = begun ? (now - begun) / 1000 - audio.currentTime : 0
+    if (begun && behind < PATIENCE && !audio.error && !audio.ended) came = now
+    else if (now - asked > 3 * PAUSE * 1000 || audio.error || audio.ended) join()
+    show()
+  }, ended)
 }
-setInterval(look, 1000)
-audio.ontimeupdate = look
-addEventListener("online", look)
+
+/** Also when the sound moves on, in case a locked phone slows the clock of the page. */
+function every(ms, look, ended) {
+  const clock = setInterval(look, ms)
+  audio.addEventListener("timeupdate", look, { signal: ended })
+  ended.addEventListener("abort", () => clearInterval(clock))
+}
+
+button.onclick = () => listening ? stop() : listen()
+// A call, or headphones pulled out. What is missed meanwhile is not wanted later.
+audio.onpause = () => { if (listening && audio.currentTime > 0 && !audio.ended && !audio.error) stop() }
 
 if ("audioSession" in navigator) navigator.audioSession.type = "playback"
 if ("mediaSession" in navigator) {
@@ -120,23 +205,21 @@ function read() {
   if (document.hidden) return
   lines = new EventSource("/words")
   lines.onmessage = message => {
-    const said = JSON.parse(message.data)
-    if (!said) return
-    words.className = ""
-    words.textContent = said
+    said = JSON.parse(message.data)
+    show()
   }
 }
-addEventListener("visibilitychange", read)
+document.addEventListener("visibilitychange", read)
 read()
 
 if (trial.has("trial")) {
   const report = what => fetch("/report", {
     method: "POST", keepalive: true, headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name: trial.get("trial"), what, id, at: audio.currentTime, later: +behind().toFixed(2), joins, hidden: document.hidden, state: mark.textContent, ready: audio.readyState }),
+    body: JSON.stringify({ name: trial.get("trial"), what, id, at: exact ? got - ready() : audio.currentTime, ready: +ready().toFixed(2), joins, hidden: document.hidden, state: mark.textContent }),
   }).catch(() => {})
-  setInterval(() => wanted && report("now"), 5000)
-  for (const what of ["playing", "waiting", "stalled", "error", "ended", "pause"]) audio.addEventListener(what, () => report(what))
-  addEventListener("visibilitychange", () => report(document.hidden ? "hidden" : "shown"))
+  setInterval(() => listening && report("now"), 5000)
+  for (const what of ["playing", "waiting", "seeked", "error", "ended", "pause"]) audio.addEventListener(what, () => report(what))
+  document.addEventListener("visibilitychange", () => report(document.hidden ? "hidden" : "shown"))
 }
 </script>
 </body>

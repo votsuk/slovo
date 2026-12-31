@@ -75,6 +75,9 @@ pub fn State.strips(s: State) -> Vec<Strip> {
     if sound is .Quiet {
         strips.push(Strip { tone: sound.tone(), what: "The speaker is too quiet to be understood well.", advice: "Turn the microphone up, or move it closer." })
     }
+    if s.phones is .Trouble(_) {
+        strips.push(Strip { tone: .Warning, what: "Phones cannot listen now.", advice: "Check the internet connection of this computer. It is tried again by itself." })
+    }
     s.add_problems(mut strips, { p => !(p.tone is .Danger) && p.origin is .Running(_) })
     s.add_problems(mut strips, { p => !(p.tone is .Danger) && !(p.origin is .Running(_)) })
     strips
@@ -125,7 +128,12 @@ pub fn State.status(s: State) -> (str, Tone) {
 }
 
 /// Somebody chose that nobody hears the English.
-pub fn State.is_silent(s: State) -> bool { s.muted || s.settings.output.is_none() }
+pub fn State.is_silent(s: State) -> bool { !s.plays_in_the_room() && !s.has_phones() }
+
+priv fn State.plays_in_the_room(s: State) -> bool { !s.muted && s.settings.output.is_some() }
+
+/// People can listen on their phones now.
+pub fn State.has_phones(s: State) -> bool { s.phones is .Open { .. } }
 
 pub fn State.sound(s: State) -> Sound {
     if !(s.phase is .Live) { .Off } else if s.has_trouble(.Microphone) { .NoSound } else { sound_of(s.ear, s.now_ms) }
@@ -149,8 +157,9 @@ pub fn State.running_text(s: State) -> str {
 
 /// Beside the switch, which shows `!muted`. Without a tone nothing is wrong.
 pub fn State.english_text(s: State) -> (str, Option<Tone>) {
-    if s.has_trouble(.Loudspeaker) { return ("Not working. Listeners hear nothing.", .Some(.Danger)) }
-    let text = if s.settings.output.is_none() { "No output chosen in Audio" } else if s.muted { "Off. Listeners hear nothing." } else { "On" }
+    let who = if s.has_phones() { "Only phones hear it." } else { "Listeners hear nothing." }
+    if s.has_trouble(.Loudspeaker) { return ("Not working. $who", .Some(.Danger)) }
+    let text = if s.settings.output.is_none() { "No output chosen in Audio" } else if s.muted { "Off. $who" } else { "On" }
     (text, if s.is_silent() { .Some(.Warning) } else { .None })
 }
 
@@ -168,6 +177,29 @@ pub fn State.empty_text(s: State) -> str {
         .Ready => if s.can_start() { "Press Start when the service begins." } else { "They appear here once a service runs." }
         .Loading | .Live => "They appear here as the speaker talks."
         .Stopping => "Nothing was said in this service."
+    }
+}
+
+// Listeners.
+
+pub const PHONES_NOTE: str = "The English goes over the internet to everyone who scans the code. The Russian stays on this computer."
+
+/// On the Live screen, once people may listen on their phones.
+pub fn State.phones_text(s: State) -> (str, Tone) {
+    match s.phones {
+        .Off => ("Off", .Info)
+        .Opening => ("Opening…", .Info)
+        .Open { listening, .. } => ("$listening listening", .Info)
+        .Trouble(_) => ("Cannot listen now", .Warning)
+    }
+}
+
+/// Under the code.
+pub fn listening_text(phones: u64) -> str {
+    match phones {
+        0 => "No phone is listening yet"
+        1 => "1 phone is listening"
+        _ => "$phones phones are listening"
     }
 }
 

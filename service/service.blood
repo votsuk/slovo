@@ -29,6 +29,8 @@ pub enum Event {
     Level { peak: f32 }
     /// `problem` says why nobody hears it. `at_ms` counts from `Listening`.
     Phrase { id: u64, at_ms: u64, russian: str, english: str, delay_ms: u64, problem: str }
+    /// What the phones should play now, 24 kHz mono. Only when `Controls.has_phones`.
+    Spoken { english: str, samples: Vec<f32> }
     /// Something a person should know while the service goes on. `about` is enough to say it in plain
     /// words; `message` has the details.
     Trouble { about: About, message: str }
@@ -63,10 +65,11 @@ pub const ENDED: str = "The recording has ended."
 pub struct Controls {
     priv stopping: std.sync.Atomic<bool>
     priv muted: std.sync.Atomic<bool>
+    priv phones: std.sync.Atomic<bool>
 }
 
 pub fn Controls.new() -> Controls {
-    Controls { stopping: std.sync.Atomic.new(false), muted: std.sync.Atomic.new(false) }
+    Controls { stopping: std.sync.Atomic.new(false), muted: std.sync.Atomic.new(false), phones: std.sync.Atomic.new(false) }
 }
 
 /// Makes them ready for another run. Between `Stopped` and that run only: nothing reads them then.
@@ -77,6 +80,12 @@ pub fn Controls.stop(c: Controls) { c.stopping.store(true, .SeqCst) }
 pub fn Controls.set_muted(c: Controls, muted: bool) { c.muted.store(muted, .SeqCst) }
 
 pub fn Controls.is_muted(c: Controls) -> bool { c.muted.load(.SeqCst) }
+
+/// Whether people listen on their phones too. Muting is for the loudspeaker alone, and a lost one
+/// does not matter to them.
+pub fn Controls.set_phones(c: Controls, on: bool) { c.phones.store(on, .SeqCst) }
+
+pub fn Controls.has_phones(c: Controls) -> bool { c.phones.load(.SeqCst) }
 
 pub fn Controls.is_stopping(c: Controls) -> bool { c.stopping.load(.SeqCst) }
 

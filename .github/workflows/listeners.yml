@@ -3,7 +3,7 @@
 name: Listeners
 on:
   push:
-    branches: [listeners]
+    branches: [main, listeners]
     paths: [listeners/**, .github/workflows/listeners.yml]
 permissions: {}
 concurrency:

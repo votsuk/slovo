@@ -1,0 +1,12 @@
+namespace listeners
+
+test "the answers of the program are read" {
+    assert read("{\"state\":\"opening\",\"listening\":0}")? == .Opening
+    assert read("{\"state\":\"open\",\"address\":\"https://a.b\",\"code\":[\"10\",\"01\"],\"listening\":3}")? == .Open { address: "https://a.b", code: ["10", "01"], listening: 3 }
+    assert read("{\"state\":\"trouble\",\"reason\":\"no internet\",\"listening\":0}")? == .Trouble("no internet")
+    assert (try read("busy")) is .Err(_)
+}
+
+test "samples become 16 bits, and too loud ones the loudest" {
+    assert in_16_bits([0.0, 1.0, -1.0, 2.0, 0.5]) == [0, 0, 0xff, 0x7f, 0x01, 0x80, 0xff, 0x7f, 0xff, 0x3f]
+}

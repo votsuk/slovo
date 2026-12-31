@@ -68,6 +68,12 @@ impl Live {
         });
     }
 
+    /// The service is over: nobody wants to hear what was still waiting.
+    pub fn hush(&self) {
+        self.waiting.lock().unwrap().0.clear();
+        self.words.send_replace(String::new());
+    }
+
     /// The last pieces and those to come.
     pub fn listen(&self, head_start: usize) -> (Vec<Piece>, broadcast::Receiver<Piece>) {
         let recent = self.recent.lock().unwrap();
@@ -78,7 +84,7 @@ impl Live {
         )
     }
 
-    /// The words being said now; empty before the first ones.
+    /// The words being said now; empty while there is no service.
     pub fn words(&self) -> watch::Receiver<String> {
         self.words.subscribe()
     }
@@ -192,6 +198,17 @@ mod tests {
         assert_eq!(take(), (Some("two".into()), [1, 2]));
         assert_eq!(take(), (None, [2, 2]));
         assert_eq!(take(), (None, [0, 0]));
+    }
+
+    #[test]
+    fn nothing_is_said_after_the_end() {
+        let live = Live::new().unwrap();
+        live.say("one".into(), vec![1; 3]);
+        live.words.send_replace("one".into());
+        live.hush();
+        let mut sound = [0; 2];
+        assert_eq!(live.waiting.lock().unwrap().fill(&mut sound), None);
+        assert_eq!((sound, live.words().borrow().as_str()), ([0, 0], ""));
     }
 
     #[test]

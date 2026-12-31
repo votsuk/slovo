@@ -1,0 +1,7 @@
+/// The phones that hear the English: the program `slovo-listeners`, whose Rust is in `src/`, as a
+/// child process, and its HTTP calls.
+Package {
+    name: "listeners"
+    deps: [Dep { name: "helper", caps: [.Net, .Process, .Clock] }]
+    caps: [.Net, .Process, .Clock]
+}

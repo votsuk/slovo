@@ -17,6 +17,8 @@ priv fn said(asks: [Ask]) -> str {
         .Start { .. } => "start"
         .Stop => "stop"
         .Mute { muted } => if muted { "mute" } else { "unmute" }
+        .Phones { on } => if on { "phones" } else { "no phones" }
+        .OpenPoster { address } => "poster of $address"
         .Save => "save"
         .Sample { voice, output_id, .. } => "$voice speaks to '$output_id'"
         .Download { id } => "get $id"
@@ -103,6 +105,34 @@ test "start carries every choice, and a whole service runs through its phases" {
     let _ = at(mut s, 71_000)?
     let _ = on(mut s, .Start)
     assert s.transcript.is_empty() && s.delay_text() == "Not running" && s.running_text() == "Not running"
+}
+
+priv fn open_phones(listening: u64) -> listeners.State { .Open { address: "https://slovo.a.b", code: ["10", "01"], listening } }
+
+test "people listen on their phones while that is on, with the sound in the room or without" {
+    let s = live()?
+    assert said(on(mut s, .Phones(true))) == "save, phones" && s.phones is .Opening && s.phones_text().0 == "Opening…"
+    assert said(on(mut s, .Phones(false))) == "" && s.settings.phones
+    assert said(on(mut s, .PrintCode)) == ""
+    // Until they can be reached, a muted service is a silent one.
+    let _ = on(mut s, .Mute(true))
+    assert s.status() == ("Sound is off", .Warning)
+    let _ = on(mut s, .Listeners(open_phones(2)))
+    assert s.status() == ("Translating", .Good) && s.phones_text().0 == "2 listening" && s.english_text() == ("Off. Only phones hear it.", .None)
+    assert said(on(mut s, .PrintCode)) == "poster of https://slovo.a.b"
+    let _ = event(mut s, .Trouble { about: .Loudspeaker, message: "" })
+    assert s.strips()[0].what.contains("Only phones hear the English")
+    let _ = event(mut s, .Solved(.Loudspeaker))
+    let _ = on(mut s, .Listeners(.Trouble("no internet")))
+    assert s.strips()[0].what == "Phones cannot listen now." && s.status().0 == "Sound is off"
+    let _ = at(mut s, 12_000)?
+    assert said(on(mut s, .Phones(false))) == "save, no phones" && s.strips().is_empty()
+    // What was still on its way does not switch them on again.
+    let _ = on(mut s, .Listeners(open_phones(2)))
+    assert s.phones is .Off
+    // Next Sunday it opens by itself.
+    s = State.new(Loaded { settings: Settings { phones: true }, kept_as: "" })
+    assert s.phones is .Opening
 }
 
 test "a double click starts once, stops once, mutes once and deletes one term" {
@@ -632,13 +662,16 @@ priv fn any_msg(mut t: std.Tape, s: State, now_ms: u64, clock: std.time.DateTime
         48 => .Update(if t.bool() { .Current } else { .Ready(semver.Version.new(0, 0, 2)) })
         49 => .Download
         50 => .RestartToUpdate
+        51 => .Phones(t.bool())
+        52 => .Listeners(if t.bool() { .Trouble("gone") } else { open_phones(t.pick(3)) })
+        53 => .PrintCode
         _ => .Tick { now_ms: now_ms + t.pick(5000), clock }
     }
 }
 
 /// Calls every reader, since a trap in one would close the window.
 priv fn look_at(s: State) -> u64 {
-    let texts = [s.status().0, s.delay_text(), s.running_text(), s.english_text().0, s.empty_text(), s.locked_text(), s.recording_name(), s.model_text(.Translation), s.draft_problem(), s.sound().label(), s.no_services_text(), s.earlier_text(), s.retention_text(), s.clear_text(), s.version_text(), s.update_text()]
+    let texts = [s.status().0, s.delay_text(), s.running_text(), s.english_text().0, s.empty_text(), s.locked_text(), s.recording_name(), s.model_text(.Translation), s.draft_problem(), s.sound().label(), s.no_services_text(), s.earlier_text(), s.retention_text(), s.clear_text(), s.version_text(), s.update_text(), s.phones_text().0]
     let choices = 0
     for menu in std.Variants.values<Menu>() { choices += s.choices(menu).len() }
     texts.len() + choices + s.strips().len() + (if s.question().is_some() { 1 } else { 0 })
@@ -694,10 +727,11 @@ test "no order of clicks and events reaches an impossible state" (seed: u64, mut
         assert !(s.dialog is .Some(.Leave)) || running
         assert s.began_ms.is_none() || running
         assert !running || !s.past.any({ p => p.folder == s.running })
-        assert !locked || !running || before == Settings { terms: before.terms.clone(), retention: before.retention, ..s.settings.clone() }
+        assert !locked || !running || before == Settings { terms: before.terms.clone(), retention: before.retention, phones: before.phones, ..s.settings.clone() }
         assert s.settings.channel >= 1 && (s.menu is .None | .Some(.Retention) || !running)
         assert s.opened is .None || s.opened_service().is_some()
         assert match s.doomed { .Some(.Service { folder }) => (s.opened is .Some(o) && o.folder == folder), .Some(.History) => !s.past.is_empty(), .None => true }
+        assert (s.phones is .Off) == !s.settings.phones
         assert look_at(s) > 0
     }
 }

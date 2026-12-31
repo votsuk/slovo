@@ -18,9 +18,10 @@ A phrase gets one ID when it is sent to the translator and is never revised afte
 | `helper` | `helper/` | A server that runs as a child process, and HTTP calls to it | Net, Process, Clock |
 | `translate` | `translate/` | Translation through `llama-server` | `helper` |
 | `narrate` | `narrate/` | English speech from the other models, through `audiocpp_server` | `helper`, `voice` |
+| `listeners` | `listeners/` | Phones that hear the English, through our own Rust program `slovo-listeners` | `helper` |
 | `sound` | `sound/` | Microphones, loudspeakers and sound files through miniaudio | FFI |
 | `service` | `service/` | The live pipeline, from a microphone or a recording to the loudspeaker and the saved results | All of the above |
-| `app` | `app/` | The window. `docs/window.md` describes it | `service`, `sound`, `voice`, `core`, `ui` |
+| `app` | `app/` | The window. `docs/window.md` describes it | `service`, `listeners`, `sound`, `voice`, `core`, `ui` |
 | `trial` | `trial/` | The sermon test: runs `service` on a recording and prints the figures | `service`, `core`, `voice` |
 
 Engines never import each other. `service` is the only place they meet.
@@ -78,7 +79,7 @@ Three threads, each owning one engine, joined by bounded channels: `hear` (voice
 
 ### app
 
-Seven threads beside each other, so that the window never waits:
+Eight threads beside each other, so that the window never waits:
 
 - **The window** (`main`) owns the state, draws it and does what `on` asks for. It sleeps until something happens, and wakes 4 times a second for the clock.
 - **Errands** (`behind`) do one thing after the other that takes a while: list devices, look for models, save settings, read and delete files.
@@ -86,6 +87,7 @@ Seven threads beside each other, so that the window never waits:
 - **Samples** (`behind`) let a voice introduce itself when it is chosen, through a loudspeaker of their own. The next sample, a start or closing the app cuts one off.
 - **Downloads** (`downloads`) bring one model after the other. `State` keeps the queue. `docs/models.md` says how they work.
 - **Updates** (`updates`) look for a newer version, download it and put it in place.
+- **The listeners** (`behind`) are the phones: this holds `slovo-listeners`, hands it every phrase, and starts it again when it breaks.
 - **The service** (`behind`) runs one service after the other and keeps the Mac awake meanwhile.
 
 They answer with a `Msg` in one inbox and then post an empty event to the window, which wakes it. When the window closes, `controls.stop()` ends the service, the errands that are left are finished, and only then does the program end.
@@ -95,6 +97,24 @@ The Live screen draws the last 200 to 299 lines only. Drawing a thousand takes 1
 ### Choosing models
 
 `service/catalog.blood` names every model that can be downloaded, and `Model.id` is also its file or folder. The settings keep the chosen ids; one that is unknown or cannot run here falls back to the recommended model. `service/speaker.blood` hides which engine speaks: Phonon inside the app, or another model in a server beside it, which is started again once when it breaks. `narrate` writes numbers out as words first, because most of those models read digits badly, and brings every answer to 24 kHz. Two of them have no voices of their own and imitate the recordings in `app/voices`, which Phonon spoke.
+
+### listeners
+
+    Broadcast.start(program, folder) -> Broadcast        // folder keeps the key of the address
+    Broadcast.say(mut b, words, samples)                 // 24 kHz mono, after everything said before
+    Broadcast.hush(mut b)                                // the service is over
+    Broadcast.state(mut b) -> State                      // Opening, Open { address, code, listening } or Trouble
+    Broadcast.stop(move b)
+
+`slovo-listeners` mixes the phrases into one endless MP3 of 32 kbit/s, serves it with a small page, and makes the page reachable through [OpenTunnel](https://github.com/anomalyco/opentunnel). TLS ends in this program, so the servers of OpenTunnel pass on only encrypted data. It has two ports, both on this computer alone: one for Slovo, and one with nothing but the page, the only one the tunnel leads to.
+
+- **The sound never stops**, also between phrases and services. A phone that is locked would take the page for done.
+- **The page keeps one second ready** by filling a `ManagedMediaSource` or `MediaSource` itself. A browser that plays the address by itself was 5.5 seconds behind on an iPhone and 8.5 in Chrome, whatever it was sent at first. Only iPhones before iOS 17 still do that.
+- **What is missed is skipped.** Without reception the page puts in silence, and once it is more than three seconds behind it jumps to the end.
+- **Sound at 32 kbit/s is 15 MB an hour** for each phone, and the computer sends every phone its own. OpenTunnel allows 256 connections, and a phone with the page in view has two, so it ends at about 128 phones.
+- The service sends its phrases as `Event.Spoken`. With `Controls.set_phones` it goes on speaking when the loudspeaker is unplugged. Muting is for the loudspeaker alone.
+
+`node listeners/check.mjs listeners/target/release/slovo-listeners` tries it through the real OpenTunnel with 100 phones, and `.github/workflows/listeners.yml` does so on Windows. `node listeners/trial.mjs PORT RESULTS` plays the results of an earlier service to a real phone.
 
 ### translate
 

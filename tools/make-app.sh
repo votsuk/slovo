@@ -36,6 +36,8 @@ for file in transcribe.cpp/{LICENSE,THIRD-PARTY-LICENSES.md,ggml/LICENSE,src/thi
 done
 cd ..
 cp voice/vendor/licenses.txt "$licenses/rust-libraries.txt"
+cp listeners/target/licenses.txt "$licenses/slovo-listeners.txt"
+cp "listeners/target/release/slovo-listeners${program##*/Slovo}" "$contents/Helpers/"
 blood_home=$(dirname "$(readlink -f "$(command -v blood)")")
 [ -f "$blood_home/LICENSE" ] || blood_home=$(dirname "$blood_home")
 for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do cp "$blood_home/$file" "$licenses/blood-$file"; done
@@ -61,7 +63,7 @@ case $system in
             # Apple allows only digits and periods here.
             plutil -insert CFBundleVersion -string "${version%%-*}" "$contents/Info.plist"
         fi
-        for file in "$contents/$program" "$contents"/Helpers/{llama-server,audiocpp_server}; do
+        for file in "$contents/$program" "$contents"/Helpers/{llama-server,audiocpp_server,slovo-listeners}; do
             if otool -L "$file" | awk 'NR > 1 && $1 !~ "^(/usr/lib|/System)/" { print; found = 1 } END { exit !found }'; then
                 echo "make-app: $file needs a library that other Macs do not have" >&2
                 exit 1
@@ -89,7 +91,7 @@ case $system in
         done
         cp /usr/share/doc/libssl3*/copyright "$licenses/openssl.txt"
         cp /usr/share/doc/libgomp1/copyright "$licenses/libgomp.txt"
-        if ldd "$contents/$program" "$contents/Helpers/llama-server" | grep 'not found'; then
+        if ldd "$contents/$program" "$contents"/Helpers/{llama-server,slovo-listeners} | grep 'not found'; then
             echo "make-app: a library is missing" >&2
             exit 1
         fi

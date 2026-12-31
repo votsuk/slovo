@@ -5,6 +5,7 @@ namespace app
 @derive(Copy, Eq, Show)
 pub enum Screen {
     Live
+    Listeners
     Audio
     Languages
     Vocabulary
@@ -59,6 +60,7 @@ pub enum Failure {
     ConvertRecording { picked: str }
     PlaySample
     OpenDownload
+    OpenPoster
     InstallUpdate
     DownloadModel { id: str, why: Mishap }
     TrashModel
@@ -70,6 +72,7 @@ pub enum Msg {
     /// it. `now_ms` never goes back; `clock` is the local time.
     Tick { now_ms: u64, clock: std.time.DateTime }
     Service { event: service.Event }
+    Listeners { state: listeners.State }
     Devices { inputs: Vec<sound.Device>, outputs: Vec<sound.Device>, access: sound.Access = .Allowed }
     ModelsFound { models: Models }
     ServicesListed { services: Vec<PastService> }
@@ -90,6 +93,10 @@ pub enum Msg {
     Start
     Stop
     Mute { muted: bool }
+    /// Lets people listen on their phones, or not any more.
+    Phones { on: bool }
+    /// Shows the code on a page that can be printed.
+    PrintCode
     /// Takes away the message whose `Strip.what` this is.
     Dismiss { what: str }
     CloseWindow
@@ -141,6 +148,9 @@ pub enum Ask {
     Start { chosen: Start }
     Stop
     Mute { muted: bool }
+    /// Answered with `Msg.Listeners` whenever something changes, until it is off again.
+    Phones { on: bool }
+    OpenPoster { address: str }
     /// Write `State.settings`.
     Save
     /// Let this voice of the speech model say who it is, in place of the one that is still speaking.
@@ -245,6 +255,7 @@ priv struct Problem {
 priv enum Button {
     StartStop
     Mute
+    Phones
     DeleteTerm
     ClearHistory
 }
@@ -267,6 +278,8 @@ pub struct State {
     /// The recording that is being converted; "" when none is.
     pub converting: str = ""
     pub muted: bool = false
+    /// How far the phones of the listeners are.
+    pub phones: listeners.State = .Off
     /// The service that runs, or the last one until the next begins. The newest is last.
     pub transcript: Vec<Line> = []
     pub draft: Option<Draft> = .None
@@ -308,6 +321,7 @@ pub struct State {
 
 pub fn State.new(move loaded: Loaded) -> State {
     let s = State { settings: loaded.settings.clone() }
+    if s.settings.phones { s.phones = .Opening }
     if !loaded.kept_as.is_empty() {
         s.report(Problem {
             origin: .App,
@@ -330,6 +344,8 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
     match move msg {
         .Tick { now_ms, clock } => return s.tick(now_ms, clock)
         .Service { event } => return s.hear_from_service(move event)
+        // One may have been on its way when they were switched off.
+        .Listeners { state } => if s.settings.phones { s.phones = state }
         .Devices { inputs, outputs, access } => {
             s.inputs = .Some(inputs)
             s.outputs = outputs
@@ -439,6 +455,16 @@ pub fn on(mut s: State, move msg: Msg) -> Vec<Ask> {
                 s.muted = muted
                 if s.phase != .Ready { return [.Mute(muted)] }
             }
+        }
+        .Phones { on } => {
+            if on != s.settings.phones && !s.is_double_click(.Phones) {
+                s.settings.phones = on
+                s.phones = if on { .Opening } else { .Off }
+                return [.Save, .Phones(on)]
+            }
+        }
+        .PrintCode => {
+            if s.phones is .Open { address, .. } { return [.OpenPoster(address.clone())] }
         }
         .Dismiss { what } => {
             for p in mut s.problems {
@@ -658,7 +684,9 @@ priv fn State.hear_from_service(mut s: State, move event: service.Event) -> Vec<
             // Without words it was a cough or music.
             if !russian.is_empty() { s.transcript.push(Line { at_ms, russian, english, spoken }) }
         }
-        .Trouble { about, .. } => s.report(trouble(about))
+        // They go straight to the phones.
+        .Spoken { .. } => {}
+        .Trouble { about, .. } => s.report(trouble(about, s.has_phones()))
         .Solved { about } => s.problems.retain { p => p.origin != .Running(about) }
         .Stopped { reason } => return s.stopped(reason)
     }
@@ -666,8 +694,9 @@ priv fn State.hear_from_service(mut s: State, move event: service.Event) -> Vec<
 }
 
 /// In plain words. The service's own message is for the sermon test.
-priv fn trouble(about: service.About) -> Problem {
+priv fn trouble(about: service.About, has_phones: bool) -> Problem {
     let (tone, what, advice): (Tone, str, str) = match about {
+        .Loudspeaker if has_phones => (.Danger, "The headphones or loudspeaker do not work. Only phones hear the English.", "Plug them in again. The English returns by itself.")
         .Loudspeaker => (.Danger, "Listeners hear nothing. The headphones or loudspeaker do not work.", "Plug them in again. The English returns by itself.")
         .Microphone => (.Danger, "The speaker is not heard. The microphone does not work.", "Plug it in again. The translation goes on by itself.")
         .Listening => (.Danger, "The speaker is not understood. Something in the translator broke.", "If this stays, press Stop, then Start.")
@@ -883,6 +912,7 @@ priv fn failure(what: Failure) -> Problem {
         .FindConverter { .. } => ("This kind of recording needs the program ffmpeg, which is not installed.", "Choose a WAV, MP3 or FLAC file instead.")
         .ConvertRecording { .. } => ("No sound could be read from this recording.", "Choose another file.")
         .PlaySample => ("This voice could not be played.", "Check in Audio what the English plays through, then choose the voice again.")
+        .OpenPoster => ("The page with the code could not be opened.", "Open the address under the code in a browser, with /poster behind it.")
         .OpenDownload => ("The download page could not be opened.", "Try again.")
         .InstallUpdate => ("The new version could not be installed.", "Click Download and install it by hand.")
         .DownloadModel { why, .. } => match why {
