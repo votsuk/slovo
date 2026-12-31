@@ -1,0 +1,46 @@
+# GitHub has too few Macs: a job that gets none within 15 minutes is cancelled, and nothing is
+# published. This asks again for that job alone, for up to 5 hours. It leaves a real failure as it is.
+name: Rerun
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+permissions: {}
+# Its own reruns may call it again.
+concurrency:
+  group: rerun-${{ github.event.workflow_run.id }}
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      actions: write
+      checks: read
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          api="repos/$GH_REPO"
+          while true; do
+            state=$(gh api "$api/actions/runs/$RUN" --jq '.status + " " + (.conclusion // "")') || state=unknown
+            case $state in
+              "completed success") echo "published"; exit 0 ;;
+              completed*) ;;
+              *) sleep 60; continue ;;
+            esac
+            jobs=$(gh api "$api/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id') || { sleep 60; continue; }
+            [ -n "$jobs" ] || { echo "nothing to run again"; exit 0; }
+            for job in $jobs; do
+              why=$(gh api "$api/check-runs/$job/annotations" --jq '.[].message') || { sleep 60; continue 2; }
+              [[ $why == *"not acquired by Runner of type hosted"* ]] || { echo "job $job failed for another reason"; exit 0; }
+            done
+            for job in $jobs; do
+              echo "$(date -u +%T) no machine for job $job, asking again"
+              gh api -X POST "$api/actions/jobs/$job/rerun" --silent || true
+            done
+            sleep 60
+          done

@@ -99,7 +99,7 @@ Push a tag. GitHub builds the app for every system and publishes them together.
 | `v0.0.1-dev.1` | a dev version, marked as a pre-release |
 | `v0.0.1` | a stable version, marked as the latest |
 
-The tag is the only place where the version is written. Run `blood test` before tagging: GitHub tests only `core`, `app` and `sound`, and on Windows and Linux one recording with the small translation model. There an old version must also update itself to the newest one that is published. The pictures of the window are among the artifacts of the run. When one system fails, nothing is published. Fix it and push the next tag.
+The tag is the only place where the version is written. Run `blood test` before tagging: GitHub tests only `core`, `app` and `sound`, and on Windows and Linux one recording with the small translation model. There an old version must also update itself to the newest one that is published. The pictures of the window are among the artifacts of the run. When one system fails, nothing is published. Fix it and push the next tag. When GitHub has no Mac free, which happens often, `.github/workflows/rerun.yml` asks again until there is one.
 
 No version is signed yet, which needs a paid Apple Developer account. `app/bundle/README.md` says how to set that up. Until then macOS blocks Slovo until someone clicks Open Anyway. The Windows installer is never signed, so Windows warns about it too.
 
