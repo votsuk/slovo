@@ -8,27 +8,43 @@
 <title>Slovo, live in English</title>
 <style>
 @font-face { font-family: "OpenMono Kinky"; src: url("/font.woff2") format("woff2"); font-display: swap; }
-:root { --ground: #0c0c0c; --raised: #131313; --text: #fafafa; --muted: #aeaeae; --accent: #a2bcff; --line: rgb(255 255 255 / 0.17); color-scheme: dark; }
+:root { --ground: #0c0c0c; --raised: #131313; --text: #fafafa; --muted: #aeaeae; --quiet: #868686; --accent: #a2bcff; --line: rgb(255 255 255 / 0.17); color-scheme: dark; }
 * { box-sizing: border-box; margin: 0; }
-body { display: grid; min-height: 100svh; padding: 1.25rem max(1.25rem, env(safe-area-inset-right)) max(1.25rem, env(safe-area-inset-bottom)) max(1.25rem, env(safe-area-inset-left)); place-items: center; background: var(--ground); color: var(--muted); font: 400 1rem/1.5 "OpenMono Kinky", ui-monospace, Menlo, monospace; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; }
-main { width: 100%; max-width: 24rem; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
-header { display: flex; align-items: center; justify-content: space-between; height: 2.75rem; padding-inline: 1rem; border-bottom: 1px solid var(--line); font-size: 0.8125rem; }
+body { height: 100vh; height: 100dvh; padding: 0.75rem max(0.75rem, env(safe-area-inset-right)) max(0.75rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left)); background: var(--ground); color: var(--muted); font: 400 1rem/1.5 "OpenMono Kinky", ui-monospace, Menlo, monospace; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; }
+main { display: flex; flex-direction: column; height: 100%; max-width: 40rem; margin-inline: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
+header { display: flex; align-items: center; justify-content: space-between; flex: none; height: 2.75rem; padding-inline: 1rem; border-bottom: 1px solid var(--line); font-size: 0.8125rem; }
 h1 { color: var(--text); font: inherit; }
 #mark::before { content: ""; display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.5rem; border-radius: 50%; background: var(--line); }
 .live #mark { color: var(--text); }
 .live #mark::before { background: var(--accent); }
-#words { display: grid; height: 13.5rem; padding: 1rem; align-content: center; overflow-y: auto; color: var(--text); font-size: 1.125rem; line-height: 1.45; letter-spacing: -0.02em; overflow-wrap: break-word; }
-#words.none { color: var(--muted); font-size: 1rem; }
-button { display: block; width: calc(100% - 2rem); height: 3rem; margin: 0 1rem 1rem; border: 0; border-radius: 6px; background: var(--accent); color: var(--ground); font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+#text { position: relative; flex: 1; min-height: 0; }
+#lines { height: 100%; padding: 1rem; overflow-y: auto; overscroll-behavior: contain; color: var(--quiet); font-size: 1.125rem; line-height: 1.45; letter-spacing: -0.02em; overflow-wrap: break-word; }
+#lines p + p { margin-top: 0.875rem; }
+/* The words turn white one after the other, as the voice says them, and quiet again together. */
+#lines span { transition: color 0.5s; }
+#lines .now span { color: var(--text); transition: none; animation: say 0.25s linear var(--at) both; }
+@keyframes say { from { color: var(--quiet); } }
+#hint { padding: 0 1rem 0.75rem; font-size: 0.8125rem; }
+.empty #text { display: none; }
+.empty #hint { display: grid; flex: 1; align-content: center; padding: 1rem; font-size: 1rem; }
+button { border: 0; border-radius: 6px; background: var(--accent); color: var(--ground); font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 button:active { opacity: 0.8; }
 button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-.live button, .waiting button { background: rgb(255 255 255 / 0.1); color: var(--text); }
+[hidden] { display: none !important; }
+#listen { flex: none; height: 3rem; margin: 0 1rem 1rem; }
+.live #listen, .waiting #listen { background: rgb(255 255 255 / 0.1); color: var(--text); }
+#text::after { content: ""; position: absolute; inset: auto 0 0; height: 1rem; background: linear-gradient(transparent, var(--raised)); pointer-events: none; }
+#newest { position: absolute; right: 1rem; bottom: 1rem; height: 2.75rem; padding-inline: 1rem; border: 1px solid var(--line); background: #262626; color: var(--text); font-size: 0.875rem; }
 </style>
 </head>
 <body>
-<main id="player">
+<main id="player" class="empty">
   <header><h1>Slovo, live in English</h1><span id="mark" role="status">Off</span></header>
-  <p id="words" class="none">Use headphones, then tap Listen. You can lock your phone.</p>
+  <div id="text">
+    <div id="lines" tabindex="-1"></div>
+    <button id="newest" hidden>Newest ↓</button>
+  </div>
+  <p id="hint">Use headphones, then tap Listen. You can lock your phone.</p>
   <button id="listen">Listen</button>
 </main>
 <script>
@@ -42,7 +58,9 @@ for (let at = 0; at < SILENCE.length; at += FRAME) SILENCE.set([0xff, 0xf3, 0x44
 
 const player = document.getElementById("player")
 const mark = document.getElementById("mark")
-const words = document.getElementById("words")
+const lines = document.getElementById("lines")
+const newest = document.getElementById("newest")
+const hint = document.getElementById("hint")
 const button = document.getElementById("listen")
 const trial = new URLSearchParams(location.search)
 // One element for good: only the one that a tap started may go on while the phone is locked.
@@ -58,15 +76,15 @@ let listening = null // what ends it, while someone listens
 let came = 0         // when sound last came
 let id = "", got = 0 // the connection, and the seconds that came through it
 let joins = 0
-let said = "" // empty while there is no service
+let said = [] // every phrase: its paragraph, its words, when it begins in ms and how long it lasts in seconds
 
 function show() {
   const live = listening && Date.now() - came < PAUSE * 1000 && !audio.paused && audio.currentTime > 0
-  player.className = !listening ? "" : live ? "live" : "waiting"
+  player.className = (!listening ? "" : live ? "live" : "waiting") + (said.length ? "" : " empty")
   mark.textContent = !listening ? "Off" : live ? "Live" : joins > 1 ? "Reconnecting" : "Connecting"
   button.textContent = listening ? "Stop" : "Listen"
-  words.className = said ? "" : "none"
-  words.textContent = said || (listening ? "Nobody is speaking yet. The English begins by itself." : "Use headphones, then tap Listen. You can lock your phone.")
+  hint.hidden = listening && said.length > 0
+  hint.textContent = listening ? "Nobody is speaking yet. The English begins by itself." : "Use headphones, then tap Listen. You can lock your phone."
 }
 
 function address() {
@@ -197,16 +215,90 @@ if ("mediaSession" in navigator) {
   navigator.mediaSession.setActionHandler("stop", stop)
 }
 
+// Everything that was said can be read, and the words being said are white. The words come as soon as
+// their sound does, and that is heard once everything that is ready has been played.
+let now = -1 // which of `said` is being said
+let turning
+
+function add({ words, begins, lasts }) {
+  begins = Date.now() + (begins + (listening ? ready() : 0)) * 1000
+  if (!words) { // the service is over, and what comes later was never said
+    while (said.at(-1)?.begins >= begins) said.pop().line.remove()
+    now = Math.min(now, said.length - 1)
+    return
+  }
+  const line = document.createElement("p")
+  line.textContent = words
+  lines.append(line)
+  said.push({ line, words, begins, lasts })
+}
+
+/** Lets the phrase whose time has come turn white, and waits for the next. */
+function turn() {
+  clearTimeout(turning)
+  const time = Date.now()
+  let next = now + 1
+  while (next < said.length && said[next].begins <= time) next += 1
+  if (next - 1 > now) {
+    if (now >= 0) quiet(said[now])
+    now = next - 1
+    speak(said[now], (time - said[now].begins) / 1000)
+  }
+  if (next < said.length) turning = setTimeout(turn, said[next].begins - time)
+}
+
+/** Nobody tells when each word is said, but long ones take longer, and so does the end of a clause. */
+function speak({ line, words, lasts }, past) {
+  const parts = words.match(/\S+\s*/g) ?? []
+  const size = part => part.length + (/[,.;:!?]\s*$/.test(part) ? 4 : 0)
+  const all = parts.reduce((sum, part) => sum + size(part), 0)
+  let done = 0
+  line.replaceChildren(...parts.map(part => {
+    const word = document.createElement("span")
+    word.textContent = part
+    word.style.setProperty("--at", `${(done / all * lasts - past).toFixed(2)}s`)
+    done += size(part)
+    return word
+  }))
+  line.className = "now"
+}
+
+function quiet({ line, words }) {
+  line.className = ""
+  setTimeout(() => { line.textContent = words }, 600)
+}
+
+// The newest line stays in view, unless someone reads further up.
+let following = true, before = 0
+const smooth = matchMedia("(prefers-reduced-motion: no-preference)")
+const toNewest = behavior => following && lines.scrollTo({ top: lines.scrollHeight, behavior })
+lines.onscroll = () => {
+  if (lines.scrollHeight - lines.clientHeight - lines.scrollTop < 40) following = true
+  else if (lines.scrollTop < before) following = false
+  before = lines.scrollTop
+  newest.hidden = following
+}
+newest.onclick = () => {
+  following = newest.hidden = true
+  toNewest(smooth.matches ? "smooth" : "instant")
+}
+new ResizeObserver(() => toNewest("instant")).observe(lines)
+
 // The words cost a connection of their own, so only a page that is looked at has them.
-let lines = null
+let words = null
+let last = 0 // what the last line is called
 function read() {
-  lines?.close()
-  lines = null
+  words?.close()
+  words = null
   if (document.hidden) return
-  lines = new EventSource("/words")
-  lines.onmessage = message => {
-    said = JSON.parse(message.data)
+  words = new EventSource("/words?after=" + last)
+  words.onmessage = message => {
+    const first = !said.length
+    last = message.lastEventId
+    JSON.parse(message.data).forEach(add)
+    turn()
     show()
+    toNewest(first || !smooth.matches ? "instant" : "smooth")
   }
 }
 document.addEventListener("visibilitychange", read)

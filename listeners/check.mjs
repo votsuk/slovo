@@ -65,13 +65,23 @@ try {
 
   const words = await fetch(`${address}/words`)
   const lines = words.body.pipeThrough(new TextDecoderStream()).getReader()
-  await lines.read()
-  await sleep(500)
   const said = Date.now()
   assert.equal((await ask("/say", { words: "Grace and peace", sound: tone.toString("base64") })).status, 204)
-  assert.match((await lines.read()).value, /Grace and peace/)
+  assert.match((await lines.read()).value, /"begins":0(\.0)?,"lasts":3(\.0)?,"words":"Grace and peace"/)
   tell(`words reached a phone after ${Date.now() - said} ms`)
   await lines.cancel()
+
+  // Whoever comes later reads it too, but not twice.
+  const late = async headers => {
+    const answer = await fetch(`${address}/words`, { headers })
+    const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader()
+    const { value } = await Promise.race([reader.read(), sleep(2000).then(() => ({ value: "" }))])
+    await reader.cancel()
+    return value
+  }
+  const read = await late()
+  assert.match(read, /Grace and peace/)
+  assert.equal(await late({ "last-event-id": /id: ?(\d+)/.exec(read)[1] }), "")
 
   assert.equal((await ask("/hush")).status, 200)
   const { code } = await (await ask("/state")).json()

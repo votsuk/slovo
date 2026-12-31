@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Query, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse};
 use axum::routing::{get, post};
@@ -170,15 +170,34 @@ fn sound(live: &Live, asked: &Asked, trial: Option<&Trial>) -> impl IntoResponse
     )
 }
 
+#[derive(Deserialize)]
+struct Read {
+    /// The last line that the page has.
+    #[serde(default)]
+    after: u64,
+}
+
+/// All that was said, and then every new line. A browser that connects again by itself names the last
+/// line in a header.
 async fn words(
     State(live): State<Arc<Live>>,
+    Query(read): Query<Read>,
+    headers: HeaderMap,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let mut words = live.words();
-    words.mark_changed();
-    let all = stream::unfold(words, async |mut words| {
-        words.changed().await.ok()?;
-        let now = words.borrow_and_update().clone();
-        Some((Ok(Event::default().data(json!(now).to_string())), words))
+    let last = headers.get("last-event-id");
+    let last = last.and_then(|last| last.to_str().ok()?.parse().ok());
+    let mut news = live.news();
+    news.mark_changed();
+    let from = (live, news, last.unwrap_or(read.after));
+    let all = stream::unfold(from, async |(live, mut news, after)| {
+        loop {
+            news.changed().await.ok()?;
+            if let Some((last, lines)) = live.lines(after) {
+                let event = Event::default().id(last.to_string());
+                let event = event.data(json!(lines).to_string());
+                return Some((Ok(event), (live, news, last)));
+            }
+        }
     });
     Sse::new(all).keep_alive(KeepAlive::default())
 }
