@@ -1,0 +1,31 @@
+# Tries the program that sends the English to phones on Windows, where OpenTunnel's makers do not
+# try their library. It uses their real service, so it runs only when the program changes.
+name: Listeners
+on:
+  push:
+    branches: [listeners]
+    paths: [listeners/**, .github/workflows/listeners.yml]
+permissions: {}
+concurrency:
+  group: listeners
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: listeners
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test
+        run: cargo test --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Try it through OpenTunnel
+        run: node check.mjs target/release/slovo-listeners.exe 100 60

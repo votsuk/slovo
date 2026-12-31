@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0c0c0c">
+<title>Slovo, live in English</title>
+<style>
+@font-face { font-family: "OpenMono Kinky"; src: url("/font.woff2") format("woff2"); font-display: swap; }
+:root { --ground: #0c0c0c; --raised: #131313; --text: #fafafa; --muted: #aeaeae; --accent: #a2bcff; --line: rgb(255 255 255 / 0.17); color-scheme: dark; }
+* { box-sizing: border-box; margin: 0; }
+body { display: grid; min-height: 100svh; padding: 1.25rem max(1.25rem, env(safe-area-inset-right)) max(1.25rem, env(safe-area-inset-bottom)) max(1.25rem, env(safe-area-inset-left)); place-items: center; background: var(--ground); color: var(--muted); font: 400 1rem/1.5 "OpenMono Kinky", ui-monospace, Menlo, monospace; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; }
+main { width: 100%; max-width: 24rem; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
+header { display: flex; align-items: center; justify-content: space-between; height: 2.75rem; padding-inline: 1rem; border-bottom: 1px solid var(--line); font-size: 0.8125rem; }
+h1 { color: var(--text); font: inherit; }
+#mark::before { content: ""; display: inline-block; width: 0.5rem; height: 0.5rem; margin-right: 0.5rem; border-radius: 50%; background: var(--line); }
+.live #mark { color: var(--text); }
+.live #mark::before { background: var(--accent); }
+#words { display: grid; height: 13.5rem; padding: 1rem; align-content: center; overflow-y: auto; color: var(--text); font-size: 1.125rem; line-height: 1.45; letter-spacing: -0.02em; overflow-wrap: break-word; }
+#words.none { color: var(--muted); font-size: 1rem; }
+button { display: block; width: calc(100% - 2rem); height: 3rem; margin: 0 1rem 1rem; border: 0; border-radius: 6px; background: var(--accent); color: var(--ground); font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+button:active { opacity: 0.8; }
+button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.live button, .waiting button { background: rgb(255 255 255 / 0.1); color: var(--text); }
+</style>
+</head>
+<body>
+<main id="player">
+  <header><h1>Slovo, live in English</h1><span id="mark" role="status">Off</span></header>
+  <p id="words" class="none">Use headphones, then tap Listen. You can lock your phone.</p>
+  <button id="listen">Listen</button>
+</main>
+<script>
+// Seconds that a phone may fall behind before it joins again, and between two attempts to do so.
+const PATIENCE = 3, PAUSE = 3
+
+const player = document.getElementById("player")
+const mark = document.getElementById("mark")
+const words = document.getElementById("words")
+const button = document.getElementById("listen")
+// One element for good: only the one that a tap started may start again while the phone is locked.
+const audio = new Audio()
+const trial = new URLSearchParams(location.search)
+
+let wanted = false
+let joined = 0      // when it last tried to join
+let playing = null  // the time of the clock and of the sound when it last began to play
+let joins = 0, id = ""
+
+function show(state, text) {
+  player.className = state
+  mark.textContent = text
+  button.textContent = wanted ? "Stop" : "Listen"
+}
+
+function join() {
+  joined = Date.now()
+  playing = null
+  joins += 1
+  id = Math.random().toString(36).slice(2)
+  const asked = new URLSearchParams({ id })
+  if (trial.has("head_start")) asked.set("head_start", trial.get("head_start"))
+  audio.src = "/sound?" + asked
+  audio.play().catch(() => {})
+  show("waiting", joins > 1 ? "Reconnecting" : "Connecting")
+}
+
+function listen() {
+  wanted = true
+  joins = 0
+  join()
+}
+
+function stop() {
+  wanted = false
+  playing = null
+  audio.pause()
+  audio.removeAttribute("src")
+  audio.load()
+  show("", "Off")
+}
+
+/** How many seconds later than at first it is heard now. */
+function behind() {
+  return playing ? (Date.now() - playing.clock) / 1000 - (audio.currentTime - playing.sound) : 0
+}
+
+button.onclick = () => wanted ? stop() : listen()
+audio.onplaying = () => {
+  playing ??= { clock: Date.now(), sound: audio.currentTime }
+  if (wanted) show("live", "Live")
+}
+// A call, or headphones pulled out. What was missed is not wanted later.
+audio.onpause = () => { if (wanted && playing && !audio.ended && !audio.error) stop() }
+
+function look() {
+  if (!wanted) return
+  const waited = (Date.now() - joined) / 1000
+  const lost = audio.error || audio.ended || behind() > PATIENCE || (!playing && waited > 3 * PAUSE)
+  if (lost && waited > PAUSE) join()
+}
+setInterval(look, 1000)
+audio.ontimeupdate = look
+addEventListener("online", look)
+
+if ("audioSession" in navigator) navigator.audioSession.type = "playback"
+if ("mediaSession" in navigator) {
+  navigator.mediaSession.metadata = new MediaMetadata({ title: "Live in English", artist: "Slovo" })
+  navigator.mediaSession.setActionHandler("play", listen)
+  navigator.mediaSession.setActionHandler("pause", stop)
+  navigator.mediaSession.setActionHandler("stop", stop)
+}
+
+// The words cost a connection of their own, so only a page that is looked at has them.
+let lines = null
+function read() {
+  lines?.close()
+  lines = null
+  if (document.hidden) return
+  lines = new EventSource("/words")
+  lines.onmessage = message => {
+    const said = JSON.parse(message.data)
+    if (!said) return
+    words.className = ""
+    words.textContent = said
+  }
+}
+addEventListener("visibilitychange", read)
+read()
+
+if (trial.has("trial")) {
+  const report = what => fetch("/report", {
+    method: "POST", keepalive: true, headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: trial.get("trial"), what, id, at: audio.currentTime, later: +behind().toFixed(2), joins, hidden: document.hidden, state: mark.textContent, ready: audio.readyState }),
+  }).catch(() => {})
+  setInterval(() => wanted && report("now"), 5000)
+  for (const what of ["playing", "waiting", "stalled", "error", "ended", "pause"]) audio.addEventListener(what, () => report(what))
+  addEventListener("visibilitychange", () => report(document.hidden ? "hidden" : "shown"))
+}
+</script>
+</body>
+</html>
