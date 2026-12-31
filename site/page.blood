@@ -5,17 +5,19 @@ namespace site
 /// What is between two `*` is stamped.
 priv const SUMMARY: str = "*Slovo* listens to a *Russian sermon* and *speaks it in English* a few seconds later. It runs on one computer, with no internet."
 
-/// A system that Slovo is offered for. Without a `file`, the address of the download, it is shown as
-/// coming soon and can't be clicked.
+/// A system that Slovo is offered for. `file` is the end of the name that the release gives its file.
 priv struct Platform {
     name: str
-    file: Option<str>
+    file: str
+    needs: str
 }
 
+/// The release that the buttons download. Slovo updates itself, so it need not be the newest.
+priv const VERSION: str = "0.0.1"
 priv const PLATFORMS: [Platform; 3] = [
-    Platform { name: "Mac", file: .None },
-    Platform { name: "Windows", file: .None },
-    Platform { name: "Linux", file: .None },
+    Platform { name: "Mac", file: "mac-arm64.dmg", needs: "Apple silicon, macOS 15+" },
+    Platform { name: "Windows", file: "windows-x64.exe", needs: "Windows 10 or 11" },
+    Platform { name: "Linux", file: "linux-x64.AppImage", needs: "AppImage, Intel or AMD" },
 ]
 
 /// One language of the sample, `side` being its class in `styles.css`.
@@ -48,8 +50,10 @@ priv const FACTS: [(str, str, str); 4] = [
     ("M3 12.5v-9A1.5 1.5 0 0 1 4.5 2H13v12H4.5a1.5 1.5 0 0 1 0-3H13M6 5h4", "Your church's words", "List the names and terms that should always be translated your way."),
     ("M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2M8 4.8V8l2.2 1.4", "A few seconds behind", "In a 10-minute test, the English typically began 3.4 seconds after a phrase ended."),
 ]
-priv const QUESTIONS: [(str, str); 3] = [
-    ("What kind of computer do I need?", "A Mac with Apple silicon, 16 GB of memory and 6 GB of free space. Newer chips translate sooner."),
+priv const QUESTIONS: [(str, str); 5] = [
+    ("Which Mac do I need?", "One with Apple silicon, 16 GB of memory and 6 GB of free space. Newer chips translate sooner."),
+    ("Which Windows or Linux PC do I need?", "One with an NVIDIA or AMD graphics card that has at least 8 GB of its own memory, such as an RTX 3060 or the 8 GB version of the RTX 3050, and 6 GB of free space. So far, real services have only been tried on a Mac."),
+    ("Why does my computer warn me about Slovo?", "Because it isn't signed with Apple or Microsoft yet. On a Mac, click Done, then open System Settings, Privacy & Security, and click Open Anyway. On Windows, click More info, then Run anyway. On Linux, first allow the file to run as a program."),
     ("Can we try it before Sunday?", "Yes. Choose a recording of a past sermon, and Slovo translates it as if it were live."),
     ("Does it work with other languages?", "Only Russian to English for now."),
 ]
@@ -95,12 +99,9 @@ priv fn downloads(mut v: web.View<web.NoMsg>) {
         v.role("list")
         for p in PLATFORMS {
             v.li { v =>
-                match p.file {
-                    .Some(file) => v.a(file) { v => v.bool_attr("download", true); v.text("Download for ${p.name}") }
-                    .None => {
-                        v.text("Download for ${p.name} ")
-                        v.span { v => v.text("Coming soon") }
-                    }
+                v.a("https://github.com/votsuk/slovo/releases/download/v$VERSION/Slovo-$VERSION-${p.file}") { v =>
+                    v.text("Download for ${p.name} ")
+                    v.span { v => v.text(p.needs) }
                 }
             }
         }
