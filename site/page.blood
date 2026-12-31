@@ -13,7 +13,7 @@ priv struct Platform {
 }
 
 /// The release that the buttons download. Slovo updates itself, so it need not be the newest.
-priv const VERSION: str = "0.0.1"
+priv const VERSION: str = "0.0.2"
 priv const PLATFORMS: [Platform; 3] = [
     Platform { name: "Mac", file: "mac-arm64.dmg", needs: "Apple silicon, macOS 15+" },
     Platform { name: "Windows", file: "windows-x64.exe", needs: "Windows 10 or 11" },
@@ -41,12 +41,12 @@ priv const SAMPLE_MS: u64 = 10_800
 priv const STEPS: [(str, str); 3] = [
     ("Connect the sound", "Plug the church mixer or a microphone into the computer and choose the preacher's channel."),
     ("Press Start", "Each phrase appears in Russian and in English as the preacher speaks."),
-    ("Listen", "Slovo reads the English aloud, for listeners with headphones."),
+    ("Listen", "Slovo reads the English aloud, for listeners with headphones. They can also scan a code to hear and read it on their own phones."),
 ]
 /// Each with the path of its icon.
 priv const FACTS: [(str, str, str); 4] = [
-    ("M2 2l12 12M8 12.5h.01M5.5 9.8a3.6 3.6 0 0 1 5 0M3.2 7.2a7 7 0 0 1 2.6-1.6M8.4 5a7 7 0 0 1 4.4 2.2", "No internet during the service", "Listening, translating and speaking all happen on your computer."),
-    ("M4 7h8v6.5H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2", "Nothing is sent away", "The transcript stays on the same computer, where you can read it again later."),
+    ("M2 2l12 12M8 12.5h.01M5.5 9.8a3.6 3.6 0 0 1 5 0M3.2 7.2a7 7 0 0 1 2.6-1.6M8.4 5a7 7 0 0 1 4.4 2.2", "No internet needed", "Listening, translating and speaking all happen on your computer. Only listening on phones needs the internet."),
+    ("M4 7h8v6.5H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2", "Nothing is sent by itself", "The transcript stays on the same computer. The English goes over the internet only if you let people listen on their phones."),
     ("M3 12.5v-9A1.5 1.5 0 0 1 4.5 2H13v12H4.5a1.5 1.5 0 0 1 0-3H13M6 5h4", "Your church's words", "List the names and terms that should always be translated your way."),
     ("M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2M8 4.8V8l2.2 1.4", "A few seconds behind", "In a 10-minute test, the English typically began 3.4 seconds after a phrase ended."),
 ]
