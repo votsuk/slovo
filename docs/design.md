@@ -38,6 +38,12 @@ Signatures may gain `needs`/`fails` rows and `mut`/`move` markers as Blood requi
     Cutter.step(mut c, probability: f32) -> Option<Cut>
     Cutter.finish(mut c) -> Option<Cut>
 
+    pub struct Guess { text: str, start_ms: u64, end_ms: u64 }   // a word as one pass of recognition wrote it
+    Agreement.new() -> Agreement                          // for one phrase; after(held, until_ms) begins with held words
+    Agreement.hear(mut a, pass: [Guess]) -> Vec<u64>      // where each word ended that is stable from now on
+    Agreement.stable(a) -> str                            // only grows
+    Agreement.tentative(a) -> str                         // may still change
+
     pub struct Term { russian: str, english: str }
     matching_terms(glossary, russian_text) -> Vec<Term>   // only terms really present, any inflection
 
@@ -77,6 +83,13 @@ Delay for a listener is `play_start_ms - spoken_start_ms`. Also report `play_sta
 
 Three threads, each owning one engine, joined by bounded channels: `hear` (voice detection, cutting, recognition), `translate_all` and `speak_all`. `hear` never waits for the other two. It recognizes each phrase together with the one before and keeps the words that are new by their times. Held words go out alone after 3 seconds without speech. A phrase that would play 20 seconds after it was spoken is skipped, so an outage ends in what is being said now. A listener that fails is opened again. `service` decides when the translation server is started again: after it dies or answers with an error, once per phrase.
 
+While a phrase is open, `hear` also looks at it every 0.32 seconds: it recognizes what there is of it and tells the window the words (`Event.Hearing`). Words that two looks in a row wrote alike are stable, the others may still change. This is for the eye alone. At the cut the phrase is recognized once more, as before, and only that is translated and spoken; the window is told it at once (`Event.Heard`), seconds before its English.
+
+- **A look takes about 36 ms**, 8 and 3 more for every second of sound, so a tenth of the hearing thread's time. A cut can come that much later.
+- **A look is left out** when there is less than a second of sound, when hearing is behind the clock, and for four times as long as the last look took. One that fails is left out too; the cut finds out if the engine is broken.
+- **Words are matched by their place**, and by their time when a later look writes two of them as one. Matching by time alone changed one stable word in eight.
+- **How soon a word was shown** after it ended is saved with each phrase as `shown_ms`, and the report gives the median and the p90.
+
 ### app
 
 Eight threads beside each other, so that the window never waits:
@@ -93,6 +106,8 @@ Eight threads beside each other, so that the window never waits:
 They answer with a `Msg` in one inbox and then post an empty event to the window, which wakes it. When the window closes, `controls.stop()` ends the service, the errands that are left are finished, and only then does the program end.
 
 The Live screen draws the last 200 to 299 lines only. Drawing a thousand takes 18 ms, many times a second.
+
+Under those lines is the Russian whose English is still to come: the phrases that are with the translator, and the one that is being spoken, with the words that may still change dimmer. `ui` gives a text one colour, so that line is drawn dim, and its stable words once more on top; they begin the text, so they break into the same lines. When the English of a phrase comes, the finished line takes the place of its Russian, and nothing above it moves.
 
 ### Choosing models
 
@@ -147,6 +162,9 @@ Two passages that are almost the same, as in the Gospels, can be mistaken for ea
 - Phrase length decides the delay, and one long phrase also holds up the next ones. On the same 10 minutes, a limit of 12 seconds gave a typical delay of 11.7 seconds and a limit of 8 gave 9.2. Reaching 6 needs about 5 seconds, which cuts half of all phrases in fluent speech.
 - The recognizer writes no full stop where a sentence was cut. Carrying the unfinished clause over keeps verses whole: "so that you with one voice may glorify God", not "They glorified God".
 - A cut in fluent speech damages the words beside it: "воспевая" became "воспеваю", which changed Colossians 3:16. Hearing the phrase before as well repairs that and costs about 0.1 seconds.
+- While a phrase is still being spoken, the recognizer ends four in ten of its attempts with a full stop, even after half a word: "со вся." before "со всякою". A mark after the last word says only that the sound ends there.
+- Two attempts agree on a word when it is compared without marks and capitals. Compared with them, words waited seconds, because "церкви" and "Церкви." take turns. One word in fifty that two attempts agreed on is still heard differently at the cut.
+- A tenth of a second of sound was recognized as "See.". Less than a second is not worth recognizing.
 - `llama-server` keeps old prompts in up to 8 GB of memory unless it gets `--cache-ram 0`.
 - Metal can run out of memory while the server keeps running; only a new server helps.
 
