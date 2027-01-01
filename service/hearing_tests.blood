@@ -125,8 +125,10 @@ test "the words of a phrase are told while it is spoken, and what is translated 
         // About three looks a second, and not every one finds something new.
         assert lines > 30 && lines < 100
         assert words_before_first_cut.contains("единство всей церкви") && cut[0].contains("единство всей церкви")
-        // Words that wait for the rest of their sentence stay on the line after the cut.
-        assert told.any({ e => e is .Hearing { stable, tentative, .. } && stable == "дабы Вы единодушно едиными устами" && tentative.is_empty() })
+        // This phrase was cut in the middle of speech: what was said since then stays on the line.
+        let at: u64 = 0
+        while at < told.len() && !(told[at] is .Heard { russian, .. } && russian == "по учению Христа Иисуса") { at += 1 }
+        assert at + 1 < told.len() && told[at + 1] is .Hearing { stable, .. } && std.text.lower(stable).starts_with("дабы вы единодушно")
         // The line is over with the recording.
         assert told[told.len() - 1] is .Hearing { stable, tentative, .. } && stable.is_empty() && tentative.is_empty()
         // Most words were on the screen within a second of their end.

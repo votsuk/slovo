@@ -95,7 +95,7 @@ needs { speech.Native, sound.Native, Devices, std.sys.Clock } fails { speech.Err
         for probability in voice {
             if cutter.step(probability) is .Some(cut) {
                 write_down(mut listener, models, began, cut, mut heard, wires)
-                heard.begin_line(wires)
+                heard.begin_line(cutter.in_phrase(), wires)
             }
         }
         if !cutter.in_phrase() && input.position_ms() >= heard.last_cut.end_ms + HELD_MS { send_held(began, mut heard, wires) }
@@ -103,7 +103,7 @@ needs { speech.Native, sound.Native, Devices, std.sys.Clock } fails { speech.Err
     }
     if cutter.finish() is .Some(cut) {
         write_down(mut listener, models, began, cut, mut heard, wires)
-        heard.begin_line(wires)
+        heard.begin_line(false, wires)
     }
     send_held(began, mut heard, wires)
     wires.length_ms.with({ length => length.store(input.position_ms(), .SeqCst) })
@@ -173,13 +173,15 @@ priv fn Heard.show(mut h: Heard, at_ms: u64, stable: str, tentative: str, wires:
     wires.tell(.Hearing { at_ms, stable: stable.clone(), tentative: tentative.clone() })
 }
 
-/// After a cut the line is what still waits for the rest of its sentence, or nothing. The window is
-/// told even if that is what it was told last: the line before may not have reached it.
-priv fn Heard.begin_line(mut h: Heard, wires: Wires) {
-    h.line = core.Agreement.after(h.held, h.last_cut.end_ms)
-    h.told_stable = h.held.clone()
-    h.told_tentative = ""
-    wires.tell(.Hearing { at_ms: h.until_ms, stable: h.held.clone(), tentative: "" })
+/// After a cut the line is what still waits for the rest of its sentence, or nothing. But a phrase
+/// that `goes_on` was cut in the middle of speech, some seconds back: the words since then stay on
+/// the line as they are. The window is told even if the line is as it was told last, which may not
+/// have reached it.
+priv fn Heard.begin_line(mut h: Heard, goes_on: bool, wires: Wires) {
+    if goes_on { h.line.cut(h.until_ms) } else { h.line = core.Agreement.after(h.held, h.last_cut.end_ms) }
+    h.told_stable = h.line.stable()
+    h.told_tentative = h.line.tentative()
+    wires.tell(.Hearing { at_ms: h.until_ms, stable: h.told_stable.clone(), tentative: h.told_tentative.clone() })
 }
 
 priv fn write_down(mut listener: speech.Listener, models: str, began: Began, cut: core.Cut, mut heard: Heard, wires: Wires)
@@ -219,7 +221,7 @@ priv fn send_held(began: Began, mut heard: Heard, wires: Wires) needs { std.sys.
     if heard.held.is_empty() { return }
     let text = core.hold_back("${std.mem.take(mut heard.held)}.").now
     if !text.is_empty() { send(began, mut heard, wires, heard.until_ms, heard.last_cut.end_ms, began.ms(), text, .None) }
-    heard.begin_line(wires)
+    heard.begin_line(false, wires)
 }
 
 priv fn send(began: Began, mut heard: Heard, wires: Wires, start_ms: u64, end_ms: u64, cut_ms: u64, russian: str, move silence: Option<Silence>)

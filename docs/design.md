@@ -40,6 +40,7 @@ Signatures may gain `needs`/`fails` rows and `mut`/`move` markers as Blood requi
 
     pub struct Guess { text: str, start_ms: u64, end_ms: u64 }   // a word as one pass of recognition wrote it
     Agreement.new() -> Agreement                          // for one phrase; after(held, until_ms) begins with held words
+    Agreement.cut(mut a, ms)                              // forgets the words before a cut, keeps those after it
     Agreement.hear(mut a, pass: [Guess]) -> Vec<u64>      // where each word ended that is stable from now on
     Agreement.stable(a) -> str                            // only grows
     Agreement.tentative(a) -> str                         // may still change
@@ -88,6 +89,7 @@ While a phrase is open, `hear` also looks at it every 0.32 seconds: it recognize
 - **A look takes about 36 ms**, 8 and 3 more for every second of sound, so a tenth of the hearing thread's time. A cut can come that much later.
 - **A look is left out** when there is less than a second of sound, when hearing is behind the clock, and for four times as long as the last look took. One that fails is left out too; the cut finds out if the engine is broken.
 - **Words are matched by their place**, and by their time when a later look writes two of them as one. Matching by time alone changed one stable word in eight.
+- **A cut in the middle of speech** looks back for a quiet moment, up to 4 seconds. What was said since then stays on the line as it was. After a cut at a pause the line is only what waits for the rest of its sentence.
 - **How soon a word was shown** after it ended is saved with each phrase as `shown_ms`, and the report gives the median and the p90.
 
 ### app

@@ -71,3 +71,16 @@ test "words left behind by the phrase before stay stable, and the next ones foll
     // Silence: the pass has nothing, and nothing is taken back.
     assert after(mut a, "")? == "дабы вы единодушно | "
 }
+
+test "a phrase that is cut while the preacher goes on keeps the words after the cut as they were" {
+    let a = Agreement.new()
+    let first = "Что 40600 40700 / такое 40800 41000 / хор? 41100 41400 / Если 42000 42200 / вы 42300 42400 / учебник 42500 43000 / откроете 43100 43800"
+    let _ = a.hear(pass("$first / там 44000 44200 / по 44300 44400 / хороведению. 44500 45300")?)
+    assert after(mut a, "$first / там 44000 44200 / по 44300 44400 / хороведению, 44500 45300 / вы 45400 45500")? == "Что такое хор? Если вы учебник откроете там по хороведению, | вы"
+    // The cut looked back for a quiet moment and found it four words ago.
+    a.cut(43908)
+    assert a.stable() == "там по хороведению," && a.tentative() == "вы"
+    // The next pass has only the words after the cut, and goes on where the line was.
+    assert a.hear(pass("там 44000 44200 / по 44300 44400 / хороведению, 44500 45300 / вы 45400 45500 / найдёте. 45600 46100")?) == [45500]
+    assert a.stable() == "там по хороведению, вы" && a.tentative() == "найдёте"
+}
