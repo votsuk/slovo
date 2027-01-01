@@ -17,10 +17,29 @@ priv struct Heard {
     /// fluent speech otherwise turns "упускается" into "упус" and "кается".
     context_ms: u64
     last_cut: core.Cut
+    /// The open phrase as the window sees it before the cut, and what it was told last.
+    line: core.Agreement
+    told_stable: str
+    told_tentative: str
+    /// `Phrase.shown_ms` of the phrase that is cut next.
+    shown_ms: Vec<u64>
+    /// No pass for the window before this.
+    rest_until_ms: u64
 }
 
 /// Frames behind one `Level`: 0.1 seconds.
 priv const LEVEL_FRAMES: u64 = 3
+
+/// Frames between two looks at the open phrase: 0.32 seconds. A look takes about 8 ms and 3 more
+/// for every second of sound, so a tenth of the time goes into them.
+priv const LOOK_FRAMES: u64 = 10
+/// Less sound than this is not looked at: an eighth of a second was heard as "See.".
+priv const LOOK_MIN_MS: u64 = 1000
+/// A look is left out when hearing is this far behind the clock, so that looks never pile up.
+priv const LOOK_LATE_MS: u64 = 160
+/// After a look hearing rests this many times as long as it took. On a computer that needs half a
+/// second for one, the cuts would otherwise come late.
+priv const LOOK_REST: u64 = 4
 
 /// Finds, cuts and writes down the phrases until the recording ends or the service is stopped.
 pub fn hear(setup: Setup, wires: Wires)
@@ -42,6 +61,11 @@ needs { speech.Native, sound.Native, Devices, std.sys.Clock } fails { speech.Err
         until_ms: 0,
         context_ms: 0,
         last_cut: core.Cut { id: 0, start_ms: 0, end_ms: 0 },
+        line: core.Agreement.new(),
+        told_stable: "",
+        told_tentative: "",
+        shown_ms: [],
+        rest_until_ms: 0,
     }
     let frames: u64 = 0
     let peak: f32 = 0.0
@@ -69,11 +93,18 @@ needs { speech.Native, sound.Native, Devices, std.sys.Clock } fails { speech.Err
         if !cutter.in_phrase() && voice.all({ p => p < quiet }) && input.skipped() { continue }
         heard.sound.add(frame)
         for probability in voice {
-            if cutter.step(probability) is .Some(cut) { write_down(mut listener, models, began, cut, mut heard, wires) }
+            if cutter.step(probability) is .Some(cut) {
+                write_down(mut listener, models, began, cut, mut heard, wires)
+                heard.begin_line(wires)
+            }
         }
         if !cutter.in_phrase() && input.position_ms() >= heard.last_cut.end_ms + HELD_MS { send_held(began, mut heard, wires) }
+        if cutter.in_phrase() && frames % LOOK_FRAMES == 0 { look(mut listener, began, cutter.start_ms(), input.position_ms(), mut heard, wires) }
     }
-    if cutter.finish() is .Some(cut) { write_down(mut listener, models, began, cut, mut heard, wires) }
+    if cutter.finish() is .Some(cut) {
+        write_down(mut listener, models, began, cut, mut heard, wires)
+        heard.begin_line(wires)
+    }
     send_held(began, mut heard, wires)
     wires.length_ms.with({ length => length.store(input.position_ms(), .SeqCst) })
 }
@@ -102,13 +133,60 @@ priv fn with_listener<T>(
     done
 }
 
+/// Where recognition of a phrase starts that began at `start_ms`.
+priv fn Heard.window_from(h: Heard, start_ms: u64) -> u64 {
+    // After a rest the phrase before says little about this one, and nothing is held any more.
+    let from_ms = if start_ms < h.last_cut.end_ms + HELD_MS { h.context_ms } else { start_ms }
+    std.num.max(from_ms, h.sound.start_ms())
+}
+
+/// Where the words begin that go with a phrase that began at `start_ms`.
+priv fn Heard.words_from(h: Heard, start_ms: u64) -> u64 { if h.held.is_empty() { start_ms } else { h.until_ms } }
+
+/// The words of a window from `from_ms` that are not on their way yet.
+priv fn Heard.new_words(h: Heard, all: [speech.Word], from_ms: u64) -> Vec<speech.Word> {
+    // A word that was cut in two counts where most of it is.
+    [w.clone() for w in all if from_ms + (w.start_ms + w.end_ms) / 2 >= h.until_ms]
+}
+
+/// Recognizes the open phrase as far as it was spoken, and tells the window its words. This is for
+/// the eye alone: the cut hears the phrase once more, and only that is translated.
+priv fn look(mut listener: speech.Listener, began: Began, start_ms: u64, now_ms: u64, mut heard: Heard, wires: Wires)
+needs { speech.Native, std.sys.Clock } {
+    let from_ms = heard.window_from(start_ms)
+    let before_ms = began.ms()
+    if now_ms < from_ms + LOOK_MIN_MS || before_ms < heard.rest_until_ms || before_ms > now_ms + LOOK_LATE_MS { return }
+    // A look that fails is left out. If the engine is broken, the cut finds that out and says so.
+    let .Ok(all) = (try listener.transcribe(heard.sound.slice(from_ms, now_ms))) else { return }
+    let told_ms = began.ms()
+    heard.rest_until_ms = told_ms + LOOK_REST * (told_ms - before_ms)
+    let pass = [core.Guess { text: w.text.clone(), start_ms: from_ms + w.start_ms, end_ms: from_ms + w.end_ms } for w in heard.new_words(all, from_ms)]
+    for end_ms in heard.line.hear(pass) { heard.shown_ms.push(std.u64.saturating_sub(told_ms, end_ms)) }
+    heard.show(heard.words_from(start_ms), heard.line.stable(), heard.line.tentative(), wires)
+}
+
+/// Tells the window the line, if it changed.
+priv fn Heard.show(mut h: Heard, at_ms: u64, stable: str, tentative: str, wires: Wires) {
+    if stable == h.told_stable && tentative == h.told_tentative { return }
+    h.told_stable = stable.clone()
+    h.told_tentative = tentative.clone()
+    wires.tell(.Hearing { at_ms, stable: stable.clone(), tentative: tentative.clone() })
+}
+
+/// After a cut the line is what still waits for the rest of its sentence, or nothing. The window is
+/// told even if that is what it was told last: the line before may not have reached it.
+priv fn Heard.begin_line(mut h: Heard, wires: Wires) {
+    h.line = core.Agreement.after(h.held, h.last_cut.end_ms)
+    h.told_stable = h.held.clone()
+    h.told_tentative = ""
+    wires.tell(.Hearing { at_ms: h.until_ms, stable: h.held.clone(), tentative: "" })
+}
+
 priv fn write_down(mut listener: speech.Listener, models: str, began: Began, cut: core.Cut, mut heard: Heard, wires: Wires)
 needs { speech.Native, std.sys.Clock } {
     let cut_ms = began.ms()
-    // After a rest the phrase before says little about this one, and nothing is held any more.
-    let from_ms = if cut.start_ms < heard.last_cut.end_ms + HELD_MS { heard.context_ms } else { cut.start_ms }
-    from_ms = std.num.max(from_ms, heard.sound.start_ms())
-    let start_ms = if heard.held.is_empty() { cut.start_ms } else { heard.until_ms }
+    let from_ms = heard.window_from(cut.start_ms)
+    let start_ms = heard.words_from(cut.start_ms)
     heard.last_cut = cut
     let sound = heard.sound.slice(from_ms, cut.end_ms)
     let all = try { with_listener<Vec<speech.Word>>(mut listener, models, wires, { mut l => try l.transcribe(sound) })? } catch {
@@ -117,8 +195,7 @@ needs { speech.Native, std.sys.Clock } {
             return
         }
     }
-    // A word that was cut in two counts where most of it is.
-    let words = [w.clone() for w in all if from_ms + (w.start_ms + w.end_ms) / 2 >= heard.until_ms]
+    let words = heard.new_words(all, from_ms)
     if words.is_empty() {
         send(began, mut heard, wires, cut.start_ms, cut.end_ms, cut_ms, "", .Some(.NoWords))
         return
@@ -142,11 +219,13 @@ priv fn send_held(began: Began, mut heard: Heard, wires: Wires) needs { std.sys.
     if heard.held.is_empty() { return }
     let text = core.hold_back("${std.mem.take(mut heard.held)}.").now
     if !text.is_empty() { send(began, mut heard, wires, heard.until_ms, heard.last_cut.end_ms, began.ms(), text, .None) }
+    heard.begin_line(wires)
 }
 
 priv fn send(began: Began, mut heard: Heard, wires: Wires, start_ms: u64, end_ms: u64, cut_ms: u64, russian: str, move silence: Option<Silence>)
 needs { std.sys.Clock } {
     heard.phrases += 1
+    if silence.is_none() { wires.tell(.Heard { id: heard.phrases, at_ms: start_ms, russian: russian.clone() }) }
     let times = core.Times {
         id: heard.phrases,
         spoken_start_ms: start_ms,
@@ -158,5 +237,5 @@ needs { std.sys.Clock } {
         play_end_ms: 0,
     }
     // It is never full, see `WAITING`.
-    let _ = wires.heard.try_send(Phrase { times, cut_ms, translating_ms: 0, russian: russian.clone(), silence })
+    let _ = wires.heard.try_send(Phrase { times, cut_ms, translating_ms: 0, russian: russian.clone(), shown_ms: std.mem.take(mut heard.shown_ms), silence })
 }

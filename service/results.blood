@@ -18,6 +18,8 @@ priv struct Line {
     translating_ms: u64
     rate: f64
     problem: str
+    /// Results from before the words were shown while they were spoken have none.
+    shown_ms: Vec<u64> = []
 }
 
 /// Medians of what each step adds to the delay, in the order they happen.
@@ -53,6 +55,11 @@ pub struct Report {
     /// The longest any phrase waited for its turn, at the translator and at the loudspeaker.
     pub worst_wait_for_translator_ms: i64
     pub worst_wait_to_play_ms: i64
+    /// The Russian words that the window showed as stable before their phrase was cut, and how long
+    /// after a word ended that was.
+    pub shown_words: u64 = 0
+    pub shown_median_ms: i64 = 0
+    pub shown_p90_ms: i64 = 0
 }
 
 pub linear struct Results {
@@ -141,6 +148,7 @@ priv fn json_line(p: Phrase) -> str {
         translating_ms: p.translating_ms,
         rate: (p.rate.to_f64() * 1000.0).round() / 1000.0,
         problem: p.problem(),
+        shown_ms: p.shown_ms.clone(),
     }
     "${std.json.encode(line)}\n"
 }
@@ -184,6 +192,8 @@ pub fn report(done: [Phrase], recording_ms: u64) -> Report {
     let delays = core.summary(spoken)
     let at_translator = [between(p.times.heard_ms, p.translating_ms) for p in done if p.translating_ms > 0]
     let to_play = [between(t.voiced_ms, t.play_start_ms) for t in spoken]
+    let shown: Vec<i64> = []
+    for p in done { for ms in p.shown_ms { shown.push(ms.to_i64()) } }
     Report {
         recording_ms,
         phrases: done.len() - without_words,
@@ -206,6 +216,9 @@ pub fn report(done: [Phrase], recording_ms: u64) -> Report {
         speaking_share: if recording_ms == 0 { 0.0 } else { playing_ms.to_f64() / recording_ms.to_f64() },
         worst_wait_for_translator_ms: core.percentile(at_translator, 100),
         worst_wait_to_play_ms: core.percentile(to_play, 100),
+        shown_words: shown.len(),
+        shown_median_ms: median(shown),
+        shown_p90_ms: core.percentile(shown, 90),
     }
 }
 
@@ -230,6 +243,7 @@ pub fn Report.text(r: Report) -> str {
     Median steps: speaking ${secs(s.speaking_ms)}, pause ${secs(s.pause_ms)}, recognition ${secs(s.recognition_ms)}, wait ${secs(s.wait_for_translator_ms)}, translation ${secs(s.translation_ms)}, voice ${secs(s.voice_ms)}, wait to play ${secs(s.wait_to_play_ms)}
     English is speaking ${(r.speaking_share * 100.0).round().to_u64()}% of the time
     Longest wait: ${secs(r.worst_wait_for_translator_ms)} for the translator, ${secs(r.worst_wait_to_play_ms)} to be played
+    Russian on screen: median ${r.shown_median_ms} ms, p90 ${r.shown_p90_ms} ms after a word ended, ${r.shown_words} words before their phrase was cut
 
     """
 }

@@ -54,6 +54,9 @@ pub struct Phrase {
     /// When the translator turned to it.
     pub translating_ms: u64
     pub russian: str
+    /// For each word that the window showed as stable while the phrase was open: how long after the
+    /// word ended.
+    pub shown_ms: Vec<u64> = []
     pub english: str = ""
     /// Where in the Bible `english` is from, wholly or in part: "John 3:16, KJV".
     pub reference: str = ""

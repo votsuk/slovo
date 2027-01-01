@@ -108,3 +108,26 @@ test "the report counts only what was heard" {
         wait_to_play_ms: 100,
     }
 }
+
+test "how soon the Russian was on the screen is saved with each phrase and summed up for the run" {
+    provide { std.sys.MemFs } {
+        let r = Results.new("/out")
+        defer r.close()
+        let first = phrase(1, 0)
+        first.shown_ms = [300, 500, 400]
+        r.add(move first, [0.5])?
+        let second = phrase(2, 5000)
+        second.shown_ms = [900, 350]
+        r.add(move second, [0.5])?
+        assert std.sys.Fs.read_text("/out/phrases.jsonl")?.lines()[1].ends_with("\"shown_ms\":[900,350]}")
+        let whole = r.finish(10_000)?
+        assert whole.shown_words == 5 && whole.shown_median_ms == 400 && whole.shown_p90_ms == 900
+        assert whole.text().contains("Russian on screen: median 400 ms, p90 900 ms after a word ended, 5 words before their phrase was cut\n")
+        // A summary from before this was measured still loads.
+        let saved = std.sys.Fs.read_text("/out/summary.json")?
+        let cut = saved.find(",\"shown_words\"")?
+        std.sys.Fs.make_dir_all("/old")?
+        std.sys.write_text("/old/summary.json", "${saved[..cut]}}\n")?
+        assert Report.saved("/old") == .Some(Report { shown_words: 0, shown_median_ms: 0, shown_p90_ms: 0, ..whole })
+    }
+}

@@ -53,7 +53,7 @@ priv fn narrate(events: std.sync.Channel<service.Event>) -> str needs { std.sys.
             .Trouble { message, .. } => std.sys.Stdio.eprintln(message)
             .Stopped(reason) => return reason.clone()
             .Solved(about) => std.sys.Stdio.eprintln("$about is all right again")
-            .Loading { .. } | .Level { .. } | .Phrase { .. } | .Spoken { .. } => {}
+            .Loading { .. } | .Level { .. } | .Hearing { .. } | .Heard { .. } | .Phrase { .. } | .Spoken { .. } => {}
         }
     }
     "the run ended without a reason"

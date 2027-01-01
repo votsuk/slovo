@@ -27,6 +27,13 @@ pub enum Event {
     Listening
     /// The loudest sample of the last 0.1 seconds, from 0 to 1.
     Level { peak: f32 }
+    /// The Russian of the phrase that is being spoken, as far as it is heard: `stable` will hardly
+    /// change, `tentative` may. It is not yet what is translated. Both are empty when the line is
+    /// over. Only the newest counts, so a slow reader misses the ones between.
+    Hearing { at_ms: u64, stable: str, tentative: str }
+    /// A phrase was cut and is on its way to the translator. Its `Phrase` has the same `id` and comes
+    /// seconds later, often after the `Heard` of the next one.
+    Heard { id: u64, at_ms: u64, russian: str }
     /// `problem` says why nobody hears it. `at_ms` counts from `Listening`. `reference` names the verse
     /// whose words are in `english`: "John 3:16, KJV".
     Phrase { id: u64, at_ms: u64, russian: str, english: str, reference: str = "", delay_ms: u64, problem: str }
@@ -141,6 +148,8 @@ priv fn supervise(controls: Controls, wires: Wires, events: std.sync.Channel<Eve
     let failure = ""
     // Did not fit into `events` yet.
     let unsent: std.VecDeque<Event> = std.VecDeque.new()
+    // The newest `Hearing`, which goes after all of them: an older line must never follow a newer.
+    let line: Option<Event> = .None
     unsent.push_back(.Loading(names(loading)))
     while !running.is_empty() {
         if controls.is_stopping() { wires.halt() }
@@ -167,7 +176,12 @@ priv fn supervise(controls: Controls, wires: Wires, events: std.sync.Channel<Eve
                 }
             }
             .Ok(.Tell(.Level(peak))) => { if unsent.is_empty() { let _ = events.try_send(.Level(peak)) } }
-            .Ok(.Tell(event)) => unsent.push_back(event.clone())
+            .Ok(.Tell(.Hearing { at_ms, stable, tentative })) => { line = .Some(.Hearing { at_ms, stable: stable.clone(), tentative: tentative.clone() }) }
+            .Ok(.Tell(event)) => {
+                // The line that waits is of the phrase that was cut.
+                if event is .Heard { .. } { line = .None }
+                unsent.push_back(event.clone())
+            }
             .Err(_) => {}
         }
         while unsent.pop_front() is .Some(event) {
@@ -175,6 +189,9 @@ priv fn supervise(controls: Controls, wires: Wires, events: std.sync.Channel<Eve
                 unsent.push_front(item.clone())
                 break
             }
+        }
+        if unsent.is_empty() && std.mem.take(mut line) is .Some(newest) {
+            if events.try_send(newest) is .Err(.Full { item }) { line = .Some(item.clone()) }
         }
     }
     unsent.push_back(.Stopped(if wires.is_halting() { failure } else { ENDED }))

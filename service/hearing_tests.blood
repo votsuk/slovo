@@ -6,7 +6,15 @@ priv const CLIP: str = ".work/clip-60s.wav"
 /// Everything `hear` sends. The clock starts when it has loaded.
 priv fn phrases_of(setup: Setup) -> Vec<Phrase>
 needs { speech.Native, sound.Native, Devices, std.sys.Clock, std.tasks.Tasks } {
+    let (phrases, _) = heard_of(setup)
+    phrases
+}
+
+/// With what `hear` tells the window about the words.
+priv fn heard_of(setup: Setup) -> (Vec<Phrase>, Vec<Event>)
+needs { speech.Native, sound.Native, Devices, std.sys.Clock, std.tasks.Tasks } {
     let phrases: Vec<Phrase> = []
+    let told: Vec<Event> = []
     with_wires<(), std.tasks.NoError> { wires =>
         let _ = all {
             wires.end(.Hearing, try { hear(setup, wires)?; "" } catch {
@@ -19,8 +27,11 @@ needs { speech.Native, sound.Native, Devices, std.sys.Clock, std.tasks.Tasks } {
             },
         }
         while (try wires.heard.recv()).ok() is .Some(p) { phrases.push(p) }
+        while wires.news.recv_timeout(1_000_000).ok() is .Some(news) {
+            if news is .Tell(event) && event is .Hearing { .. } | .Heard { .. } { told.push(event.clone()) }
+        }
     }
-    phrases
+    (phrases, told)
 }
 
 @target(os: "macos")
@@ -80,5 +91,47 @@ test "no word is said twice where two phrases meet" {
         let phrases = phrases_of(Setup { seconds: .Some(30), ..setup_for(.Recording(CLIP), "") })
         let text = std.text.lower(std.text.join([p.russian.clone() for p in phrases], " "))
         for once in ["церкви", "единомыслии", "учению", "славили", "отца"] { assert text.split(once).len() == 2 }
+    }
+}
+
+@target(os: "macos")
+@timeout(ms: 120000)
+test "the words of a phrase are told while it is spoken, and what is translated stays as it was" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Engines } {
+        let (phrases, told) = heard_of(Setup { seconds: .Some(30), ..setup_for(.Recording(CLIP), "") })
+        // Every phrase with words is told at its cut, as it goes to the translator.
+        let cut = [russian.clone() for e in told if e is .Heard { russian, .. }]
+        assert cut == [p.russian.clone() for p in phrases if p.silence.is_none()] && cut.len() > 3
+        let line = ""
+        let lines: u64 = 0
+        let words_before_first_cut = ""
+        let cuts: u64 = 0
+        for e in told {
+            match e {
+                .Hearing { stable, tentative, .. } => {
+                    // Within a phrase the stable words only grow.
+                    assert stable.starts_with(line)
+                    line = stable.clone()
+                    lines += 1
+                    if cuts == 0 { words_before_first_cut = "$stable $tentative" }
+                }
+                .Heard { .. } => {
+                    cuts += 1
+                    line = ""
+                }
+                _ => {}
+            }
+        }
+        // About three looks a second, and not every one finds something new.
+        assert lines > 30 && lines < 100
+        assert words_before_first_cut.contains("единство всей церкви") && cut[0].contains("единство всей церкви")
+        // Words that wait for the rest of their sentence stay on the line after the cut.
+        assert told.any({ e => e is .Hearing { stable, tentative, .. } && stable == "дабы Вы единодушно едиными устами" && tentative.is_empty() })
+        // The line is over with the recording.
+        assert told[told.len() - 1] is .Hearing { stable, tentative, .. } && stable.is_empty() && tentative.is_empty()
+        // Most words were on the screen within a second of their end.
+        let shown: Vec<i64> = []
+        for p in phrases { for ms in p.shown_ms { shown.push(ms.to_i64()) } }
+        assert shown.len() > 30 && core.percentile(shown, 50) < 1000
     }
 }
