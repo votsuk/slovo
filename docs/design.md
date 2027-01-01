@@ -8,6 +8,8 @@ Local-first app that turns a live Russian sermon into spoken English. Runs on Wi
 
 A phrase gets one ID when it is sent to the translator and is never revised after it is spoken.
 
+The English is read while the model writes it. As soon as its first clause is there, that is spoken, and the rest follows when it is complete, back to back. The listeners hear a phrase about half a second earlier for it. Only plain talk goes ahead like this, not a phrase with a verse in it.
+
 ## Packages
 
 | Package | Folder | Holds | May use |
@@ -52,6 +54,9 @@ Signatures may gain `needs`/`fails` rows and `mut`/`move` markers as Blood requi
     judge(russian_text, english_text, previous: [Pair]) -> Verdict
     clean(english_text) -> str
 
+    first_clause(written) -> Option<str>                  // of English that is still being written: up to a mark after four words or more
+    may_go_ahead(russian_text, clause, previous: [Pair]) -> bool   // nothing in it that `judge` would refuse
+
     pub struct Slot { start_ms: u64, rate: f32 }
     next_slot(ready_ms, queue_end_ms, speech_ms) -> Slot  // rate 1.0 to 1.2, never overlaps
 
@@ -75,7 +80,11 @@ Delay for a listener is `play_start_ms - spoken_start_ms`. Also report `play_sta
 
 ### service
 
-Three threads, each owning one engine, joined by bounded channels: `hear` (voice detection, cutting, recognition), `translate_all` and `speak_all`. `hear` never waits for the other two. It recognizes each phrase together with the one before and keeps the words that are new by their times. Held words go out alone after 3 seconds without speech. A phrase that would play 20 seconds after it was spoken is skipped, so an outage ends in what is being said now. A listener that fails is opened again. `service` decides when the translation server is started again: after it dies or answers with an error, once per phrase.
+Three threads, each owning one engine, joined by bounded channels: `hear` (voice detection, cutting, recognition), `translate_all` and `speak_all`. `hear` never waits for the other two. It recognizes each phrase together with the one before and keeps the words that are new by their times. Held words go out alone after 3 seconds without speech. A phrase that would play 20 seconds after it was spoken is skipped, so an outage ends in what is being said now. A listener that fails is opened again.
+
+`translate_all` may send a phrase twice: first with its first clause alone, then with everything. `speak_all` speaks each part when it comes. Whether the phrase is too late, and how fast it plays, is decided at the first part and holds for the second: otherwise the first part would count as a wait, and the voice would hurry in the middle of a sentence. The phones get each part as it is spoken. The window and the results get the phrase once, when it is complete, with `ahead`, `ahead_ms` and `in_two_parts` in its line of `phrases.jsonl`. Its delay counts to the start of the first part. If the rest is not ready when the first part has been heard, the saved sound has that silence too.
+
+`service` decides when the translation server is started again: after it dies or answers with an error, once per phrase.
 
 ### app
 
@@ -134,8 +143,10 @@ Two passages that are almost the same, as in the Gospels, can be mistaken for ea
 ### translate
 
     Translator.start(server_path: str, model: str, port: u16) -> Translator   // waits until healthy
-    Translator.translate(t, messages) -> str
+    Translator.translate(t, messages, each) -> str                            // `each` gets the English as it is written, a few letters at a time
     Translator.stop(move t)                                                    // never leaves a child behind
+
+The server is asked with `"stream": true` and answers with one event for every few letters. What `each` gets is unchecked. Only the returned text is a whole answer: the model ended it itself (`.CutOff` otherwise), within 15 seconds (`.TimedOut`). `helper.Server.post_events` reads such an answer.
 
 ## Rules learned from the first model runs
 
@@ -143,6 +154,7 @@ Two passages that are almost the same, as in the Gospels, can be mistaken for ea
 - Check every translation against the previous ones. The 1.8B model repeated an earlier Bible verse instead of translating Romans 15:5.
 - Prompt labels such as `[Source Text]` can leak into the output. Never speak them.
 - A failed check retries once without context. If that fails too, the phrase is skipped and logged. Silence is better than a wrong verse.
+- A first clause is checked like a whole translation before it is spoken ahead, and the whole is checked again when it is there. A clause that passes promises nothing about the rest. If the whole is refused after its first clause was spoken, the rest is left out and nothing is asked again: what was heard cannot be replaced. The phrase is saved with the English that was heard, the verdict and the refused answer, and it does not become context for the next phrases. In a sermon of 502 phrases no answer was refused, so this is rare.
 
 - Phrase length decides the delay, and one long phrase also holds up the next ones. On the same 10 minutes, a limit of 12 seconds gave a typical delay of 11.7 seconds and a limit of 8 gave 9.2. Reaching 6 needs about 5 seconds, which cuts half of all phrases in fluent speech.
 - The recognizer writes no full stop where a sentence was cut. Carrying the unfinished clause over keeps verses whole: "so that you with one voice may glorify God", not "They glorified God".
