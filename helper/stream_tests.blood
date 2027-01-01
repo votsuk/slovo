@@ -1,0 +1,38 @@
+namespace helper
+
+/// As `llama-server` sends it: two events in the first chunk.
+priv const ANSWER: str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n1f\r\ndata: {\"a\":\"Бог\"}\n\ndata: 2\n\n\r\nE\r\ndata: [DONE]\n\n\r\n0\r\n\r\n"
+
+/// What comes out when `answer` arrives `step` bytes at a time: the status, the events, whether the
+/// server said that it was all, and how many bytes were no event.
+priv fn heard(answer: str, step: u64) -> str {
+    let bytes = std.bytes.of_str(answer)
+    let arriving = Arriving { raw: std.bytes.Bytes.new() }
+    let body = std.bytes.Bytes.new()
+    let out = ""
+    let at: u64 = 0
+    while at < bytes.len() {
+        let to = std.num.min(at + step, bytes.len())
+        try {
+            arriving.read(bytes.view_of()[at..to], mut body)?
+            events(mut body, { data => out.push("<$data>") })?
+        } catch {
+            std.NotFound { .. } | std.Malformed { .. } | std.Overflow { .. } => return "bad"
+        }
+        at = to
+    }
+    "${arriving.status} $out ${arriving.ended} ${body.len()}"
+}
+
+test "events come out whole however the bytes arrive" {
+    let steps: Vec<u64> = [1, 2, 3, 7, 50, 1000]
+    for step in steps {
+        assert heard(ANSWER, step) == "200 <{\"a\":\"Бог\"}><2><[DONE]> true 0"
+    }
+}
+
+test "a stream without chunks ends with the connection, and an error is no stream" {
+    assert heard("HTTP/1.1 200 OK\r\n\r\ndata: 1\n\ndata: ha", 4) == "200 <1> false 8"
+    assert heard("HTTP/1.1 500 Oops\r\nContent-Length: 2\r\n\r\n{}", 3) == "500  false 2"
+    assert heard("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n", 5) == "bad"
+}
