@@ -46,7 +46,7 @@ pub enum Silence {
 }
 
 /// A phrase on its way through the stages. Each stage fills in its own part. Once it has a `silence`,
-/// later stages only pass it on.
+/// later stages only pass it on. The translator may send it twice: first with `rest_follows`.
 pub struct Phrase {
     pub times: core.Times
     /// When the pause had lasted long enough to end the phrase.
@@ -65,6 +65,16 @@ pub struct Phrase {
     pub terms: Vec<core.Term> = []
     pub rate: f32 = 1.0
     pub silence: Option<Silence> = .None
+    /// The first clause of `english`, if it went to the voice ahead of the rest, while the model was
+    /// still writing that.
+    pub ahead: str = ""
+    /// When `ahead` was ready for the voice.
+    pub ahead_ms: u64 = 0
+    /// This is the phrase as it went ahead: `english` is only its first clause. The same phrase
+    /// comes once more, right after this, with all that is known of it by then.
+    pub rest_follows: bool = false
+    /// The rest was spoken after `ahead`, as a second part.
+    pub in_two_parts: bool = false
 }
 
 /// The `problem` of a phrase that needed no English of its own.

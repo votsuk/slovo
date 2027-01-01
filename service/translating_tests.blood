@@ -1,47 +1,76 @@
 namespace service
 
-/// Runs `interpret` on a phrase that follows Romans 15:5, with `answers` as the model.
-priv fn with_answers(answers: [Option<str>], mut prompts: Vec<str>) -> Interpretation {
+priv fn whole(text: str) -> Answer { Answer { whole: .Some(text.clone()) } }
+
+priv const VERSE: str = "May the God of patience and comfort grant you to be of one mind with one another."
+
+/// Runs `interpret` on a phrase that follows Romans 15:5, with `answers` as the model. `prompts` gets
+/// each question, with "ahead" before it if the beginning of the answer might go ahead.
+priv fn with_answers(answers: [Answer], mut prompts: Vec<str>) -> Interpretation {
     let earlier = [core.Pair {
         russian: "Бог же терпения и утешения да дарует вам быть в единомыслии между собою",
-        english: "May the God of patience and comfort grant you to be of one mind with one another.",
+        english: VERSE.clone(),
     }]
     let terms = [core.Term { russian: "хор", english: "choir" }]
-    interpret<std.tasks.NoError>("Что такое хор вообще?", earlier, terms, { chat =>
-        prompts.push(chat[0].content.clone())
+    interpret<std.tasks.NoError>("Что такое хор вообще?", earlier, terms, { chat, may_go_ahead =>
+        prompts.push("${if may_go_ahead { "ahead" } else { "whole" }} ${chat[0].content}")
         answers[prompts.len() - 1].clone()
     })
 }
 
 test "a good answer is cleaned and taken at once" {
     let prompts: Vec<str> = []
-    let i = with_answers([.Some("\"What is a **choir**?\"\n")], mut prompts)
-    assert i.english == "What is a choir?" && i.verdict == .Good && !i.retried
+    let i = with_answers([whole("\"What is a **choir**?\"\n")], mut prompts)
+    assert i.english == "What is a choir?" && i.verdict == .Good && !i.retried && i.ahead.is_empty()
     assert prompts.len() == 1
     assert prompts[0].contains("grant you to be of one mind") && prompts[0].contains("хор translates to choir")
 }
 
-test "a repeated verse is asked for again without the context" {
+test "a repeated verse is asked for again without the context, and that answer comes whole" {
     let prompts: Vec<str> = []
-    let verse = "May the God of patience and comfort grant you to be of one mind with one another."
-    let i = with_answers([.Some(verse.clone()), .Some("What is a choir?")], mut prompts)
-    assert i.english == "What is a choir?" && i.verdict == .Good && i.retried && i.refused == verse
+    let i = with_answers([whole(VERSE), whole("What is a choir?")], mut prompts)
+    assert i.english == "What is a choir?" && i.verdict == .Good && i.retried && i.refused == VERSE
+    assert prompts[0].starts_with("ahead ") && prompts[1].starts_with("whole ")
     assert !prompts[1].contains("one mind") && prompts[1].contains("хор translates to choir")
 }
 
 test "after two bad answers nothing may be spoken" {
     let prompts: Vec<str> = []
-    let i = with_answers([.None, .Some("[Source Text] What is a choir?")], mut prompts)
+    let i = with_answers([Answer { whole: .None }, whole("[Source Text] What is a choir?")], mut prompts)
     assert i.verdict == .LeakedPrompt && i.retried
     assert prompts.len() == 2
+}
+
+test "an answer whose beginning went ahead is the whole phrase when it is good" {
+    let prompts: Vec<str> = []
+    let i = with_answers([Answer { whole: .Some(" What is a choir at all, and why do we have one?\n"), ahead: "What is a choir at all," }], mut prompts)
+    assert i.english == "What is a choir at all, and why do we have one?" && i.verdict == .Good
+    assert i.ahead == "What is a choir at all," && !i.retried && i.refused.is_empty() && prompts.len() == 1
+}
+
+test "an answer that is refused after its beginning went ahead ends there, and is not asked for again" {
+    let prompts: Vec<str> = []
+    let ahead = "May the God of patience and comfort,"
+    let i = with_answers([Answer { whole: .Some(VERSE.clone()), ahead: ahead.clone() }, whole("What is a choir?")], mut prompts)
+    assert i.english == ahead && i.ahead == ahead && i.verdict == .RepeatsPrevious && i.refused == VERSE
+    assert !i.retried && prompts.len() == 1
+    // The model rambled on past its limit.
+    let cut = with_answers([Answer { whole: .None, ahead: "What is a choir at all," }], mut [])
+    assert cut.english == "What is a choir at all," && cut.verdict == .TooLong && !cut.retried
+    // Another answer than the one that began: only what was heard stands.
+    let other = with_answers([Answer { whole: .Some("So what is a choir?"), ahead: "What is a choir at all," }], mut [])
+    assert other.english == "What is a choir at all," && other.refused == "So what is a choir?"
 }
 
 /// What `interpret_all` makes of a phrase, with one answer of the model for every question.
 priv fn with_verse(pieces: [core.Piece], move answers: Vec<std.Result<Option<str>, translate.Error>>) -> str {
     let asked: u64 = 0
-    let done = try interpret_all(pieces, [], [], { _chat =>
+    let done = try interpret_all(pieces, [], [], { _chat, _may_go_ahead =>
         asked += 1
-        answers[asked - 1].clone()
+        match answers[asked - 1] {
+            .Ok(answer) => .Ok(Answer { whole: answer.clone() })
+            .Err(e) => .Err(e.clone())
+        }
     })
     match done {
         .Ok(i) => "$asked asked, ${i.verdict}: ${i.english} (${i.reference}) [${i.refused}]"
@@ -63,10 +92,28 @@ test "a verse needs no model, and is heard even when the words beside it are not
     assert with_verse([talk], [died]) == "the translation server stopped: gone"
 }
 
+test "only plain talk may begin before its answer is complete" {
+    let verse = core.Piece.Verse { reference: "John 3:16", english: "For God so loved the world," }
+    let talk = core.Piece.Talk("Послушайте, что говорит Писание:")
+    let asked: Vec<bool> = []
+    let phrases: Vec<Vec<core.Piece>> = [[talk.clone()], [talk.clone(), verse.clone()], [verse, talk.clone()], [talk.clone(), talk]]
+    for pieces in phrases {
+        let _ = interpret_all(pieces, [], [], { _chat, may_go_ahead =>
+            asked.push(may_go_ahead)
+            .Ok(whole("Listen to what Scripture says:"))
+        })?
+    }
+    assert asked == [true, false, false, false, false]
+    let i = interpret_all([core.Piece.Talk("Послушайте, что говорит Писание, братья:")], [], [], { _chat, _may_go_ahead =>
+        .Ok(Answer { whole: .Some("Listen to what Scripture says, brothers:"), ahead: "Listen to what Scripture says," })
+    })?
+    assert i.english == "Listen to what Scripture says, brothers:" && i.ahead == "Listen to what Scripture says," && i.verdict == .Good
+}
+
 /// A stand-in for `llama-server` whose first answer goes wrong in the way the model's file name
 /// says. What it answers later is how often it has been started.
 priv const FAKE_SERVER: str = r##"#!/usr/bin/env python3
-import http.server, json, os, sys
+import http.server, json, os, sys, time
 model, port = sys.argv[sys.argv.index("-m") + 1], int(sys.argv[sys.argv.index("--port") + 1])
 class Handler(http.server.BaseHTTPRequestHandler):
     def reply(self, status, body):
@@ -82,7 +129,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if (starts == 1 or always) and "dies" in model: os._exit(1)
         if (starts == 1 or always) and "error" in model:
             return self.reply(500, {"error": {"code": 500, "message": "Compute error.", "type": "server_error"}})
-        self.reply(200, {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "start %d" % starts}}]})
+        # As the real one answers: word by word, and then how it ended.
+        words = ["What is", " a choir", " at all,", " and why", " do we", " have one?"] if "ahead" in model else ["start %d" % starts]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for delta in [{"content": word} for word in words] + [{}]:
+            event = {"choices": [{"finish_reason": None if delta else "stop", "index": 0, "delta": delta}]}
+            self.wfile.write(("data: %s\n\n" % json.dumps(event)).encode())
+            self.wfile.flush()
+            if "ahead" in model: time.sleep(0.05)
+        self.wfile.write(b"data: [DONE]\n\n")
     def log_message(self, *a): pass
 try: server = http.server.HTTPServer(("127.0.0.1", port), Handler)
 except OSError: sys.exit("couldn't bind")
@@ -102,7 +159,7 @@ needs { std.sys.Env, std.sys.Net, std.sys.Process, std.sys.Clock } fails { trans
         let s = Server.start(setup, wires)?
         defer s.stop()
         for _ in 0..2 {
-            let answer = s.ask(wires, core.messages("Мир вам.", [], [])) ?? .Some("failed")
+            let answer = s.ask(wires, core.messages("Мир вам.", [], []), { _ => }) ?? .Some("failed")
             log.push("${answer ?? "cut off"}, ${s.restarts}; ")
         }
     })?
@@ -127,6 +184,41 @@ test "a server that dies or answers with an error is started again once per phra
             .Err(_) => {}
         }
         assert answers == ["start 2, 1; start 2, 1; ", "start 2, 1; start 2, 1; ", "failed, 1; failed, 3; ", "failed, 0; failed, 0; "]
+    }
+}
+
+/// Asks a server whose answer has two clauses, and tells what went to the voice, whether that was
+/// while the rest was still being written (three more pieces, 50 ms apart), and the answer.
+priv fn ask_ahead(program: str, folder: str, may_go_ahead: bool) -> str
+needs { std.sys.Env, std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } {
+    let setup = Setup { installed: Installation { models: folder.clone(), server: program.clone(), translation: "ahead" }, ..setup_for(.Recording(""), "") }
+    let times = core.Times { id: 7, spoken_start_ms: 0, spoken_end_ms: 0, heard_ms: 0, translated_ms: 0, voiced_ms: 0, play_start_ms: 0, play_end_ms: 0 }
+    let phrase = Phrase { times, cut_ms: 0, translating_ms: 0, russian: "Что такое хор вообще, и зачем он нам?" }
+    with_wires<str, translate.Error>({ wires =>
+        let s = Server.start(setup, wires)?
+        defer s.stop()
+        let began = Began.now()
+        let answer = s.answer(wires, began, core.messages(phrase.russian, [], []), may_go_ahead, [], mut phrase)?
+        let took_ms = began.ms()
+        let sent = match wires.translated.try_recv().ok() {
+            .Some(first) => "${first.times.id} '${first.english}' ${first.rest_follows}, before the end: ${first.ahead_ms + 100 <= took_ms}"
+            .None => "nothing"
+        }
+        "$sent; '${phrase.ahead}' '${answer.ahead}' '${answer.whole ?? "cut off"}' ${wires.translated.len()}"
+    })?
+}
+
+@target(os: "macos")
+test "the first clause of an answer goes to the voice while the rest is written" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("service")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let program = dir.join("server")?
+        std.sys.write_text(program, FAKE_SERVER)?
+        let _ = std.sys.Process.run(std.sys.argv_command(["/bin/chmod", "+x", program.clone()]))?
+        let clause = "What is a choir at all,"
+        assert (ask_ahead(program, dir.path(), true) ?? "not started") == "7 '$clause' true, before the end: true; '$clause' '$clause' 'What is a choir at all, and why do we have one?' 0"
+        assert (ask_ahead(program, dir.path(), false) ?? "not started") == "nothing; '' '' 'What is a choir at all, and why do we have one?' 0"
     }
 }
 

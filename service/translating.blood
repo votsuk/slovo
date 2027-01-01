@@ -1,7 +1,8 @@
 /// The middle stage: turns each Russian phrase into English that may be spoken.
 namespace service
 
-/// What came of one phrase. Speak `english` only when `verdict` is `.Good`.
+/// What came of one phrase. Speak `english` only when `verdict` is `.Good`, unless `ahead` says
+/// that its beginning is spoken already.
 pub struct Interpretation {
     pub english: str
     pub verdict: core.Verdict
@@ -11,18 +12,33 @@ pub struct Interpretation {
     pub refused: str
     /// The place of the verse that is in it.
     pub reference: str = ""
+    /// The first clause, which went to the voice before the answer was complete. `english` begins
+    /// with it. When the whole answer was refused after that, `english` is this clause alone, since
+    /// nothing else was heard, `verdict` says why, and `refused` has the answer.
+    pub ahead: str = ""
+}
+
+/// What the model answered to one question.
+pub struct Answer {
+    /// `.None` when it rambled past its limit.
+    pub whole: Option<str>
+    /// Its first clause, if that went to the voice while the rest was being written.
+    pub ahead: str = ""
 }
 
 /// The English of a phrase of which `pieces` is made. Verses are taken as they are. The rest is
 /// interpreted, and what cannot be is left out beside a verse, so that at least the verse is heard.
+/// `ask` is told whether the beginning of its answer may go ahead: only plain talk may, since
+/// beside a verse the order of the parts and the fate of the answer are not known yet.
 pub fn interpret_all(
     pieces: [core.Piece],
     previous: [core.Pair],
     terms: [core.Term],
-    ask: [core.Message] -> std.Result<Option<str>, translate.Error>,
+    ask: ([core.Message], bool) -> std.Result<Answer, translate.Error>,
 ) -> Interpretation fails { translate.Error } {
     let whole = Interpretation { english: "", verdict: .Empty, retried: false, refused: "" }
     let has_verse = pieces.any({ p => p is .Verse { .. } })
+    let alone = pieces.len() == 1
     for piece in pieces {
         match piece {
             .Verse { reference, english } => {
@@ -31,7 +47,7 @@ pub fn interpret_all(
                 whole.verdict = .Good
             }
             .Talk(russian) => {
-                let done = try interpret<translate.Error>(core.without_fillers(russian), previous, terms, { chat => ask(chat)? })
+                let done = try interpret<translate.Error>(core.without_fillers(russian), previous, terms, { chat, ahead => ask(chat, ahead && alone)? })
                 match move done {
                     .Ok(i) => {
                         if i.verdict == .Good || !has_verse {
@@ -40,6 +56,7 @@ pub fn interpret_all(
                         }
                         whole.retried = whole.retried || i.retried
                         if !i.refused.is_empty() { whole.refused = i.refused.clone() }
+                        whole.ahead = i.ahead.clone()
                     }
                     .Err(e) => { if !has_verse { fail e } }
                 }
@@ -54,19 +71,28 @@ priv fn Interpretation.add(mut i: Interpretation, english: str) {
     i.english.push(english)
 }
 
-/// Asks once with context. A refused answer is asked for again without, because a wrong answer
-/// usually comes from the context. `ask` returns `.None` when the model rambled past its limit.
+/// Asks once with context, and only then may the beginning of the answer go ahead. A refused
+/// answer is asked for again without context, because a wrong answer usually comes from the
+/// context. But not when its beginning went ahead: what is being heard cannot be taken back, so
+/// the phrase ends there, and silence follows instead of the rest.
 pub fn interpret<E>(
     russian: str,
     previous: [core.Pair],
     terms: [core.Term],
-    ask: [core.Message] -> Option<str> from { ask } fails E,
+    ask: ([core.Message], bool) -> Answer from { ask } fails E,
 ) -> Interpretation fails E {
-    let (first, verdict) = attempt(russian, previous, ask(core.messages(russian, previous, terms))?)
+    let answer = ask(core.messages(russian, previous, terms), true)?
+    let (first, verdict) = attempt(russian, previous, answer.whole)
+    if !answer.ahead.is_empty() {
+        let ahead = answer.ahead.clone()
+        // A server that broke after the clause and was started again may answer in other words.
+        if verdict == .Good && first.starts_with(ahead) { return Interpretation { english: first, verdict, retried: false, refused: "", ahead } }
+        return Interpretation { english: ahead.clone(), verdict, retried: false, refused: first, ahead }
+    }
     if verdict == .Good {
         return Interpretation { english: first, verdict, retried: false, refused: "" }
     }
-    let (second, again) = attempt(russian, previous, ask(core.messages(russian, [], terms))?)
+    let (second, again) = attempt(russian, previous, ask(core.messages(russian, [], terms), false)?.whole)
     Interpretation { english: second, verdict: again, retried: true, refused: first }
 }
 
@@ -89,7 +115,7 @@ pub fn translate_all(setup: Setup, wires: Wires) needs { std.sys.Fs, std.sys.Net
     let mark = if setup.installed.bible is .Some(id) && model(id) is .Some(m) { m.mark } else { "" }
     let server = Server.start(setup, wires)?
     defer server.stop()
-    let _ = server.ask(wires, core.messages("Благодать вам и мир.", [], []))?
+    let _ = server.ask(wires, core.messages("Благодать вам и мир.", [], []), { _ => })?
     let .Some(began) = wires.wait_for_start(.Translation) else { return }
     server.in_service = true
     let previous: Vec<core.Pair> = []
@@ -107,14 +133,18 @@ pub fn translate_all(setup: Setup, wires: Wires) needs { std.sys.Fs, std.sys.Net
         if phrase.silence.is_none() {
             phrase.translating_ms = began.ms()
             let restarts = server.restarts
-            phrase.terms = core.matching_terms(setup.glossary, phrase.russian)
-            let done: std.Result<Interpretation, translate.Error> = try interpret_all(pieces, previous, phrase.terms, { chat => try server.ask(wires, chat) })
+            let terms = core.matching_terms(setup.glossary, phrase.russian)
+            let done: std.Result<Interpretation, translate.Error> = try interpret_all(pieces, previous, terms, { chat, may_go_ahead =>
+                try server.answer(wires, began, chat, may_go_ahead, previous, mut phrase)
+            })
+            phrase.terms = terms
+            let failed = done is .Err(_)
             match move done {
                 .Ok(i) => {
                     if i.verdict == .Good {
                         previous.push(core.Pair { russian: phrase.russian.clone(), english: i.english.clone() })
                         if previous.len() > core.CONTEXT { previous = previous.slice(1, previous.len()) }
-                    } else {
+                    } else if phrase.ahead.is_empty() {
                         phrase.silence = .Some(.Refused)
                     }
                     phrase.english = i.english.clone()
@@ -123,11 +153,15 @@ pub fn translate_all(setup: Setup, wires: Wires) needs { std.sys.Fs, std.sys.Net
                     phrase.retried = i.retried
                     phrase.refused = i.refused.clone()
                 }
-                .Err(e) => { phrase.silence = .Some(if wires.is_halting() { .Stopped } else { .Broken("translation failed: ${explained(e)}") }) }
+                .Err(e) => {
+                    // Its beginning is being heard, so the phrase is not silent: it ends there.
+                    if phrase.ahead.is_empty() { phrase.silence = .Some(if wires.is_halting() { .Stopped } else { .Broken("translation failed: ${explained(e)}") }) }
+                    phrase.english = phrase.ahead.clone()
+                }
             }
             phrase.restarted = server.restarts > restarts
             // One that broke again at once is `Broken`.
-            if phrase.restarted && !(phrase.silence is .Some(.Stopped | .Broken { .. })) { wires.trouble(.Restart, "The translation stopped working and was started again.") }
+            if phrase.restarted && !failed { wires.trouble(.Restart, "The translation stopped working and was started again.") }
             phrase.times.translated_ms = began.ms()
         }
         if wires.translated.send(move phrase).is_err() { return }
@@ -210,18 +244,41 @@ priv layer Hurry(move halting: std.sync.Shared<std.sync.Atomic<bool>>): std.sys.
     ..
 }
 
-/// One answer. When the server died or answered with an error (Metal out of memory leaves it
-/// unusable while it still runs), it is started again and asked once more. After a timeout the
-/// phrase is too old to be worth asking again, but the next one gets a new server.
-pub fn Server.ask(mut s: Server, wires: Wires, messages: [core.Message]) -> Option<str>
+/// One answer for `interpret_all`. When `may_go_ahead`, the first clause of it is sent to the voice
+/// as soon as it is written, if it may be spoken: `phrase.ahead` then holds it.
+fn Server.answer(mut s: Server, wires: Wires, began: Began, chat: [core.Message], may_go_ahead: bool, previous: [core.Pair], mut phrase: Phrase) -> Answer
 needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } {
-    let broke = try { return .Some(s.ask_once(wires, messages)?) } catch {
+    let written = ""
+    let looking = may_go_ahead
+    let whole = s.ask(wires, chat, { letters =>
+        written.push(letters)
+        if looking && core.first_clause(core.clean(written)) is .Some(clause) {
+            // A first clause that may not be spoken is no reason to try the second.
+            looking = false
+            if core.may_go_ahead(phrase.russian, clause, previous) {
+                phrase.ahead = clause.clone()
+                phrase.ahead_ms = began.ms()
+                let _ = wires.translated.send(Phrase { english: clause.clone(), rest_follows: true, ..phrase.clone() })
+            }
+        }
+    })?
+    Answer { whole, ahead: phrase.ahead.clone() }
+}
+
+/// One answer. `each` gets the letters of it as the model writes them. When the server died or
+/// answered with an error (Metal out of memory leaves it unusable while it still runs), it is
+/// started again and asked once more, and `each` hears nothing of that second answer, which would
+/// begin anew. After a timeout the phrase is too old to be worth asking again, but the next one
+/// gets a new server.
+pub fn Server.ask(mut s: Server, wires: Wires, messages: [core.Message], each: str -> () from { each }) -> Option<str>
+needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } {
+    let broke = try { return .Some(s.ask_once(wires, messages, each)?) } catch {
         translate.Error.CutOff => return .None
         e => e
     }
     s.replace_running(.None)
     if broke is .TimedOut { fail broke }
-    try { .Some(s.ask_once(wires, messages)?) } catch {
+    try { .Some(s.ask_once(wires, messages, { _ => })?) } catch {
         translate.Error.CutOff => .None
         e => {
             s.replace_running(.None)
@@ -238,7 +295,7 @@ pub fn Server.stop(move s: Server) needs { std.sys.Process } {
     }
 }
 
-priv fn Server.ask_once(mut s: Server, wires: Wires, messages: [core.Message]) -> str
+priv fn Server.ask_once(mut s: Server, wires: Wires, messages: [core.Message], each: str -> () from { each }) -> str
 needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } {
     let t = match move std.mem.replace(mut s.running, .None) {
         .Some(t) => t
@@ -249,7 +306,7 @@ needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { translate.Error } 
             fresh
         }
     }
-    let answer = provide { Hurry(wires.halting.share()) } { try t.translate(messages) }
+    let answer = provide { Hurry(wires.halting.share()) } { try t.translate(messages, each) }
     s.replace_running(.Some(t))
     answer?
 }
