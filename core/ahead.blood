@@ -1,0 +1,34 @@
+/// The beginning of a translation that can be spoken while the model still writes the rest.
+namespace core
+
+/// Fewer words are not worth a breath of their own: "Yes," would be followed by a pause.
+priv const FEWEST_WORDS: u64 = 4
+
+/// The first clause of `written`, which is English that is not finished: all up to a comma, a full
+/// stop, a dash or the like, with that mark. `.None` until at least four words stand before the mark
+/// and a space and more text after it, so "3:16" and "1,000" end nothing, and neither does the end
+/// of what is written so far, where the word may still go on. Give it text from `clean`.
+pub fn first_clause(written: str) -> Option<str> {
+    // `clean` takes such a quote away once it sees the other one at the end.
+    if written.starts_with("\"") || written.starts_with("“") { return .None }
+    let at: u64 = 0
+    let after_space = true
+    for c in written.chars() {
+        let next = at + std.text.from_scalar(c).len()
+        // A hyphen is a dash only when it stands alone.
+        let is_mark = ",;:.?!—–".contains(written[at..next]) || c == '-' && after_space
+        if is_mark && written[next..].starts_with(" ") && !written[next..].trim().is_empty() && words(written[..at]).len() >= FEWEST_WORDS {
+            return .Some(written[..next].clone())
+        }
+        after_space = c == ' '
+        at = next
+    }
+    .None
+}
+
+/// Whether `clause`, the first of an answer to `russian_text`, may be spoken before the answer is
+/// complete. Whatever `judge` would refuse in it is refused here, so the whole answer is waited for.
+/// A clause that passes promises nothing about the whole, which is judged again when it is there.
+pub fn may_go_ahead(russian_text: str, clause: str, previous: [Pair]) -> bool {
+    judge(russian_text, clause, previous) == .Good
+}
