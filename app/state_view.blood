@@ -171,6 +171,9 @@ pub fn State.first_shown(s: State) -> u64 {
     if hundreds > 2 { (hundreds - 2) * 100 } else { 0 }
 }
 
+/// Whether the Live screen has any words to show.
+pub fn State.has_words(s: State) -> bool { !s.transcript.is_empty() || !s.coming.is_empty() || s.hearing.is_some() }
+
 /// In place of an empty transcript.
 pub fn State.empty_text(s: State) -> str {
     match s.phase {

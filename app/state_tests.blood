@@ -409,6 +409,31 @@ test "phrases without words are left out and refused ones are marked" {
     assert s.transcript.len() == 1 && !s.transcript[0].spoken && s.delay_text() == "Waiting for the first phrase"
 }
 
+test "Russian shows while it is spoken, waits for its English, and gives way to the finished line" {
+    let s = live()?
+    assert !s.has_words()
+    let _ = event(mut s, .Hearing { at_ms: 0, stable: "", tentative: "Мир" })
+    let _ = event(mut s, .Hearing { at_ms: 0, stable: "Мир", tentative: "вам" })
+    assert s.hearing == .Some(Hearing { at_ms: 0, stable: "Мир", tentative: "вам" }) && s.has_words() && s.transcript.is_empty()
+    // The cut: the phrase goes to the translator, and the line of the next one is still empty.
+    let _ = event(mut s, .Heard { id: 1, at_ms: 0, russian: "Мир вам." })
+    let _ = event(mut s, .Hearing { at_ms: 900, stable: "", tentative: "" })
+    assert s.hearing.is_none() && s.coming == [Coming { id: 1, at_ms: 0, russian: "Мир вам." }]
+    // The next phrase is spoken and cut before the English of the first is.
+    let _ = event(mut s, .Hearing { at_ms: 900, stable: "И", tentative: "духу" })
+    let _ = event(mut s, .Heard { id: 2, at_ms: 900, russian: "И духу твоему." })
+    let _ = event(mut s, phrase(0, 6000, ""))
+    assert s.transcript.len() == 1 && [c.id for c in s.coming] == [2] && s.hearing.is_some()
+    // A phrase that got lost on the way does not wait for ever.
+    let _ = event(mut s, .Heard { id: 3, at_ms: 2000, russian: "Аминь." })
+    let _ = event(mut s, .Phrase { id: 3, at_ms: 2000, russian: "Аминь.", english: "Amen.", delay_ms: 5000, problem: "" })
+    assert s.transcript.len() == 2 && s.coming.is_empty()
+    // What is still on its way when the service ends will never get its English.
+    let _ = event(mut s, .Heard { id: 4, at_ms: 3000, russian: "Слава Богу." })
+    let _ = event(mut s, .Stopped(""))
+    assert s.coming.is_empty() && s.hearing.is_none() && s.transcript.len() == 2
+}
+
 test "the typical delay is that of the last twenty phrases" {
     let s = live()?
     for _ in 0..30 { let _ = event(mut s, phrase(0, 30_000, "")) }
@@ -617,7 +642,7 @@ priv fn any_msg(mut t: std.Tape, s: State, now_ms: u64, clock: std.time.DateTime
     let retention = std.Variants.values<Retention>()[t.pick(5)]
     let word = ["", "хор", "Хор ", "псалом", "новое"][t.pick(5)].clone()
     let chosen = Chosen { id: ["", "mixer", "gone"][t.pick(3)].clone(), name: "It" }
-    match t.pick(56) {
+    match t.pick(58) {
         0 | 1 | 2 => .Start
         3 | 4 => .Stop
         5 => .Mute(t.bool())
@@ -666,6 +691,8 @@ priv fn any_msg(mut t: std.Tape, s: State, now_ms: u64, clock: std.time.DateTime
         52 => .Listeners(if t.bool() { .Trouble("gone") } else { open_phones(t.pick(3)) })
         53 => .PrintCode
         54 => .UseVerses(t.bool())
+        55 => .Service(.Hearing { at_ms: t.pick(50_000), stable: if t.bool() { "" } else { "Мир" }, tentative: if t.bool() { "" } else { "вам" } })
+        56 => .Service(.Heard { id: t.pick(3), at_ms: t.pick(50_000), russian: "Мир вам." })
         _ => .Tick { now_ms: now_ms + t.pick(5000), clock }
     }
 }
@@ -727,6 +754,7 @@ test "no order of clicks and events reaches an impossible state" (seed: u64, mut
         assert asked_to_stop == (s.phase is .Stopping)
         assert !(s.dialog is .Some(.Leave)) || running
         assert s.began_ms.is_none() || running
+        assert running || s.coming.is_empty() && s.hearing.is_none()
         assert !running || !s.past.any({ p => p.folder == s.running })
         assert !locked || !running || before == Settings { terms: before.terms.clone(), retention: before.retention, phones: before.phones, ..s.settings.clone() }
         assert s.settings.channel >= 1 && (s.menu is .None | .Some(.Retention) || !running)

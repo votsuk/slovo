@@ -53,6 +53,35 @@ test "the newest words stay in view until someone scrolls up, and again once the
     assert b.is_at_end() && b.state.first_shown() == 200
 }
 
+/// Where the text that reads exactly `what` is drawn.
+priv fn Bench.place_of(b: Bench, what: str) -> ui.Rect {
+    let decl = b.scene.slab.v.decl
+    for i in 0..decl.id.len() {
+        let (at, len) = (decl.text_at[i].to_u64(), decl.text_len[i].to_u64())
+        if len == what.len() && decl.bytes[at..at + len] == std.bytes.of_str(what) { return b.seen(decl.id[i]).1 }
+    }
+    ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+test "the English arrives under its Russian, which stays where it was" {
+    let b = bench(app.pictures.state(.Live, []))
+    b.say(2)
+    b.state.coming = [Coming { id: 7, at_ms: 10_000, russian: "Всё Им стоит" }]
+    b.state.hearing = .Some(Hearing { at_ms: 15_000, stable: "и Он есть", tentative: "глава тела" })
+    b.settle()
+    let before = b.place_of("Всё Им стоит")
+    assert before.h > 0.0
+    // The stable words lie on the same words of the whole line.
+    let (whole, stable) = (b.place_of("и Он есть глава тела"), b.place_of("и Он есть"))
+    assert whole.y > before.y && whole.x == stable.x && whole.y == stable.y && whole.h == stable.h
+    let _ = on(mut b.state, .Service(.Phrase { id: 7, at_ms: 10_000, russian: "Всё Им стоит", english: "All things hold together in him", delay_ms: 6000, problem: "" }))
+    b.settle()
+    assert b.state.coming.is_empty() && b.state.transcript.len() == 3
+    assert b.place_of("Всё Им стоит") == before
+    let english = b.place_of("All things hold together in him")
+    assert english.y > before.y && english.y < b.place_of("и Он есть").y
+}
+
 priv fn Bench.click(mut b: Bench, move msg: Msg) {
     for ask in on(mut b.state, move msg) { if ask is .Focus(spot) { b.sight.wanted = spot.id() } }
     b.settle()

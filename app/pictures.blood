@@ -11,6 +11,7 @@ pub enum Scene {
     Asking
     Loading
     Live
+    Hearing
     Trouble
     Troubles
     Muted
@@ -82,6 +83,12 @@ pub fn state(scene: Scene, said: [app.Line]) -> app.State {
             send(mut s, .Service(.Loading("speech-to-text, translation, text-to-speech")))
         }
         .Live | .Leaving => listen(mut s, said, 0.24)
+        .Hearing => {
+            listen(mut s, said, 0.24)
+            // One phrase is with the translator, and the next is being spoken.
+            send(mut s, .Service(.Heard { id: said.len(), at_ms: 612_000, russian: "Бог же терпения и утешения да дарует вам быть в единомыслии между собою," }))
+            send(mut s, .Service(.Hearing { at_ms: 619_000, stable: "по учению Христа Иисуса, дабы вы единодушно, едиными устами славили Бога и", tentative: "Отца Господа на" }))
+        }
         .Trouble => {
             listen(mut s, said, 0.24)
             send(mut s, .Service(.Trouble { about: .Loudspeaker, message: "" }))

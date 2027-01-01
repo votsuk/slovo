@@ -263,6 +263,22 @@ priv enum Button {
     ClearHistory
 }
 
+/// A phrase that was heard while its English is still on its way.
+@derive(Eq, Show)
+pub struct Coming {
+    pub id: u64
+    pub at_ms: u64
+    pub russian: str
+}
+
+/// The phrase that is being spoken, as far as it is heard. `tentative` may still change.
+@derive(Eq, Show)
+pub struct Hearing {
+    pub at_ms: u64
+    pub stable: str
+    pub tentative: str
+}
+
 pub struct State {
     /// Of this app. `main` sets it; `.None` when it is not a release.
     pub version: Option<semver.Version> = .None
@@ -285,6 +301,10 @@ pub struct State {
     pub phones: listeners.State = .Off
     /// The service that runs, or the last one until the next begins. The newest is last.
     pub transcript: Vec<Line> = []
+    /// What was said after the last line of `transcript`: first the phrases that are being translated,
+    /// then the one that is being spoken. Over with the service.
+    pub coming: Vec<Coming> = []
+    pub hearing: Option<Hearing> = .None
     pub draft: Option<Draft> = .None
     pub past: Vec<PastService> = []
     pub opened: Option<Opened> = .None
@@ -687,7 +707,14 @@ priv fn State.hear_from_service(mut s: State, move event: service.Event) -> Vec<
             }
         }
         .Level { peak } => hear_level(mut s.ear, s.now_ms, peak)
-        .Phrase { at_ms, russian, english, reference, delay_ms, problem, .. } => {
+        .Hearing { at_ms, stable, tentative } => {
+            s.hearing = if stable.is_empty() && tentative.is_empty() { .None } else { .Some(Hearing { at_ms, stable, tentative }) }
+        }
+        .Heard { id, at_ms, russian } => s.coming.push(Coming { id, at_ms, russian })
+        .Phrase { id, at_ms, russian, english, reference, delay_ms, problem } => {
+            // Its line takes the place of the Russian that waited for it. One that was lost on the way
+            // has an earlier number and goes too.
+            s.coming.retain { c => c.id > id }
             if problem.is_empty() { s.got_through(at_ms, delay_ms) }
             // Without words it was a cough or music.
             if !russian.is_empty() { s.transcript.push(Line { at_ms, russian, english, reference, spoken: was_heard(problem) }) }
@@ -729,6 +756,8 @@ priv fn State.got_through(mut s: State, at_ms: u64, delay_ms: u64) {
 priv fn State.stopped(mut s: State, reason: str) -> Vec<Ask> {
     s.phase = .Ready
     s.began_ms = .None
+    s.coming = []
+    s.hearing = .None
     let asks: Vec<Ask> = []
     // It was written while it ran, so that a crash loses nothing.
     if s.settings.retention is .Off { asks.push(s.trash(s.running.clone())) }
@@ -769,6 +798,8 @@ priv fn State.start(mut s: State) -> Vec<Ask> {
     s.loading = ""
     s.length_ms = 0
     s.transcript = []
+    s.coming = []
+    s.hearing = .None
     s.delays = []
     s.problems.retain { p => p.origin != .Ended }
     let source: service.Source = if s.recording.is_empty() {

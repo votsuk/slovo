@@ -101,13 +101,14 @@ priv fn live_page(s: State, mut v: ui.View<Msg>) {
         }
         v.spacer("gap", .Fill, .Fixed { pt: SPACE_MEDIUM })
         filling_card(mut v, "said") { mut v =>
-            if s.transcript.is_empty() {
+            if !s.has_words() {
                 empty_state(mut v, .Languages, "No words yet", s.empty_text())
             } else {
                 v.scroll("lines", ui.Box { w: .Fill, h: .Fill, gap: SPACE, pad: ui.Insets.all(SPACE) }) { mut v =>
                     let from = s.first_shown()
                     if from > 0 { words(mut v, "earlier", s.earlier_text(), .Note) }
                     lines(s.transcript, from, mut v)
+                    unfinished(s, mut v)
                 }
             }
         }
@@ -177,12 +178,41 @@ priv fn inside(id: ui.Id, names: [str]) -> ui.Id {
 
 priv fn lines(said: [Line], from: u64, mut v: ui.View<Msg>) {
     for i in from..said.len() {
-        v.row_ix(i, ui.Box { gap: SPACE_MEDIUM }) { mut v =>
-            v.row("time", ui.Box { w: .Fixed { pt: TIME_WIDTH } }) { mut v => words(mut v, "at", said[i].time_text(), .Note) }
-            v.col("words", ui.Box { gap: SPACE_TIGHT }) { mut v =>
-                words(mut v, "russian", said[i].russian, .Muted)
-                words(mut v, "english", said[i].english_text(), if said[i].spoken && !said[i].english.is_empty() { .Large } else { .Note })
-                if said[i].spoken && !said[i].reference.is_empty() { words(mut v, "reference", said[i].reference, .Note) }
+        said_row(mut v, i, said[i].time_text()) { mut v =>
+            words(mut v, "russian", said[i].russian, .Muted)
+            words(mut v, "english", said[i].english_text(), if said[i].spoken && !said[i].english.is_empty() { .Large } else { .Note })
+            if said[i].spoken && !said[i].reference.is_empty() { words(mut v, "reference", said[i].reference, .Note) }
+        }
+    }
+}
+
+/// One row of a transcript: when it was said, and beside that its words.
+priv fn said_row(mut v: ui.View<Msg>, at: u64, time: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row_ix(at, ui.Box { gap: SPACE_MEDIUM }) { mut v =>
+        v.row("time", ui.Box { w: .Fixed { pt: TIME_WIDTH } }) { mut v => words(mut v, "at", time, .Note) }
+        v.col("words", ui.Box { gap: SPACE_TIGHT }) { mut v => body(mut v) }
+    }
+}
+
+/// The Russian whose English is still to come, under the lines that are done. Each row has the place
+/// of the line that follows it, so nothing moves when the English arrives.
+priv fn unfinished(s: State, mut v: ui.View<Msg>) {
+    let next = s.transcript.len()
+    for i in 0..s.coming.len() {
+        said_row(mut v, next + i, clock_text(s.coming[i].at_ms)) { mut v => words(mut v, "russian", s.coming[i].russian, .Muted) }
+    }
+    let .Some(h) = s.hearing else { return }
+    said_row(mut v, next + s.coming.len(), clock_text(h.at_ms)) { mut v =>
+        if h.tentative.is_empty() {
+            words(mut v, "russian", h.stable, .Muted)
+        } else if h.stable.is_empty() {
+            words(mut v, "hearing", h.tentative, .Faint)
+        } else {
+            // `ui` gives a text one colour. So all of it is drawn faint, and the stable words once more
+            // on top: they begin the text, and break into the same lines.
+            v.stack("russian", ui.Box {}) { mut v =>
+                words(mut v, "hearing", "${h.stable} ${h.tentative}", .Faint)
+                words(mut v, "stable", h.stable, .Muted)
             }
         }
     }

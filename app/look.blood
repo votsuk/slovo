@@ -24,7 +24,7 @@ pub const SELECTED: ui.Color = ui.Color.from_rgb(0x212121u32, 1.0)
 
 pub const TEXT: ui.Color = ui.Color.from_rgb(0xfafafau32, 1.0)
 pub const MUTED: ui.Color = ui.Color.from_rgb(0xaeaeaeu32, 1.0)
-/// Icons only: too dim for words.
+/// Icons, and words that may still change. Too dim for words that stay.
 pub const DIM: ui.Color = ui.Color.from_rgb(0x808080u32, 1.0)
 
 /// Fill of a primary button.
@@ -82,6 +82,8 @@ pub enum Voice {
     Body
     /// Said beside the main thing: a second line, a section title, the Russian.
     Muted
+    /// Russian that is being heard and may still change.
+    Faint
     Note
 }
 
@@ -91,6 +93,7 @@ fn Voice.style(voice: Voice) -> ui.Style {
         .Large => (SIZE_LARGE, FACE_MEDIUM, TEXT)
         .Body => (SIZE_BODY, FACE_MEDIUM, TEXT)
         .Muted => (SIZE_BODY, FACE_PLAIN, MUTED)
+        .Faint => (SIZE_BODY, FACE_PLAIN, DIM)
         .Note => (SIZE_NOTE, FACE_PLAIN, MUTED)
     }
     ui.Style { font: ui.Font.sized(size, face), color: .Some(ink) }
