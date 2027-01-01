@@ -1,0 +1,73 @@
+/// The passes are real: a sermon that was recognized again every 0.32 seconds while it was spoken.
+namespace core
+
+/// A pass written as "со 6800 6840 / всякою. 6960 7280": each word with its start and its end.
+priv fn pass(words: str) -> Vec<Guess> fails { std.Malformed, std.Overflow } {
+    let heard: Vec<Guess> = []
+    if words.is_empty() { return heard }
+    for word in words.split(" / ") {
+        let parts = word.split(" ")
+        heard.push(Guess { text: parts[0].clone(), start_ms: std.num.parse_u64(parts[1])?, end_ms: std.num.parse_u64(parts[2])? })
+    }
+    heard
+}
+
+/// The line after one more pass, with a bar between the stable words and the others.
+priv fn after(mut a: Agreement, words: str) -> str fails { std.Malformed, std.Overflow } {
+    let _ = a.hear(pass(words)?)
+    "${a.stable()} | ${a.tentative()}"
+}
+
+test "a word is stable once two passes agree on it, but never the last one, which may be half a word" {
+    let a = Agreement.new()
+    assert after(mut a, "")? == " | "
+    // The full stop is the recognizer's way to say that the sound ends here.
+    assert after(mut a, "со 6720 6760 / вся. 6880 6960")? == " | со вся"
+    assert a.hear(pass("со 6800 6840 / всякою. 6960 7280")?) == [6840]
+    assert a.stable() == "со" && a.tentative() == "всякою"
+    assert after(mut a, "со 6800 6840 / всякою 7000 7320 / прему. 7400 7560")? == "со всякою | прему"
+    assert after(mut a, "со 6800 6840 / всякою 7000 7360 / премудрость. 7480 7960")? == "со всякою | премудрость"
+    assert after(mut a, "со 6800 6840 / всякою 7000 7360 / премудростью. 7520 8160")? == "со всякою | премудростью"
+    assert a.hear(pass("со 6800 6840 / всякою 7000 7360 / премудростью 7520 8160 / нау. 8320 8480")?) == [8160]
+    assert after(mut a, "со 6800 6840 / всякою 7000 7360 / премудростью 7520 8160 / науча. 8400 8720")? == "со всякою премудростью | науча"
+    assert after(mut a, "со 6840 6880 / всякою 7000 7360 / премудростью 7520 8200 / научайте 8440 9080 / и 9200 9240")? == "со всякою премудростью | научайте и"
+}
+
+test "marks and capitals do not keep a word waiting, and a stable word stays as it was shown" {
+    let a = Agreement.new()
+    assert after(mut a, "мы. 44588 44628")? == " | мы"
+    assert after(mut a, "мы 44668 44708 / купили. 44828 45068")? == "мы | купили"
+    assert after(mut a, "мы 44668 44708 / купили 44868 45148 / Абеку. 45348 45628")? == "мы купили | Абеку"
+    assert after(mut a, "мы 44668 44708 / купили 44868 45148 / Абеку. 45348 45748")? == "мы купили | Абеку"
+    // "Абеку." and "Абеку," are the same word, and the comma has a word behind it.
+    assert after(mut a, "мы 44668 44708 / купили 44868 45148 / Абеку, 45348 45748 / мы. 46428 46468")? == "мы купили Абеку, | мы"
+    assert after(mut a, "мы 44668 44708 / купили 44868 45148 / Абеку, 45348 45748 / мы. 46468 46508")? == "мы купили Абеку, | мы"
+    // The name is heard differently now. What follows it is still found, by its time.
+    assert after(mut a, "мы 44668 44708 / купили 44868 45148 / АБЭКу, 45348 45908 / мы 46468 46508 / загрузили. 47348 47668")? == "мы купили Абеку, мы | загрузили"
+    assert after(mut a, "мы 44668 44708 / купили 44868 45148 / АБЭКу, 45348 45908 / мы 46508 46548 / загрузили 47388 47788 / на 47908 47948")? == "мы купили Абеку, мы загрузили | на"
+}
+
+test "two stable words that a later pass writes as one do not push out the word after them" {
+    let a = Agreement.new()
+    let began = "от 149764 149804 / того 149924 150044 / зеркала 150204 150564 / отошёл 150724 151124 / и 151324 151364"
+    assert after(mut a, began)? == " | от того зеркала отошёл и"
+    assert a.hear(pass(began)?) == [149804, 150044, 150564, 151124]
+    assert after(mut a, "$began / тот 152044 152124 / час 152164 152324")? == "от того зеркала отошёл и | тот час"
+    assert after(mut a, "$began / тот 152044 152164 / час 152244 152404 / забыл. 152444 152644")? == "от того зеркала отошёл и тот час | забыл"
+    assert after(mut a, "$began / тотчас 152084 152324 / забыл, 152524 152764 / как 152844 152884")? == "от того зеркала отошёл и тот час забыл, | как"
+    assert after(mut a, "$began / тотчас 152084 152324 / забыл 152524 152804 / какого-то 152964 153244")? == "от того зеркала отошёл и тот час забыл, | какого-то"
+    assert after(mut a, "$began / тотчас 152084 152324 / забыл, 152524 152804 / каков 152964 153244 / ты. 153364 153404")? == "от того зеркала отошёл и тот час забыл, | каков ты"
+    assert after(mut a, "$began / тотчас 152084 152324 / забыл, 152524 152804 / каков 152964 153244 / ты. 153364 153404")? == "от того зеркала отошёл и тот час забыл, каков | ты"
+}
+
+test "words left behind by the phrase before stay stable, and the next ones follow them" {
+    let a = Agreement.after("дабы вы", 550)
+    assert a.stable() == "дабы вы" && a.tentative() == ""
+    assert after(mut a, "дабы 100 300 / вы 400 500 / едино. 600 900")? == "дабы вы | едино"
+    assert after(mut a, "дабы 100 300 / вы 400 500 / единодушно. 600 1200")? == "дабы вы | единодушно"
+    assert a.hear(pass("дабы 100 300 / вы 400 500 / единодушно 600 1200 / еди. 1300 1400")?) == [1200]
+    // Heard differently now: what follows them is found by its time.
+    assert after(mut a, "да 100 200 / бы 250 300 / вам 400 500 / единодушно 600 1200 / едиными 1300 1700")? == "дабы вы единодушно | едиными"
+    // Silence: the pass has nothing, and nothing is taken back.
+    assert after(mut a, "")? == "дабы вы единодушно | "
+}

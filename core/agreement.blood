@@ -1,0 +1,86 @@
+/// Which words of a phrase that is still being spoken can be shown already. The open phrase is
+/// recognized again and again, a little longer each time, and the last words of a pass often come
+/// out differently in the next.
+namespace core
+
+/// A word as one pass wrote it, with the marks after it. Times count from the start of listening.
+pub struct Guess {
+    pub text: str
+    pub start_ms: u64
+    pub end_ms: u64
+}
+
+/// What the passes over one phrase agree on. Begin anew at every cut.
+pub struct Agreement {
+    /// Words that two passes in a row wrote alike, as the second wrote them. They only grow: what was
+    /// shown as stable is never taken back, though one word in fifty is heard differently later.
+    priv stable: Vec<str>
+    /// The last stable word as `plain`, and where it ended.
+    priv last: str
+    priv until_ms: u64
+    /// Where the words after the stable ones begin in a pass. Not always `stable.len()`: a later pass
+    /// may write "тот час" as "тотчас".
+    priv at: u64
+    /// The words after the stable ones in the pass before, as `plain`.
+    priv before: Vec<str>
+    priv tentative: Vec<str>
+}
+
+pub fn Agreement.new() -> Agreement { Agreement.after("", 0) }
+
+/// Begins with words that the phrase before left behind for this one. Its cut heard them with all
+/// that came after, so they are stable. They ended before `until_ms`.
+pub fn Agreement.after(held: str, until_ms: u64) -> Agreement {
+    let stable: Vec<str> = if held.is_empty() { [] } else { held.split(" ") }
+    let last = if stable.is_empty() { "" } else { plain(stable[stable.len() - 1]) }
+    Agreement { at: stable.len(), stable, last, until_ms, before: [], tentative: [] }
+}
+
+/// Takes the words of the next pass. Returns where each word ended that is stable from now on.
+pub fn Agreement.hear(mut a: Agreement, pass: [Guess]) -> Vec<u64> {
+    a.at = a.place(pass)
+    let agreed: u64 = 0
+    // Never the last word, which may be a piece of one: "со вся." before "со всякою".
+    while agreed < a.before.len() && a.at + agreed + 1 < pass.len() && a.before[agreed] == plain(pass[a.at + agreed].text) { agreed += 1 }
+    let ends: Vec<u64> = []
+    for w in pass[a.at..a.at + agreed] {
+        a.stable.push(w.text.clone())
+        a.last = plain(w.text)
+        a.until_ms = w.end_ms
+        ends.push(w.end_ms)
+    }
+    a.at += agreed
+    a.before = [plain(w.text) for w in pass[a.at..]]
+    a.tentative = [w.text.clone() for w in pass[a.at..]]
+    ends
+}
+
+/// Where the words after the stable ones begin in `pass`: behind the last stable word, which is
+/// looked for where it was and two words to either side. A pass that wrote it differently is
+/// divided by the time instead.
+priv fn Agreement.place(a: Agreement, pass: [Guess]) -> u64 {
+    if a.stable.is_empty() { return 0 }
+    for shift in [0i64, -1, 1, -2, 2] {
+        let at = a.at.to_i64() + shift
+        if at >= 1 && at.to_u64() <= pass.len() && plain(pass[at.to_u64() - 1].text) == a.last { return at.to_u64() }
+    }
+    let at: u64 = 0
+    while at < pass.len() && (pass[at].start_ms + pass[at].end_ms) / 2 < a.until_ms { at += 1 }
+    at
+}
+
+pub fn Agreement.stable(a: Agreement) -> str { std.text.join(a.stable, " ") }
+
+/// The words that may still change. The recognizer ends four in ten unfinished passes with a full
+/// stop, even after half a word, so the mark after the last word says nothing and is left out.
+pub fn Agreement.tentative(a: Agreement) -> str {
+    let text = std.text.join(a.tentative, " ")
+    let end = text.len()
+    while end > 0 && MARKS.contains(text.byte(end - 1)) { end -= 1 }
+    text[..end].clone()
+}
+
+priv const MARKS: Vec<u8> = ['.', ',', '?', '!', ':', ';', '"']
+
+/// A word without its marks and capitals, which change from pass to pass: "Церкви." and "церкви".
+priv fn plain(word: str) -> str { std.text.join(words(word), " ") }

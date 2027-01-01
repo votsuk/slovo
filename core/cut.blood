@@ -115,6 +115,9 @@ pub fn Cutter.step(mut c: Cutter, probability: f32) -> Option<Cut> {
 /// Whether a phrase has begun and not ended.
 pub fn Cutter.in_phrase(c: Cutter) -> bool { !c.frames.is_empty() }
 
+/// Where the open phrase began. Only while `in_phrase`.
+pub fn Cutter.start_ms(c: Cutter) -> u64 { c.start_ms }
+
 /// Ends the recording: returns the phrase still open, if it holds speech.
 pub fn Cutter.finish(mut c: Cutter) -> Option<Cut> {
     if c.frames.is_empty() { .None } else { close_phrase(mut c) }
