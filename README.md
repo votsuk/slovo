@@ -17,7 +17,7 @@ Download it from the releases of this repository. `app/bundle/README.md` has the
 | Linux | `Slovo-…-linux-x64`: `.deb` for Ubuntu and Debian, `.rpm` for Fedora and openSUSE, `.AppImage` for others | the same, and Ubuntu 22.04, Debian 12, Fedora 36 or newer |
 | Linux on ARM | `Slovo-…-linux-arm64`, the same three | Ubuntu 24.04, Debian 13, Fedora 40 or newer, and a graphics card |
 
-The recommended translation model takes about 6 GB of the graphics card's memory, so a card with 8 GB is a good start. That is an estimate. Without a card the app works, but most phrases come too late.
+The recommended translation model takes about 6 GB of the graphics card's memory, so the card should have at least 8 GB, such as an NVIDIA RTX 3060 or the 8 GB version of the RTX 3050. The RTX 3050 with 6 GB is too small for all of it. That is an estimate: in [public tests](https://github.com/ggml-org/llama.cpp/discussions/10879) of a similar model an RTX 3060 writes about twice as fast as a [MacBook with an M5](https://github.com/ggml-org/llama.cpp/discussions/4167), but Slovo itself has not been tried on one. Without a card the app works, but most phrases come too late.
 
 ## Use the app
 
