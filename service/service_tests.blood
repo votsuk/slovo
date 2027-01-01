@@ -194,11 +194,13 @@ test "a service goes through trouble and stops at once in every phase" {
 
 priv fn check_runs(folder: str, desk: std.sync.Shared<std.sync.Mutex<Hall>>)
 needs { speech.Native, voice.Native, sound.Native, Devices, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks }
-fails { sound.Error, std.sys.IoError } {
+fails { sound.Error, std.sys.IoError, std.Malformed, std.json.Bad } {
     let live = setup_for(.Device { id: "", channel: 1 }, "$folder/live")
     live.output_id = .Some("")
     // The sermon starts when the microphone opens, so it is as old as the run.
     std.sync.Shared.with_mutex(desk, { mut h => h.sermon = sound.decode(CLIP)? })
+
+    check_parts(setup_for(.Recording(""), "$folder/parts"))?
 
     let without = live.clone()
     without.installed.translation = "none.gguf"
@@ -264,9 +266,109 @@ fails { sound.Error, std.sys.IoError } {
     let spoken = [s.ms for s in w.seen if s.event is .Phrase { problem, .. } && problem.is_empty()].len()
     let (plays, muted_plays) = std.sync.Shared.with_mutex(desk, { mut h => (h.plays, h.muted_plays) })
     // The phones hear what the loudspeaker does, and go on when it is lost.
+    // A phrase in two parts is sent and played as two, and told and counted as one.
     let sent = [s.ms for s in w.seen if s.event is .Spoken { samples, .. } && !samples.is_empty()].len()
-    assert report.spoken == spoken && sent == spoken && plays <= spoken && plays > spoken / 2 && muted_plays >= 1 && muted_plays < plays
+    assert report.spoken == spoken && sent == spoken + report.in_two_parts && plays <= sent && plays > spoken / 2 && muted_plays >= 1 && muted_plays < plays
     assert report.server_restarts == 1 && report.recording_ms > 50_000 && report.recording_ms < 58_000
+}
+
+priv fn heard_phrase(id: u64, english: str, ahead: str, rest_follows: bool) -> Phrase {
+    let times = core.Times { id, spoken_start_ms: 0, spoken_end_ms: 0, heard_ms: 0, translated_ms: 0, voiced_ms: 0, play_start_ms: 0, play_end_ms: 0 }
+    Phrase { times, cut_ms: 0, translating_ms: 0, russian: "Мир вам", english: english.clone(), verdict: .Good, ahead: ahead.clone(), ahead_ms: 1, rest_follows }
+}
+
+/// The translator that `speak_all` is to believe in: it sends phrases whole and in two parts.
+priv fn send_parts(wires: Wires) needs { std.sys.Clock } {
+    while !((try wires.news.recv()).ok() is .Some(.Loaded(_))) {}
+    let _ = wires.go.send(Began.now())
+    let choir = "What is a choir at all,"
+    let verse = "May the God of patience and comfort,"
+    let grace = "Grace and peace to you all,"
+    // The rest comes long after the first part has been heard.
+    let _ = wires.translated.send(heard_phrase(1, grace, grace, true))
+    std.sys.Clock.sleep(std.time.millis(5_000))
+    let _ = wires.translated.send(heard_phrase(1, "$grace from God our Father.", grace, false))
+    // Nothing is playing when this one begins, and its own first part when the rest comes.
+    std.sys.Clock.sleep(std.time.millis(2_500))
+    let _ = wires.translated.send(heard_phrase(2, choir, choir, true))
+    std.sys.Clock.sleep(std.time.millis(300))
+    let _ = wires.translated.send(heard_phrase(2, "$choir and why do we have one?", choir, false))
+    // Refused when it was complete.
+    let _ = wires.translated.send(heard_phrase(3, verse, verse, true))
+    let refused = heard_phrase(3, verse, verse, false)
+    refused.verdict = .RepeatsPrevious
+    refused.refused = "$verse grant you to be of one mind."
+    let _ = wires.translated.send(move refused)
+    let _ = wires.translated.send(heard_phrase(4, "Amen.", "", false))
+    // The translator ends between the two parts.
+    let _ = wires.translated.send(heard_phrase(5, choir, choir, true))
+    std.sync.Channel.close(wires.translated)
+}
+
+/// The last stage alone, with the real voice: what it makes of phrases that come in two parts.
+priv fn check_parts(setup: Setup)
+needs { voice.Native, Devices, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let controls = Controls.new()
+    controls.set_phones(true)
+    let told: Vec<str> = []
+    with_wires<(), std.tasks.NoError> { wires =>
+        let (failure, _) = all {
+            try { speak_all(setup, controls, wires)?; "" } catch {
+                voice.Error { reason } => reason
+                std.sys.IoError { kind, .. } => "$kind"
+            },
+            send_parts(wires),
+        }
+        assert failure == ""
+        while wires.news.try_recv().ok() is .Some(news) {
+            match news {
+                .Tell(.Spoken { english, samples }) => told.push("spoken ${samples.len() > 12_000}: $english")
+                .Tell(.Phrase { id, english, problem, .. }) => told.push("phrase $id '$problem': $english")
+                _ => {}
+            }
+        }
+    }
+    // Each part goes to the phones when it is spoken, and the phrase is told once, when it is complete.
+    assert told == [
+        "spoken true: Grace and peace to you all,",
+        "spoken true: from God our Father.",
+        "phrase 1 '': Grace and peace to you all, from God our Father.",
+        "spoken true: What is a choir at all,",
+        "spoken true: and why do we have one?",
+        "phrase 2 '': What is a choir at all, and why do we have one?",
+        "spoken true: May the God of patience and comfort,",
+        "phrase 3 '': May the God of patience and comfort,",
+        "spoken true: Amen.",
+        "phrase 4 '': Amen.",
+        "spoken true: What is a choir at all,",
+        "phrase 5 '': What is a choir at all,",
+    ]
+    let lines = std.sys.Fs.read_text("${setup.results_folder}/phrases.jsonl")?.lines()
+    assert lines.len() == 5
+    let (starts, lengths, rates, two, refused): (Vec<u64>, Vec<u64>, Vec<f64>, Vec<bool>, Vec<str>) = ([], [], [], [], [])
+    for line in lines {
+        let saved = std.json.Cursor.new(line)
+        let times = saved.field("times")?
+        starts.push(times.field("play_start_ms")?.as_u64()?)
+        lengths.push(times.field("play_end_ms")?.as_u64()? - times.field("play_start_ms")?.as_u64()?)
+        rates.push(saved.field("rate")?.as_f64()?)
+        two.push(saved.field("in_two_parts")?.as_bool()?)
+        refused.push("${saved.field("verdict")?.as_str()?}: ${saved.field("refused_english")?.as_str()?}")
+    }
+    assert two == [true, true, false, false, false]
+    assert refused[2] == "Verdict.RepeatsPrevious: May the God of patience and comfort, grant you to be of one mind."
+    // The silence between two parts that did not follow each other at once belongs to the phrase,
+    // and the saved sound has it where it was, with the second part after it.
+    assert lengths[0] > 5_000 && lengths[0] < 8_500
+    let track = std.sys.Fs.read("${setup.results_folder}/english.wav")?
+    let waiting = track[44 + 48 * (starts[0] + 3_000)..44 + 48 * (starts[0] + 4_500)]
+    let second = track[44 + 48 * (starts[0] + lengths[0] - 1_000)..44 + 48 * (starts[0] + lengths[0] - 300)]
+    assert waiting.all({ byte => byte == 0 }) && second.any({ byte => byte != 0 })
+    // The second part follows the first at once and at its speed, though the first is still being
+    // heard and would count as a wait: each part alone takes more than a second.
+    assert rates[1] == 1.0 && lengths[1] > 2_500 && lengths[1] < 5_000
+    let report = Report.saved(setup.results_folder) ?? report([], 0)
+    assert report.spoken == 5 && report.skipped == 0 && report.in_two_parts == 2
 }
 
 /// The order of the events, and the times in them.
@@ -278,6 +380,8 @@ priv fn check_events(w: Watched) {
     let lines: u64 = 0
     let last_problem = ""
     let choir_ms: u64 = 0
+    // When the parts of the phrase that is told next were sent to the phones.
+    let parts: Vec<u64> = []
     for i in 0..w.seen.len() {
         let ms = w.seen[i].ms
         match w.seen[i].event {
@@ -304,11 +408,17 @@ priv fn check_events(w: Watched) {
                 if problem.is_empty() { assert id <= heard_id }
                 last_id = id
                 last_problem = problem.clone()
-                // It is told before it is heard.
-                if problem.is_empty() { assert listening_ms + at_ms + delay_ms + 100 > ms }
+                // It is told before it is heard. One in two parts is told with its second part,
+                // when all of it is known, and its first part was sent before it was heard.
+                if problem.is_empty() {
+                    let heard_ms = listening_ms + at_ms + delay_ms + 100
+                    if parts.len() < 2 { assert heard_ms > ms } else { assert heard_ms > parts[0] && parts[1] + 100 > ms }
+                }
+                parts.clear()
                 if russian.contains("Что такое хор") { choir_ms = at_ms }
             }
-            .Spoken { .. } | .Trouble { .. } | .Solved { .. } => {}
+            .Spoken { .. } => parts.push(ms)
+            .Trouble { .. } | .Solved { .. } => {}
             .Stopped { .. } => { assert i == w.seen.len() - 1 }
         }
     }

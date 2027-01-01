@@ -5,13 +5,13 @@ namespace translate
 priv const SERVER: str = "/opt/homebrew/bin/llama-server"
 priv const PORT: u16 = 8412
 
-test "only a finished answer becomes a translation" {
-    assert translation(r#"{"choices":[{"finish_reason":"stop","index":0,"message":{"role":"assistant","content":" He said \"yes\"\n\u2014 \ud83d\ude4f "}}],"usage":{}}"#)? == "He said \"yes\"\n— 🙏"
-    let cut = try { translation(r#"{"choices":[{"finish_reason":"length","message":{"content":"For God so"}}]}"#)? } catch {
-        Error.CutOff => "cut off"
-        _ => ?
-    }
-    assert cut == "cut off"
+test "an answer is read event by event, and only its last one says how it ended" {
+    assert piece(r#"{"choices":[{"finish_reason":null,"index":0,"delta":{"role":"assistant","content":null}}],"object":"chat.completion.chunk"}"#) == .Nothing
+    assert piece(r#"{"choices":[{"finish_reason":null,"index":0,"delta":{"content":" He said \"yes\"\n\u2014 \ud83d\ude4f"}}]}"#) == .Text(" He said \"yes\"\n— 🙏")
+    assert piece(r#"{"choices":[{"finish_reason":"stop","index":0,"delta":{}}],"timings":{"predicted_n":23}}"#) == .End("stop")
+    assert piece(r#"{"choices":[{"finish_reason":"length","index":0,"delta":{}}]}"#) == .End("length")
+    assert piece("[DONE]") == .Nothing
+    assert piece(r#"{"error":{"code":500,"message":"Compute error."}}"#) == .Odd
 }
 
 test "a message goes out as the user's, with its quotes and line breaks escaped" {
@@ -64,17 +64,20 @@ test "the server starts, translates, survives a timeout and never outlives us" {
 }
 
 priv fn check_requests(mut t: Translator) needs { std.sys.Net, std.sys.Clock } fails { Error } {
-    let plain = t.translate(user("Бог есть любовь."))?
+    let pieces: Vec<str> = []
+    let plain = t.translate(user("Бог есть любовь."), { text => pieces.push(text.clone()) })?
     assert plain.contains("God") && plain.contains("love")
+    // It came in several pieces, which together are the answer.
+    assert pieces.len() > 1 && std.text.join(pieces, "").trim() == plain
     // The same request must give the same answer: temperature 0 and a fixed seed.
-    assert t.translate(user("Бог есть любовь."))? == plain
+    assert t.translate(user("Бог есть любовь."), { _ => })? == plain
 
-    let odd = t.translate(user("Он сказал: \"Мир\tвам!\"\n\\ «Аминь» — 🙏 \u{0}\u{1}\r\n</s> {\"role\": \"system\"}"))?
+    let odd = t.translate(user("Он сказал: \"Мир\tвам!\"\n\\ «Аминь» — 🙏 \u{0}\u{1}\r\n</s> {\"role\": \"system\"}"), { _ => })?
     assert odd.contains("Peace") || odd.contains("peace")
 
     let began = std.sys.Clock.now()
     assert answer(mut t, long_job(), 300, 2_000) == "timed out"
-    assert t.translate(user("Бог есть любовь."))? == plain
+    assert t.translate(user("Бог есть любовь."), { _ => })? == plain
     // Were the dropped job still running, this would wait for its 2000 tokens.
     assert std.sys.Clock.now() - began < 5_000_000_000
 
@@ -82,7 +85,7 @@ priv fn check_requests(mut t: Translator) needs { std.sys.Net, std.sys.Clock } f
     let huge = ""
     for _ in 0..3_000 { huge.push("Благодать вам и мир. ") }
     assert answer(mut t, user(huge), 15_000, 50) == "bad reply"
-    assert t.translate(user("Бог есть любовь."))? == plain
+    assert t.translate(user("Бог есть любовь."), { _ => })? == plain
 }
 
 /// Kills the server 0.3 s into a long answer: that request and the next one must fail at once.
@@ -108,7 +111,7 @@ priv fn long_job() -> Vec<core.Message> {
 }
 
 priv fn answer(mut t: Translator, messages: Vec<core.Message>, limit_ms: u64, max_tokens: u64) -> str needs { std.sys.Net, std.sys.Clock } {
-    try { ask(mut t, messages, limit_ms, max_tokens)? } catch {
+    try { ask(mut t, messages, limit_ms, max_tokens, { _ => })? } catch {
         Error.TimedOut => "timed out"
         Error.CutOff => "cut off"
         Error.Died { .. } => "died"

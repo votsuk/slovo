@@ -1,0 +1,54 @@
+namespace core
+
+priv fn first(written: str) -> str { first_clause(written) ?? "" }
+
+test "the first clause ends at a mark after four words, once more text follows" {
+    let whole = "May the God of patience and comfort, grant you to be of one mind."
+    assert first(whole) == "May the God of patience and comfort,"
+    // While it is written: nothing before the mark, and nothing until the next word has begun.
+    assert first("May the God of patience and comfort") == ""
+    assert first("May the God of patience and comfort,") == ""
+    assert first("May the God of patience and comfort, ") == ""
+    assert first("May the God of patience and comfort, g") == "May the God of patience and comfort,"
+    for (written, clause) in [
+        ("We sing to the Lord; we do not", "We sing to the Lord;"),
+        ("Listen to what Scripture says: for God", "Listen to what Scripture says:"),
+        ("What is a choir at all? It is", "What is a choir at all?"),
+        ("He is risen from the dead! And we", "He is risen from the dead!"),
+        ("This is the Gospel. It saves", "This is the Gospel."),
+        ("The choir is a ministry — it serves", "The choir is a ministry —"),
+        ("The choir is a ministry - it serves", "The choir is a ministry -"),
+    ] { assert first(written) == clause }
+}
+
+test "a short start, a number or a word with a hyphen ends no clause" {
+    assert first("Yes, brothers and sisters, we sing") == "Yes, brothers and sisters,"
+    assert first("Amen. Amen. So be it, church") == "Amen. Amen. So be it,"
+    assert first("We read John 3:16 and 1,000 other well-known verses today") == ""
+    assert first("In Romans 15:5, Paul writes") == "In Romans 15:5,"
+    assert first("What is a choir?") == ""
+    assert first("") == ""
+}
+
+test "a translation in quotes waits for its end" {
+    assert first("\"We sing to the Lord, and we") == ""
+    assert first("“We sing to the Lord, and we") == ""
+    assert first("He said to them all, \"Come") == "He said to them all,"
+    // The mark inside the quotes is followed by no space.
+    assert first("We call it the \"good news,\" and it is, truly") == "We call it the \"good news,\" and it is,"
+}
+
+test "a first clause that the whole would be refused for is not spoken ahead" {
+    let earlier = [Pair {
+        russian: "Бог же терпения и утешения да дарует вам быть в единомыслии между собою",
+        english: "May the God of patience and comfort grant you to be of one mind with one another.",
+    }]
+    let choir = "Что такое хор вообще, и зачем он нужен церкви?"
+    assert may_go_ahead(choir, "What is a choir at all,", earlier)
+    assert !may_go_ahead(choir, "[Source Text] What is a choir,", earlier)
+    assert !may_go_ahead(choir, "Translate the following text into English:", earlier)
+    assert !may_go_ahead(choir, "What is a хор at all,", earlier)
+    assert !may_go_ahead(choir, "May the God of patience and comfort grant you,", earlier)
+    // The preacher says it again, so it is translated again.
+    assert may_go_ahead(earlier[0].russian, "May the God of patience and comfort grant you,", earlier)
+}

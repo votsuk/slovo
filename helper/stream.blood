@@ -1,0 +1,128 @@
+/// A reply that is read while the server still writes it: `text/event-stream`, as `llama-server`
+/// sends it when asked with `"stream": true`.
+namespace helper
+
+/// The body of a reply as it arrives, without the headers and without the chunk sizes between.
+struct Arriving {
+    /// 0 until the headers are complete.
+    status: u64 = 0
+    /// The server said that nothing follows. Without chunks only the closed connection says so.
+    ended: bool = false
+    chunked: bool = false
+    /// What arrived and is not understood yet: half of the headers, or of a chunk size.
+    raw: std.bytes.Bytes
+    /// Bytes of the chunk at hand that have not arrived yet.
+    left: u64 = 0
+}
+
+/// Takes `bytes` as the next ones from the server and adds to `body` what they complete of it.
+fn Arriving.read(mut a: Arriving, bytes: [u8], mut body: std.bytes.Bytes)
+fails { std.NotFound, std.Malformed, std.Overflow } {
+    a.raw.push_bytes(bytes)
+    if a.status == 0 {
+        let all = a.raw.view_of()
+        let body_at = for i in 4..=all.len() {
+            if all[i - 4] == '\r' && all[i - 3] == '\n' && all[i - 2] == '\r' && all[i - 1] == '\n' { break i }
+        } else { return }
+        let lines = std.text.from_utf8_slice(all[..body_at - 4])?.split("\r\n")
+        let status = std.num.parse_u64(lines[0].split(" ").get(1)?)?
+        for line in lines {
+            let low = std.text.ascii_lower_str(line)
+            if low.starts_with("transfer-encoding:") && low.contains("chunked") { a.chunked = true }
+        }
+        a.status = status
+        a.raw.consume(body_at)
+    }
+    if !a.chunked {
+        body.push_bytes(a.raw.view_of())
+        a.raw.clear()
+        return
+    }
+    while !a.ended {
+        if a.left > 0 {
+            let n = std.num.min(a.left, a.raw.len())
+            if n == 0 { return }
+            body.push_bytes(a.raw.view_range(0, n))
+            a.raw.consume(n)
+            a.left -= n
+            continue
+        }
+        // The line break that ends the chunk before, then the size in hex and another one.
+        let all = a.raw.view_of()
+        let from: u64 = if all.len() >= 2 && all[0] == '\r' && all[1] == '\n' { 2 } else { 0 }
+        let size_end = for i in from + 1..all.len() {
+            if all[i - 1] == '\r' && all[i] == '\n' { break i - 1 }
+        } else { return }
+        let size = hex(all[from..size_end])?
+        a.raw.consume(size_end + 2)
+        if size == 0 { a.ended = true }
+        a.left = size
+    }
+}
+
+priv fn hex(digits: [u8]) -> u64 fails { std.Malformed } {
+    if digits.is_empty() || digits.len() > 8 { fail std.Malformed { at: 0 } }
+    let n: u64 = 0
+    for d in digits {
+        let value: u8 = if d >= '0' && d <= '9' { d - '0' } else if d >= 'a' && d <= 'f' { d - 'a' + 10 } else if d >= 'A' && d <= 'F' { d - 'A' + 10 } else { fail std.Malformed { at: 0 } }
+        n = n * 16 + value.to_u64()
+    }
+    n
+}
+
+/// Takes the complete events off the front of `body` and gives the `data:` of each to `each`.
+/// Half an event stays until the rest of it arrives.
+priv fn events(mut body: std.bytes.Bytes, each: str -> () from { each }) fails { std.Malformed } {
+    loop {
+        let all = body.view_of()
+        let end = for i in 1..all.len() {
+            if all[i - 1] == '\n' && all[i] == '\n' { break i + 1 }
+        } else { return }
+        for line in std.text.from_utf8_slice(all[..end])?.lines() {
+            if line.starts_with("data:") { each(line[5..].trim()) }
+        }
+        body.consume(end)
+    }
+}
+
+/// Posts `body`, which is JSON, and hands over every event of the answer as soon as it arrives.
+/// The `Reply` has what the answer held besides events: all of it when the status is not 200,
+/// because an error is not a stream. Fails like `post`, and the time limit is for the whole answer.
+pub fn Server.post_events(mut s: Server, path: str, body: str, limit_ms: u64, each: str -> () from { each }) -> Reply
+needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    if s.child.wait_within(1_000_000)? is .Some(_) { fail std.sys.io(.UnexpectedEof, "the server exited") }
+    let end = std.sys.Clock.now() + limit_ms * 1_000_000
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(s.port), .Some(seconds(1)))?
+    defer std.sys.Net.close_quiet(move fd)
+    // Without `Connection: close` the server would keep the connection open for five seconds more.
+    std.sys.Net.send(fd, "POST $path HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nAccept: text/event-stream\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n$body")?
+    std.sys.Net.set_nonblocking(fd, true)?
+    let arriving = Arriving { raw: std.bytes.Bytes.new() }
+    let got = std.bytes.Bytes.new()
+    let text = std.bytes.Bytes.new()
+    loop {
+        got.clear()
+        let count: Option<u64> = try { .Some(std.sys.Net.recv(fd, mut got)?) } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => .None
+            _ => ?
+        }
+        if count is .None {
+            if std.sys.Clock.now() >= end { fail std.sys.io(.TimedOut, path) }
+            std.sys.Clock.sleep(std.time.millis(2))
+            continue
+        }
+        try {
+            arriving.read(got.view_of(), mut text)?
+            if arriving.status == 200 { events(mut text, each)? }
+        } catch {
+            std.NotFound { .. } | std.Malformed { .. } | std.Overflow { .. } => fail std.sys.io(.Invalid, path)
+        }
+        if arriving.ended { break }
+        if count is .Some(0) {
+            // Closed before the headers or in the middle of the chunks: the server died.
+            if arriving.status == 0 || arriving.chunked { fail std.sys.io(.UnexpectedEof, path) }
+            break
+        }
+    }
+    Reply { status: arriving.status, body: std.bytes.Bytes.into_vec(move text) }
+}

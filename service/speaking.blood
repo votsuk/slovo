@@ -1,4 +1,5 @@
-/// The last stage: speaks each phrase, places it after the one before, and saves the results.
+/// The last stage: speaks each phrase, in one part or in two, places it after the one before, and
+/// saves the results.
 namespace service
 
 /// Where the English of the next phrase can begin.
@@ -47,6 +48,8 @@ needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.P
     let saving = true
     let lost = Lost {}
     note_saving(mut saving, try results.open(), wires)
+    // The first part of a phrase, and its sound, until the rest of it comes.
+    let begun: Vec<Begun> = []
     loop {
         let works = output.works(began, controls, wires)
         let .Some(phrase) = wires.translated.recv_timeout(LOOK_NS).ok() else {
@@ -54,48 +57,110 @@ needs { voice.Native, Devices, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.P
             continue
         }
         let samples: Vec<f32> = []
-        if phrase.silence.is_none() {
-            if wires.is_halting() {
-                phrase.silence = .Some(.Stopped)
-            } else if !works && !controls.has_phones() {
-                phrase.silence = .Some(.NoLoudspeaker)
-            } else if core.is_too_late(phrase.times.spoken_end_ms, output.free_at(began.ms())) {
-                phrase.silence = .Some(.TooLate)
+        if (try begun.pop()).ok() is .Some(first) {
+            // Whether it is heard, and how fast, was decided when it began.
+            phrase.silence = first.phrase.silence.clone()
+            phrase.times.voiced_ms = first.phrase.times.voiced_ms
+            phrase.times.play_start_ms = first.phrase.times.play_start_ms
+            phrase.times.play_end_ms = first.phrase.times.play_end_ms
+            phrase.rate = first.phrase.rate
+            samples = first.samples.clone()
+            if phrase.silence.is_none() {
+                let rest = phrase.english[phrase.ahead.len()..].trim()
+                let can_go_on = !rest.is_empty() && !wires.is_halting() && (works || controls.has_phones())
+                if can_go_on && output.say(rest, .Some(phrase.rate), mut speaker, began, controls, wires) is .Ok(said) {
+                    // Silence, where the rest was not ready when the first part had been heard.
+                    for _ in 0..std.u64.saturating_sub(said.start_ms, phrase.times.play_end_ms) * voice.SAMPLE_RATE.to_u64() / 1000 { samples.push(0.0) }
+                    samples.append_move(said.samples)
+                    phrase.times.play_end_ms = said.end_ms
+                    phrase.in_two_parts = true
+                } else {
+                    // Refused as a whole, stopped or broken: the phrase is what was heard of it.
+                    phrase.english = phrase.ahead.clone()
+                }
+            }
+        } else {
+            if phrase.silence.is_none() {
+                if wires.is_halting() {
+                    phrase.silence = .Some(.Stopped)
+                } else if !works && !controls.has_phones() {
+                    phrase.silence = .Some(.NoLoudspeaker)
+                } else if core.is_too_late(phrase.times.spoken_end_ms, output.free_at(began.ms())) {
+                    phrase.silence = .Some(.TooLate)
+                }
+            }
+            if phrase.silence.is_none() {
+                match move output.say(phrase.english, .None, mut speaker, began, controls, wires) {
+                    .Ok(said) => {
+                        phrase.times.voiced_ms = said.voiced_ms
+                        phrase.times.play_start_ms = said.start_ms
+                        phrase.times.play_end_ms = said.end_ms
+                        phrase.rate = said.rate
+                        samples = said.samples
+                    }
+                    .Err(what) => { phrase.silence = .Some(.Broken(what)) }
+                }
             }
         }
-        if phrase.silence.is_none() {
-            let restarts = speaker.restarts
-            let said = provide { Hurry(wires.halting.share()) } { try speaker.speak(core.aloud(phrase.english)) }
-            if speaker.restarts > restarts && said is .Ok(_) { wires.trouble(.Restart, "The English voice stopped working and was started again.") }
-            match move said {
-                .Ok(spoken) => { samples = spoken }
-                .Err(e) => { phrase.silence = .Some(.Broken("speech failed: ${e.reason}")) }
-            }
-        }
-        if phrase.silence.is_none() {
-            phrase.times.voiced_ms = began.ms()
-            let slot = core.next_slot(phrase.times.voiced_ms, output.free_at(phrase.times.voiced_ms), playing_ms(samples))
-            if slot.rate > 1.0 { samples = voice.faster(samples, slot.rate) }
-            phrase.rate = slot.rate
-            // Speeding up takes a moment, and nothing can play before it exists.
-            let start_ms = output.free_at(began.ms())
-            try {
-                if output.plays() { Devices.play(samples)? }
-                if controls.has_phones() { wires.tell(.Spoken { english: phrase.english.clone(), samples: samples.clone() }) }
-                phrase.times.play_start_ms = start_ms
-                phrase.times.play_end_ms = start_ms + playing_ms(samples)
-                output.end_ms = phrase.times.play_end_ms
-            } catch {
-                sound.Error { reason } => { phrase.silence = .Some(.Broken("speech failed: $reason")) }
-            }
+        if phrase.rest_follows {
+            begun.push(Begun { phrase, samples })
+            continue
         }
         lost.note(phrase, wires)
         if !(phrase.silence is .Some(.NoWords)) { wires.tell(phrase_event(phrase)) }
         note_saving(mut saving, try results.add(move phrase, samples), wires)
     }
+    // The translator ended between the two parts of a phrase.
+    if (try begun.pop()).ok() is .Some(first) {
+        let Begun { phrase, samples } = move first
+        phrase.rest_follows = false
+        lost.note(phrase, wires)
+        wires.tell(phrase_event(phrase))
+        note_saving(mut saving, try results.add(move phrase, samples), wires)
+    }
     // The last words are still in the loudspeaker.
     while !wires.is_halting() && Devices.is_speaking() && Devices.waiting_ms() > 0 { std.sys.Clock.sleep(std.time.millis(20)) }
     let _ = results.finish(wires.length_ms.with({ length => length.load(.SeqCst) }))?
+}
+
+/// A phrase of which only the first clause has come, and the sound of that.
+priv struct Begun {
+    phrase: Phrase
+    samples: Vec<f32>
+}
+
+/// English that is on its way to the listeners.
+priv struct Said {
+    /// As it is played: 24 kHz mono, faster when `rate` is above 1.
+    samples: Vec<f32>
+    voiced_ms: u64
+    start_ms: u64
+    end_ms: u64
+    rate: f32
+}
+
+/// Speaks `english` and plays it after what is playing, for the loudspeaker and the phones. The
+/// first part of a phrase gets the rate that wins back its wait, and the second part the same one
+/// through `same_rate`: the first would count as a wait, and the voice would hurry in mid-sentence.
+/// `.Err` says what failed.
+priv fn Output.say(mut o: Output, english: str, same_rate: Option<f32>, mut speaker: Speaker, began: Began, controls: Controls, wires: Wires) -> std.Result<Said, str>
+needs { voice.Native, Devices, std.sys.Clock, std.sys.Net, std.sys.Process } {
+    let restarts = speaker.restarts
+    let spoken = provide { Hurry(wires.halting.share()) } { try speaker.speak(core.aloud(english)) }
+    if speaker.restarts > restarts && spoken is .Ok(_) { wires.trouble(.Restart, "The English voice stopped working and was started again.") }
+    let samples = match move spoken {
+        .Ok(samples) => samples
+        .Err(e) => return .Err("speech failed: ${e.reason}")
+    }
+    let voiced_ms = began.ms()
+    let rate = same_rate ?? core.next_slot(voiced_ms, o.free_at(voiced_ms), playing_ms(samples)).rate
+    if rate > 1.0 { samples = voice.faster(samples, rate) }
+    // Speeding up takes a moment, and nothing can play before it exists.
+    let start_ms = o.free_at(began.ms())
+    if o.plays() && (try Devices.play(samples)) is .Err(e) { return .Err("speech failed: ${e.reason}") }
+    if controls.has_phones() { wires.tell(.Spoken { english: english.clone(), samples: samples.clone() }) }
+    o.end_ms = start_ms + playing_ms(samples)
+    .Ok(Said { samples, voiced_ms, start_ms, end_ms: o.end_ms, rate })
 }
 
 /// Whether phrases get through. Every one ends in the last stage, whichever stage failed.

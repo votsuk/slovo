@@ -131,3 +131,30 @@ test "how soon the Russian was on the screen is saved with each phrase and summe
         assert Report.saved("/old") == .Some(Report { shown_words: 0, shown_median_ms: 0, shown_p90_ms: 0, ..whole })
     }
 }
+
+test "a phrase in two parts counts from its first part, and the results say that it had two" {
+    provide { std.sys.MemFs } {
+        // The first clause was ready 0.3 s before the whole translation, and began to play then.
+        let early = phrase(1, 0)
+        early.ahead = "One |"
+        early.ahead_ms = 1700
+        early.times.voiced_ms = 1750
+        early.times.play_start_ms = 1800
+        early.in_two_parts = true
+        let r = Results.new("/out")
+        defer r.close()
+        r.add(move early, [0.5])?
+        assert std.sys.Fs.read_text("/out/phrases.jsonl")?.contains("\"ahead\":\"One |\",\"ahead_ms\":1700,\"in_two_parts\":true")
+        let whole = r.finish(10_000)?
+        assert whole.in_two_parts == 1 && whole.delay_from_start.median_ms == 1800
+        assert whole.median_steps.translation_ms == 200 && whole.median_steps.voice_ms == 50 && whole.median_steps.wait_to_play_ms == 50
+        assert whole.text().contains("\n1 phrases were spoken in two parts, the first while the rest was still being translated\n")
+
+        // Results from before phrases could come in two parts still load.
+        let old = std.sys.Fs.read_text("/out/summary.json")?.replace(",\"in_two_parts\":1", "")
+        assert !old.contains("in_two_parts")
+        std.sys.Fs.make_dir_all("/old")?
+        std.sys.write_text("/old/summary.json", old)?
+        assert Report.saved("/old") == .Some(Report { in_two_parts: 0, ..whole })
+    }
+}

@@ -43,6 +43,8 @@ priv struct Request {
     seed: u64 = 1
     max_tokens: u64
     cache_prompt: bool = true
+    /// The answer comes word by word, so that its beginning can be spoken while the rest is written.
+    stream: bool = true
 }
 
 /// Loading the 7B model from a cold disk takes far longer than from the file cache.
@@ -58,10 +60,12 @@ needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { Error } {
     start_within(server_path, model, port, START_LIMIT_MS)?
 }
 
-/// Translates one phrase. After `.Died`, every later call fails the same way.
-pub fn Translator.translate(mut t: Translator, messages: [core.Message]) -> str
+/// Translates one phrase. `each` gets every few letters of the English as soon as the model has
+/// written them, whatever becomes of the answer: only what is returned is a checked whole. After
+/// `.Died`, every later call fails the same way.
+pub fn Translator.translate(mut t: Translator, messages: [core.Message], each: str -> () from { each }) -> str
 needs { std.sys.Net, std.sys.Clock } fails { Error } {
-    ask(mut t, messages, ANSWER_LIMIT_MS, MAX_TOKENS)?
+    ask(mut t, messages, ANSWER_LIMIT_MS, MAX_TOKENS, each)?
 }
 
 /// Kills the server and waits until it is gone.
@@ -85,25 +89,62 @@ needs { std.sys.Net, std.sys.Process, std.sys.Clock } fails { Error } {
     }
 }
 
-priv fn ask(mut t: Translator, messages: [core.Message], limit_ms: u64, max_tokens: u64) -> str
+priv fn ask(mut t: Translator, messages: [core.Message], limit_ms: u64, max_tokens: u64, each: str -> () from { each }) -> str
 needs { std.sys.Net, std.sys.Clock } fails { Error } {
     let request = Request { messages: [wire(m) for m in messages], max_tokens }
-    let reply = try { t.server.post("/v1/chat/completions", std.json.encode(request), limit_ms)? } catch {
+    let english = ""
+    let ending = ""
+    let odd = ""
+    let reply = try {
+        t.server.post_events("/v1/chat/completions", std.json.encode(request), limit_ms, { event =>
+            match piece(event) {
+                .Text(text) => {
+                    english.push(text)
+                    each(text)
+                }
+                .End(why) => { ending = why.clone() }
+                .Nothing => {}
+                .Odd => { odd = event.clone() }
+            }
+        })?
+    } catch {
         std.sys.IoError { kind: .TimedOut, .. } => fail .TimedOut
         e => fail .Died { reason: "$e" }
     }
+    // An error is no stream, so it comes whole.
     if reply.status != 200 { fail .BadReply { reason: "status ${reply.status}: ${reply.text()}" } }
-    let text = reply.text()
-    try { translation(text)? } catch {
-        std.json.Bad { .. } => fail .BadReply { reason: text }
-        _ => ?
-    }
+    if !odd.is_empty() { fail .BadReply { reason: odd } }
+    if ending.is_empty() { fail .BadReply { reason: "the answer has no end: ${reply.text()}" } }
+    if ending != "stop" { fail .CutOff }
+    english.trim()
 }
 
 priv fn wire(m: core.Message) -> WireMessage { WireMessage { content: m.content.clone() } }
 
-priv fn translation(body: str) -> str fails { std.json.Bad, Error } {
-    let choice = std.json.Cursor.new(body).field("choices")?.index(0)?
-    if choice.field("finish_reason")?.as_str()? != "stop" { fail .CutOff }
-    choice.field("message")?.field("content")?.as_str()?.trim()
+/// What one event of the answer holds.
+@derive(std.Eq, std.Show)
+priv enum Piece {
+    /// The next letters of the English.
+    Text { text: str }
+    /// The last one, with the reason: "stop", or "length" when the model hit the token limit.
+    End { why: str }
+    /// The role before the first letters, and `[DONE]` after the last.
+    Nothing
+    /// Not what the server sends.
+    Odd
+}
+
+priv fn piece(event: str) -> Piece {
+    if event == "[DONE]" { return .Nothing }
+    try {
+        let choice = std.json.Cursor.new(event).field("choices")?.index(0)?
+        let reason = choice.field("finish_reason")?
+        if reason.kind()? is .Str { return .End(reason.as_str()?) }
+        match choice.field("delta")?.opt_field("content")? {
+            .Some(content) => if content.kind()? is .Str { .Text(content.as_str()?) } else { .Nothing }
+            .None => .Nothing
+        }
+    } catch {
+        std.json.Bad { .. } => .Odd
+    }
 }
